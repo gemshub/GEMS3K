@@ -3149,6 +3149,7 @@ void TMultiBase::ActivityConsistencyCheck()
     long int nFound = 0, jWorst = -1;
     double worst = 0.;
     std::vector<long int> counted;   // every species that differs by more than tol
+    std::vector<double> gainOf;      // most G could drop if that species alone moved to its equilibrium amount
     for( long int j = 0; j < pm.L1[0] && j < pm.L; j++ )
     {
         if( j == pm.LO || pm.DCC[j] == DC_AQ_SOLVENT || pm.DCC[j] == DC_AQ_SOLVCOM || pm.DCC[j] == DC_AQ_ELECTRON || !( pm.X[j] > 0. ) || !( pm.Y_m[j] > mMin ) || !( pm.Gamma[j] > 0. ) )
@@ -3159,6 +3160,9 @@ void TMultiBase::ActivityConsistencyCheck()
         if( !( dev > tol ) ) continue;
         nFound++;
         counted.push_back( j );
+        // Its chemical potential is off by s = dev ln 10; moving its amount by a factor exp(s) gains about x (exp(s) - 1 - s).
+        const double sj = dev * log( 10. );
+        gainOf.push_back( pm.X[j] * ( exp( sj ) - 1. - sj ) );
         if( dev > worst ) { worst = dev; jWorst = j; }
     }
     if( nFound == 0 )
@@ -3169,13 +3173,17 @@ void TMultiBase::ActivityConsistencyCheck()
     // Only the text changes: the Optima finish still runs.
     bool redoxNote = false;    // the worst species is not determined by the energy
     bool anyFixed = true;      // some species that differs is determined by the energy
+    double gainFixed = 0.;     // sum of gainOf over the species determined by the energy
+    for( double g : gainOf ) gainFixed += g;
 #ifdef USE_OPTIMA_SOLVER
     if( optima_control_conditions.empty() )
     {
         const RedoxFreeCheck rf = CheckRedoxFree();
         anyFixed = false;
-        for( long int j : counted )
+        gainFixed = 0.;
+        for( size_t n = 0; n < counted.size(); n++ )
         {
+            const long int j = counted[n];
             const double e = RedoxShift( rf, j );
             const bool free = !std::isnan( e ) && fabs( e ) > 1e-6;
             if( j == jWorst && free )
@@ -3183,10 +3191,15 @@ void TMultiBase::ActivityConsistencyCheck()
                 redoxNote = true;
                 native_trace_decide( "actconsist-redoxfree name=%s shift=%g", name.c_str(), e );
             }
-            if( !free ) anyFixed = true;
+            if( !free ) { anyFixed = true; gainFixed += gainOf[n]; }
         }
     }
 #endif
+    // The Optima finish keeps its answer only when G drops by more than 1e-8, so a smaller possible gain cannot change the answer.
+    const double gainMin = 1e-8;
+    native_trace_decide( "actconsist-gain fixed=%d gain=%.3e min=%.1e", anyFixed ? 1 : 0, gainFixed, gainMin );
+    if( anyFixed && !( gainFixed > gainMin ) )
+        anyFixed = false;
     const std::string more = nFound > 1 ? fmt::format( " ({} dissolved species differ by more than {})", nFound, tol ) : std::string();
     const std::string note = redoxNote
         ? fmt::format( "The activity of {} differs from its molality times activity coefficient by {:.2g} in log10{}. "
@@ -3197,7 +3210,7 @@ void TMultiBase::ActivityConsistencyCheck()
     trace_growth_note = trace_growth_stuck ? trace_growth_note + " " + note : note;
     activity_mismatch = true;
     // When every species that differs is set only by an undetermined redox level, the energy cannot rank two answers,
-    // so the Optima finish cannot improve this one: only the warning is given.
+    // so the Optima finish cannot improve this one: only the warning is given. The same holds when G can drop only a little.
     if( anyFixed )
         trace_growth_stuck = true;
 #ifdef USE_OPTIMA_SOLVER
