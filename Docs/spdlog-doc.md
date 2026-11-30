@@ -215,7 +215,8 @@ To read config data add access to ```gemsSettings()``` object.
 
 ### Failure reports
 
-A failed `GEM_run()` call gets a failure report.
+A failed `GEM_run()` call gets a failure report. A failed call has an error status (ERR_GEM_...): it gives no result.
+A BAD result (BAD_GEM_...) gets a report only if **failure.report-bad** is `true`.
 The report gives the status and its meaning, the error code, the message, the meaning of the code and tips.
 GEMS3K writes the report to the `tnode` logger at error level.
 `TNode::lastFailureReport()` returns the report of the last call.
@@ -239,6 +240,7 @@ Settings, in the section "failure" of *gems3k-config.json*:
 
 * **failure.report** - make failure reports (default `true`). With `false`, GEMS3K makes no report and no dump.
 * **failure.report-max** - number of reports to show (default 10).
+* **failure.report-bad** - also make a report for a BAD result, a result that did not pass every check (default `false`).
 * **failure.dump-max** - number of failed calls that write a dump (default 1). Use 0 for no dump.
 * **failure.dump-directory** - directory for the dumps (default: **log.logs-directory**, else the current directory).
 
@@ -247,12 +249,13 @@ Settings, in the section "failure" of *gems3k-config.json*:
     "failure": {
         "report": true,
         "report-max": 10,
+        "report-bad": false,
         "dump-max": 1,
         "dump-directory": "gems3k-failures"
     }
 }
 ```
 
-In source code: `GemsSettings::set_failure_report( on, report_max, dump_max )`.
-In xGEMS: `xgems.set_failure_report(on, report_max, dump_max)`.
-A negative limit keeps the current value.
+In source code: `GemsSettings::set_failure_report( on, report_max, dump_max, report_bad )`.
+In xGEMS: `xgems.set_failure_report(on, report_max, dump_max, report_bad)`.
+A negative value keeps the current value.
