@@ -229,7 +229,7 @@ The limits count all failed calls of the program, in all nodes and threads.
 
 The first failed calls also write a dump into the dump directory.
 A dump is a GEMS3K input set (`-dat.lst`, `-dch`, `-ipm`, `-dbr` and, for a ThermoFun set, `-fun`).
-The file names start with `gems3k-failure-`, then the mode and the status, for example `gems3k-failure-AIA-status4-`.
+The file names start with `gems3k-failure-`, then the mode and the status, for example `gems3k-failure-AIA-status4-20261130_173012-1-dat.lst` (local date and time, then the number of the failure).
 You can load it and run the same call again.
 The file `-report.txt` holds the report and the last system of equations of the GEMS3K IPM solver.
 The rows and the columns of this matrix are elements.
