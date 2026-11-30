@@ -544,32 +544,52 @@ std::string TNode::WriteFailureDump( long int requested, long int st, const std:
     } restore{ this, setName, status };
     current_output_set_name = gen.get_name();
 
-    std::fstream fLst( lstPath, std::ios::out );
-    if( !fLst.good() )
-        throw std::runtime_error( "cannot write " + lstPath );
+    // each file is checked, so that an incomplete dump is reported as not written
+    auto open = []( const std::string& path ) {
+        std::fstream f( path, std::ios::out );
+        if( !f.good() )
+            throw std::runtime_error( "cannot write " + path );
+        return f;
+    };
+    auto close = []( std::fstream& f, const std::string& path ) {
+        f.close();
+        if( f.fail() )
+            throw std::runtime_error( "cannot write " + path );
+    };
+    std::fstream fLst = open( lstPath );
     fLst << gen.gen_dat_lst_head();
     {
-        std::fstream f( gen.get_ipm_path(), std::ios::out );
+        const std::string path = gen.get_ipm_path();
+        std::fstream f = open( path );
         multi_ptr()->write_ipm_format_stream( f, mode, false, false, false, current_output_set_name );
+        close( f, path );
     }
     {
-        std::fstream f( gen.get_dch_path(), std::ios::out );
+        const std::string path = gen.get_dch_path();
+        std::fstream f = open( path );
         dbr_dch_api::write_dch_format_stream( current_output_set_name, CSD, f, mode, false, false );
+        close( f, path );
     }
 #ifndef NO_THERMOFUN
     if( mode >= GEMS3KGenerator::f_thermofun )
     {
-        std::fstream f( gen.get_thermofun_path(), std::ios::out );
+        const std::string path = gen.get_thermofun_path();
+        std::fstream f = open( path );
         write_ThermoFun_format_stream( f, false );
+        close( f, path );
     }
 #endif
     // the node data with the requested mode, so that the set runs the same call again
     CNode->NodeStatusCH = requested;
     const std::string dbrName = gen.gen_dbr_file_name( 0, 0 );
     write_dbr_format_file( gen.get_path( dbrName ), mode, false, false, false );
+    if( !std::ifstream( gen.get_path( dbrName ) ).good() )
+        throw std::runtime_error( "cannot write " + gen.get_path( dbrName ) );
     fLst << " \"" << dbrName << "\"\n";
+    close( fLst, lstPath );
 
-    std::fstream fRep( dir + base + "-report.txt", std::ios::out );
+    const std::string repPath = dir + base + "-report.txt";
+    std::fstream fRep = open( repPath );
     fRep << report;
     fRep << "Dump: " << lstPath << "\n";
     if( requested == NEED_GEM_SIA || requested == NEED_GEM_SOP || requested == NEED_GEM_SHP )
@@ -579,6 +599,7 @@ std::string TNode::WriteFailureDump( long int requested, long int st, const std:
     fRep << "\n" << ( sys.empty() ? std::string( "No linear system of the GEMS3K IPM solver was built in this call. "
                                                  "For the matrices of the Optima solver, set GEMS3K_OPTIMA_STEPTRACE_FILE "
                                                  "and GEMS3K_OPTIMA_STEPTRACE_HESSIAN.\n" ) : sys );
+    close( fRep, repPath );
     return lstPath;
 }
 

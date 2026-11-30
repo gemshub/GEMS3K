@@ -6610,8 +6610,8 @@ std::string TMultiBase::LastLinearSystemText() const
          "  a(j,i) = number of atoms of element i in species j (the formula matrix)\n"
          "  W(j)   = weight of species j in this step (its distance to its nearest limit, mostly its amount)\n";
     if( base_param()->IpmAugmentedKKT > 0 )
-        s += "Note: pa_IpmAugmentedKKT is on, so the main descent solves another form of the system, which is not kept.\n"
-             "      This is the last system in the form below.\n";
+        s += "Note: pa_IpmAugmentedKKT is on, so steps of the main descent may solve another form of the system,\n"
+             "      which is not kept. This is the last system in the form below.\n";
     if( lastSystemKind == 1 )
         s += "  In this step rows and columns are scaled so that each nonzero diagonal entry is 1.\n"
              "  b[i]   = mass balance residual of element i (bulk amount minus the amount in the species), scaled\n"
