@@ -60,6 +60,17 @@ auto useHkfFadeOut(Preferences& p, int) -> decltype(p.method_parameters, void())
 template <class Preferences>
 void useHkfFadeOut(Preferences&, long) {}
 
+// The name of a species in the ThermoFun database. The export of GEM-Selektor adds "(g)" to the name of a gas.
+// A file without "(g)" names is read as before.
+inline std::string substanceSymbol(const ThermoFun::ThermoEngine& engine, const std::string& name, char dcClass)
+{
+    const bool gas = dcClass == 'G' || dcClass == 'V' || dcClass == 'C';
+    if( !gas || ( name.size() >= 3 && name.compare(name.size()-3, 3, "(g)") == 0 ) )
+        return name;
+    const std::string gasName = name + "(g)";
+    return engine.database().containsSubstance(gasName) ? gasName : name;
+}
+
 // All settings of an engine for GEMS: the standard state of gases, the implementations of GEMS and the HKF g function of the
 // GEMS settings. Call it before the first calculation.
 inline void configureForGems(ThermoFun::ThermoEngine& engine)

@@ -723,7 +723,7 @@ bool TNode::load_all_thermodynamic_from_thermo( double TK, double PPa )
             // depending on the presence of these arrays in DATACH and Multi structures
             for( j=jb; j<je; j++ )
             {
-                std::string symbol = CSD->DCNL[j];
+                std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[j], pmm->DCC[j] );
                 auto propAl    = thermo_engine->thermoPropertiesSubstance(funT, funP, symbol);
 
                 G0 = propAl.gibbs_energy.val;
