@@ -29,6 +29,7 @@
 #include <new>
 #include <atomic>
 #include <chrono>
+#include <ctime>
 #include <fstream>
 #include <algorithm>
 #include <cmath>
@@ -502,8 +503,16 @@ std::string TNode::WriteFailureDump( long int requested, long int st, const std:
                                                                    : GemsSettings::failure_dump_directory;
     if( !dir.empty() && dir.back() != '/' && dir.back() != '\\' )
         dir += "/";
-    const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::system_clock::now().time_since_epoch() ).count();
+    // local date and time, for example 20261130_173012
+    const std::time_t now = std::chrono::system_clock::to_time_t( std::chrono::system_clock::now() );
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s( &local, &now );
+#else
+    localtime_r( &now, &local );
+#endif
+    char stamp[32];
+    std::strftime( stamp, sizeof( stamp ), "%Y%m%d_%H%M%S", &local );
     // the name says that the set is a failure, of which mode and status
     const std::string base = fmt::format( "gems3k-failure-{}-status{}-{}-{}", failureMode( st ).first == "?" ? "mode"
                                           : failureMode( st ).first, st, stamp, number );
