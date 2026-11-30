@@ -302,8 +302,9 @@ bool GemsSettings::failure_report = true;
 long GemsSettings::failure_report_max = 10;
 long GemsSettings::failure_dump_max = 1;
 std::string GemsSettings::failure_dump_directory = "";
+bool GemsSettings::failure_report_bad = false;
 
-void GemsSettings::set_failure_report( bool on, long report_max, long dump_max )
+void GemsSettings::set_failure_report( bool on, long report_max, long dump_max, int report_bad )
 {
     gemsSettings();   // the settings file is read first, so that it does not replace these values later
     failure_report = on;
@@ -311,6 +312,8 @@ void GemsSettings::set_failure_report( bool on, long report_max, long dump_max )
         failure_report_max = report_max;
     if( dump_max >= 0 )
         failure_dump_max = dump_max;
+    if( report_bad >= 0 )
+        failure_report_bad = report_bad > 0;
 }
 
 
@@ -332,6 +335,7 @@ GemsSettings::GemsSettings(const std::string &config_file_path):
         failure_report_max = fail->value_or_default("report-max", failure_report_max);
         failure_dump_max = fail->value_or_default("dump-max", failure_dump_max);
         failure_dump_directory = fail->value_or_default<std::string>("dump-directory", failure_dump_directory);
+        failure_report_bad = fail->value_or_default("report-bad", failure_report_bad);
     }
     //std::fstream f_out( settings_file_name, std::ios::out );
     //f_out << dump();

@@ -609,6 +609,13 @@ static spdlog::level::level_enum retryLevel( bool recovered )
     return recovered ? spdlog::level::debug : spdlog::level::info;
 }
 
+// True if the status of a call is a BAD result (a result that did not pass every check) in any mode
+static bool callBad( long int st )
+{
+    return st == BAD_GEM_AIA || st == BAD_GEM_SIA || st == BAD_GEM_AOP || st == BAD_GEM_SOP || st == BAD_GEM_ROP
+        || st == BAD_GEM_HOP || st == BAD_GEM_SHP;
+}
+
 // True if the status of a call is a failure (an error or a bad result) in any mode
 static bool callFailed( long int st )
 {
@@ -725,7 +732,8 @@ long int TNode::GEM_run( bool uPrimalSol )
     }
     try
     {
-        if( callFailed( st ) && GemsSettings::failure_report )
+        // a call without a result gets a report; a BAD result only with "report-bad"
+        if( callFailed( st ) && GemsSettings::failure_report && ( !callBad( st ) || GemsSettings::failure_report_bad ) )
             ReportFailure( requested, st );
         else if( !ipmlog_error.empty() && callFailed( st ) )
             node_logger->error( "{}", ipmlog_error );
