@@ -727,7 +727,7 @@ bool TNode::load_all_thermodynamic_from_thermo( double TK, double PPa )
                 auto propAl    = thermo_engine->thermoPropertiesSubstance(funT, funP, symbol);
 
                 G0 = propAl.gibbs_energy.val;
-                pmm->Vol[j] = propAl.volume.val*10;
+                pmm->Vol[j] = propAl.volume.val * thermofun_settings::volume_to_cm3;
                 if( pmm->S0 ) pmm->S0[j] = propAl.entropy.val;
                 if( pmm->H0 ) pmm->H0[j] = propAl.enthalpy.val;
                 if( pmm->Cp0 ) pmm->Cp0[j] = propAl.heat_capacity_cp.val;

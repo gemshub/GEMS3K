@@ -297,6 +297,7 @@ std::string GemsSettings::gems3k_logger_pattern("[%n] [%^%l%$] %v");
 size_t GemsSettings::log_file_size = 1048576;
 size_t GemsSettings::log_file_count = 1;
 bool GemsSettings::log_thermodynamic = false;
+double GemsSettings::hkf_tfmax = 628.15;
 
 
 GemsSettings& gemsSettings()
@@ -309,6 +310,8 @@ GemsSettings::GemsSettings(const std::string &config_file_path):
     TJsonConfig(config_file_path)
 {
     update_logger();
+    if( auto thermo = section("thermodynamics") )
+        hkf_tfmax = thermo->value_or_default("hkf-tfmax", hkf_tfmax);
     //std::fstream f_out( settings_file_name, std::ios::out );
     //f_out << dump();
 }

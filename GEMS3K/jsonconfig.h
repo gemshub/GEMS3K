@@ -206,6 +206,9 @@ public:
     static size_t log_file_size;
     static size_t log_file_count;
     static bool log_thermodynamic;
+    /// HKF g function: T (K) where its difference function f has faded out, key "hkf-tfmax" of the section "thermodynamics".
+    /// 628.15 (355 C) is the rule of SUPCRT92. A higher value fades f out smoothly between 355 C and this T.
+    static double hkf_tfmax;
 
     /// Add default logger directory if only the file name
     static std::string with_directory(const std::string& logfile_name);

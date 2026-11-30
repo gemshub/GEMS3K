@@ -5,6 +5,7 @@
 #ifndef NO_THERMOFUN
 
 #include "ThermoFun/ThermoFun.h"
+#include "jsonconfig.h"
 
 namespace thermofun_settings
 {
@@ -42,12 +43,31 @@ auto useGemsImplementations(Preferences& p, int) -> decltype(p.method_implementa
 template <class Preferences>
 void useGemsImplementations(Preferences&, long) {}
 
-// All settings of an engine for GEMS: the standard state of gases and the implementations of GEMS. Call it before the first
-// calculation.
+// Factor from a ThermoFun volume to cm3/mol, the unit of GEMS. ThermoFun 2.0 gives m3/mol; older versions give J/bar.
+#ifdef THERMOFUN_VOLUME_SI
+constexpr double volume_to_cm3 = 1e6;
+#else
+constexpr double volume_to_cm3 = 10.;
+#endif
+
+// The T where the difference function f of the HKF g function has faded out, from the GEMS settings (hkf-tfmax), so GEMS3K
+// and GEM-Selektor use the same g function. Older versions of ThermoFun have no method_parameters and keep their own rule.
+template <class Preferences>
+auto useHkfFadeOut(Preferences& p, int) -> decltype(p.method_parameters, void())
+{
+    p.method_parameters["HKF88"]["Tfmax"] = GemsSettings::hkf_tfmax;
+}
+template <class Preferences>
+void useHkfFadeOut(Preferences&, long) {}
+
+// All settings of an engine for GEMS: the standard state of gases, the implementations of GEMS and the HKF g function of the
+// GEMS settings. Call it before the first calculation.
 inline void configureForGems(ThermoFun::ThermoEngine& engine)
 {
+    gemsSettings();   // reads the settings file once
     useStandardStateOfGases(engine);
     useGemsImplementations(engine.preferences(), 0);
+    useHkfFadeOut(engine.preferences(), 0);
 }
 
 } // namespace thermofun_settings
