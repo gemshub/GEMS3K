@@ -212,3 +212,47 @@ To read config data add access to ```gemsSettings()``` object.
 
 ```
 
+
+### Failure reports
+
+A failed `GEM_run()` call gets a failure report.
+The report gives the status and its meaning, the error code, the message, the meaning of the code and tips.
+GEMS3K writes the report to the `tnode` logger at error level.
+`TNode::lastFailureReport()` returns the report of the last call.
+`TNode::failureMessage()` returns the text to show to the user for the last call.
+xGEMS shows this text as a Python `RuntimeWarning`.
+
+A loop with many failed calls must not get too many messages.
+Thus GEMS3K shows only the first reports, then one notice.
+Later reports go to the debug level, and `lastFailureReport()` still returns them.
+The limits count all failed calls of the program, in all nodes and threads.
+
+The first failed calls also write a dump into the dump directory.
+A dump is a GEMS3K input set (`-dat.lst`, `-dch`, `-ipm`, `-dbr` and, for a ThermoFun set, `-fun`).
+The file names start with `gems3k-failure-`, then the mode and the status, for example `gems3k-failure-AIA-status4-`.
+You can load it and run the same call again.
+The file `-report.txt` holds the report and the last system of equations of the GEMS3K IPM solver.
+The rows and the columns of this matrix are elements.
+A key in the file names them and tells what each entry means.
+
+Settings, in the section "failure" of *gems3k-config.json*:
+
+* **failure.report** - make failure reports (default `true`). With `false`, GEMS3K makes no report and no dump.
+* **failure.report-max** - number of reports to show (default 10).
+* **failure.dump-max** - number of failed calls that write a dump (default 1). Use 0 for no dump.
+* **failure.dump-directory** - directory for the dumps (default: **log.logs-directory**, else the current directory).
+
+```json
+{
+    "failure": {
+        "report": true,
+        "report-max": 10,
+        "dump-max": 1,
+        "dump-directory": "gems3k-failures"
+    }
+}
+```
+
+In source code: `GemsSettings::set_failure_report( on, report_max, dump_max )`.
+In xGEMS: `xgems.set_failure_report(on, report_max, dump_max)`.
+A negative limit keeps the current value.
