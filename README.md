@@ -117,7 +117,7 @@ sudo ./install_no_thermofun.sh
 
 #### The options and cases for compiling the code
 
-* USE_THERMOFUN (default ON) - Enable using the ThermoFun library for calculating the standard state thermodynamic properties of substances and reactions at a given temperature and pressure. Otherwise possible only load thermodynamic data from DATACH using Lagrangian Interpolator. This version needs ThermoFun 0.7 or a later 0.x version. CMake stops with ThermoFun 1.0 or newer.
+* USE_THERMOFUN (default ON) - Enable using the ThermoFun library for calculating the standard state thermodynamic properties of substances and reactions at a given temperature and pressure. Otherwise possible only load thermodynamic data from DATACH using Lagrangian Interpolator. This version works with ThermoFun 0.7 or a later 0.x version, and with ThermoFun 2.x. CMake stops with other versions.
 
 * BUILD_SOLMOD  (default ON) - Enable building the [tsolmod4rkt library](tsolmod4rkt/README.md) of mixing and activity models into a separate library with C++ and Python APIs. 
 
