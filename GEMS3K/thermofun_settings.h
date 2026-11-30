@@ -64,7 +64,7 @@ void useHkfFadeOut(Preferences&, long) {}
 // A file without "(g)" names is read as before.
 inline std::string substanceSymbol(const ThermoFun::ThermoEngine& engine, const std::string& name, char dcClass)
 {
-    const bool gas = dcClass == 'G' || dcClass == 'V' || dcClass == 'C';
+    const bool gas = dcClass == 'G' || dcClass == 'V' || dcClass == 'C' || dcClass == 'H' || dcClass == 'N';
     if( !gas || ( name.size() >= 3 && name.compare(name.size()-3, 3, "(g)") == 0 ) )
         return name;
     const std::string gasName = name + "(g)";

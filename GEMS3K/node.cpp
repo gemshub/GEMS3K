@@ -377,21 +377,28 @@ const FailureCodeInfo kFailureCodes[] = {
 };
 
 // Mode name and solver of a status code
-std::pair<std::string, std::string> failureMode( long int st )
+// Mode, solver and result kind of a status code, from the named codes (the Optima codes start after T_ERROR_GEM)
+struct FailureStatus { const char* mode; const char* solver; bool bad; };
+FailureStatus failureStatus( long int st )
 {
-    switch( ( st - 1 ) / 4 )
+    struct Row { long int bad, err; FailureStatus info; };
+    static const Row rows[] = {
+        { BAD_GEM_AIA, ERR_GEM_AIA, { "AIA", "GEMS3K IPM solver, cold start", false } },
+        { BAD_GEM_SIA, ERR_GEM_SIA, { "SIA", "GEMS3K IPM solver, warm start", false } },
+        { BAD_GEM_AOP, ERR_GEM_AOP, { "AOP", "Optima solver, cold start", false } },
+        { BAD_GEM_SOP, ERR_GEM_SOP, { "SOP", "Optima solver, warm start", false } },
+        { BAD_GEM_ROP, ERR_GEM_ROP, { "ROP", "Optima solver, reference setup", false } },
+        { BAD_GEM_HOP, ERR_GEM_HOP, { "HOP", "GEMS3K IPM solver, then the Optima solver", false } },
+        { BAD_GEM_SHP, ERR_GEM_SHP, { "SHP", "GEMS3K IPM solver with warm start, then the Optima solver", false } },
+    };
+    for( const auto& r : rows )
     {
-    case 0: return { "AIA", "GEMS3K IPM solver, cold start" };
-    case 1: return { "SIA", "GEMS3K IPM solver, warm start" };
-#ifdef USE_OPTIMA_SOLVER
-    case 2: return { "AOP", "Optima solver, cold start" };
-    case 3: return { "SOP", "Optima solver, warm start" };
-    case 4: return { "ROP", "Optima solver, reference setup" };
-    case 5: return { "HOP", "GEMS3K IPM solver, then the Optima solver" };
-    case 6: return { "SHP", "GEMS3K IPM solver with warm start, then the Optima solver" };
-#endif
-    default: return { "?", "" };
+        if( st == r.err )
+            return r.info;
+        if( st == r.bad )
+            return { r.info.mode, r.info.solver, true };
     }
+    return { "?", "", false };
 }
 
 } // namespace
@@ -399,8 +406,9 @@ std::pair<std::string, std::string> failureMode( long int st )
 void TNode::ReportFailure( long int requested, long int st )
 {
     const long int number = ++g_failedCalls;
-    const bool isBad = st != T_ERROR_GEM && ( st - 1 ) % 4 == 2;
-    const auto [modeName, solver] = failureMode( st );
+    const FailureStatus fs = failureStatus( st );
+    const bool isBad = fs.bad;
+    const std::string modeName = fs.mode, solver = fs.solver;
 
     std::string r = fmt::format( "GEMS3K failure report {} (failed calls in this run)\n", number );
     if( st == T_ERROR_GEM )
@@ -514,8 +522,9 @@ std::string TNode::WriteFailureDump( long int requested, long int st, const std:
     char stamp[32];
     std::strftime( stamp, sizeof( stamp ), "%Y%m%d_%H%M%S", &local );
     // the name says that the set is a failure, of which mode and status
-    const std::string base = fmt::format( "gems3k-failure-{}-status{}-{}-{}", failureMode( st ).first == "?" ? "mode"
-                                          : failureMode( st ).first, st, stamp, number );
+    const std::string base = fmt::format( "gems3k-failure-{}-status{}-{}-{}",
+                                          std::string( failureStatus( st ).mode ) == "?" ? "mode" : failureStatus( st ).mode,
+                                          st, stamp, number );
     const std::string lstPath = dir + base + "-dat.lst";
 
     GEMS3KGenerator::IOModes mode = GEMS3KGenerator::f_json;
@@ -639,6 +648,11 @@ long int TNode::GEM_run( bool uPrimalSol )
         ipmlog_error = "E20IPM: Input: " + bad;
         native_trace_decide( "badbulk" );
         CNode->NodeStatusCH = e[1];
+        // no solve ran: the counters of this call are zero
+        CNode->IterDone = 0;
+        pmm->ITF = pmm->ITG = 0;
+        NumIterFIA = NumIterIPM = 0;
+        CalcTime = 0.;
         try
         {
             if( GemsSettings::failure_report )
@@ -2151,9 +2165,11 @@ long int TNode::GEM_run_single( bool uPrimalSol )
         ipmlog_error = "unknown exception";
         CNode->NodeStatusCH = T_ERROR_GEM;
     }
-    ipmlog_file->error("Error Node:{}  time:{}  dt:{}", CNode->NodeHandle, CNode->Tm, CNode->dt);
+    // an attempt that a retry may recover is logged at debug, as in Error()
+    const auto lvl = g_errorsHandledByCaller > 0 ? spdlog::level::debug : spdlog::level::err;
+    ipmlog_file->log( lvl, "Error Node:{}  time:{}  dt:{}", CNode->NodeHandle, CNode->Tm, CNode->dt );
     if( multi_ptr()->base_param()->PSM >= 2  )
-        ipmlog_file->error("{}", ipmlog_error);
+        ipmlog_file->log( lvl, "{}", ipmlog_error );
 
     return CNode->NodeStatusCH;
 }

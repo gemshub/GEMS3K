@@ -305,6 +305,7 @@ std::string GemsSettings::failure_dump_directory = "";
 
 void GemsSettings::set_failure_report( bool on, long report_max, long dump_max )
 {
+    gemsSettings();   // the settings file is read first, so that it does not replace these values later
     failure_report = on;
     if( report_max >= 0 )
         failure_report_max = report_max;
