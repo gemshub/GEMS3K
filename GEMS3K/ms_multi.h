@@ -2036,6 +2036,15 @@ public:
     /// In plain words: warns when an element is present in such a tiny amount that the
     /// Optima solver cannot represent it exactly.
     void SubFloorElementCheck( double dcFloor ) const;
+
+    /// The last linear system that the GEMS3K IPM solver built, as text with each row and column named by its
+    /// element. Empty if no system was built since ForgetLastLinearSystem(). Written into the failure dump.
+    std::string LastLinearSystemText() const;
+    /// Forget the last linear system, so that a new call does not report the system of an earlier call.
+    void ForgetLastLinearSystem() { lastSystemKind = 0; }
+private:
+    int lastSystemKind = 0;          // 0 = none, 1 = mass balance refinement, 2 = main descent
+    long int lastSystemIter = 0;     // IPM iteration at which it was built
 };
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

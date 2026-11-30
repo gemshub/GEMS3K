@@ -6267,6 +6267,8 @@ long int TMultiBase::MakeAndSolveSystemOfLinearEquations( long int N, bool initA
         for( ii = 0; ii < N; ii++ )
             BB[ii] *= Dscale[ii];
     }
+    lastSystemKind = initAppr ? 1 : 2;   // kept for the failure dump
+    lastSystemIter = pm.ITG;
 
 #ifndef PGf90
     Array2D<double> A( N, N, AA );
@@ -6593,6 +6595,45 @@ void TMultiBase::Alloc_A_B( long int newN )
   AA = new  double[newN*newN];
   BB = new  double[newN];
   sizeN = newN;
+}
+
+std::string TMultiBase::LastLinearSystemText() const
+{
+    if( lastSystemKind == 0 || !AA || !BB || sizeN <= 0 )
+        return "";
+    const long int N = sizeN;
+    std::string s;
+    s += fmt::format( "Last linear system of the GEMS3K IPM solver ({} step, IPM iteration {})\n",
+                      lastSystemKind == 1 ? "mass balance refinement" : "main descent", lastSystemIter );
+    s += "Key: each row and each column is one element, in the order of the list below.\n"
+         "  M[i][k] = sum over present species j of a(j,i) * a(j,k) * W(j)\n"
+         "  a(j,i) = number of atoms of element i in species j (the formula matrix)\n"
+         "  W(j)   = weight of species j in this step (its distance to its nearest limit, mostly its amount)\n";
+    if( lastSystemKind == 1 )
+        s += "  In this step rows and columns are scaled so that each nonzero diagonal entry is 1.\n"
+             "  b[i]   = mass balance residual of element i (bulk amount minus the amount in the species), scaled\n"
+             "           in the same way. A large b[i], of either sign, means that the species amounts are far from\n"
+             "           the bulk amount, for example because of the limits set for some species.\n";
+    else
+        s += "  b[i]   = sum over present species j of a(j,i) * F(j) * W(j), F(j) = reduced chemical potential\n";
+    s += "  The solution gives the chemical potential of each element.\n"
+         "  A row of zeros: no present species holds that element.\n"
+         "  Two proportional rows (for example H and O held only by water): the system has no unique solution.\n";
+    s += "Elements:";
+    for( long int i = 0; i < N; i++ )
+        s += fmt::format( " {}={}", i, name_for_message( pm.SB[i], MAXICNAME ) );
+    s += "\n" + fmt::format( "{:>8}", "" );
+    for( long int k = 0; k < N; k++ )
+        s += fmt::format( " {:>12}", name_for_message( pm.SB[k], MAXICNAME ) );
+    s += fmt::format( " | {:>12}\n", "b" );
+    for( long int i = 0; i < N; i++ )
+    {
+        s += fmt::format( "{:>8}", name_for_message( pm.SB[i], MAXICNAME ) );
+        for( long int k = 0; k < N; k++ )
+            s += fmt::format( " {:>12.5e}", AA[i + k*N] );
+        s += fmt::format( " | {:>12.5e}\n", BB[i] );
+    }
+    return s;
 }
 
 void TMultiBase::Free_A_B()

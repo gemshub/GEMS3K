@@ -27,6 +27,9 @@
 //-------------------------------------------------------------------
 
 #include <new>
+#include <atomic>
+#include <chrono>
+#include <fstream>
 #include <algorithm>
 #include <cmath>
 #include "gems3k_timing.h"
@@ -328,6 +331,239 @@ std::string TNode::BulkAmountError() const
                         "or remove the element and its species from the system.", list, minB );
 }
 
+namespace {
+
+// Failed calls in this process, for the report and dump limits (shared by all nodes and threads)
+std::atomic<long> g_failedCalls{ 0 };
+
+// Plain meaning and tip for each solver error code
+struct FailureCodeInfo { const char* code; const char* meaning; const char* tip; };
+const FailureCodeInfo kFailureCodes[] = {
+    { "E02IPM", "The phase check after the solve found that the mass balance is broken.",
+      "Check the species stoichiometry; try the mode AOP or HOP." },
+    { "E03IPM", "The first step, which makes the amounts match the bulk composition, failed.",
+      "Check for elements with very small amounts; try the mode AOP or HOP." },
+    { "E04IPM", "The first step, which makes the amounts match the bulk composition, did not finish in its iteration limit.",
+      "Set pa_DT = -6 or lower for trace elements; try the mode AOP or HOP." },
+    { "E05IPM", "The first step, which makes the amounts match the bulk composition, did not converge.",
+      "Check for elements with very small amounts; try the mode AOP or HOP." },
+    { "E06IPM", "The GEMS3K IPM solver did not reach its convergence tolerance (pa_DK) in the iteration limit (pa_IIM).",
+      "Raise pa_IIM, or increase pa_DK a little; try the mode AOP or HOP." },
+    { "E07IPM", "The system of equations of one step has no unique solution: two elements cannot be told apart.",
+      "Look for an element that no present species holds, or for duplicate species. The dump shows the matrix." },
+    { "W08IPM", "The phase check could not find a stable set of phases.",
+      "Try the mode HOP or AOP, or a cold start." },
+    { "W09IPM", "The phase check could not find a stable set of phases.",
+      "Try the mode HOP or AOP, or a cold start." },
+    { "W14IPM", "The chemical potentials of some elements diverged.",
+      "Check the elements named in the message for very small amounts; try the mode AOP." },
+    { "E16IPM", "The limits set for some species are not valid.",
+      "Check the lower and upper limits (dll, dul) and their codes for the species." },
+    { "E17IPM", "The start values for a species with fixed limits are not valid.",
+      "Check the limits of the species named in the message." },
+    { "E18IPM", "The activity coefficients could not be computed in the warm start.",
+      "Use a cold start (AIA or AOP)." },
+    { "E20IPM", "The amount of an element is zero, negative or too small.",
+      "Set a small positive amount, for example 1e-9 mol, or remove the element and its species." },
+    { "W21IPM", "The Optima answer failed the checks of GEMS3K (mass balance, optimality or phase stability).",
+      "Try the mode HOP or AIA." },
+    { "E90IPM", "The Optima solver did not converge.",
+      "Try the mode HOP or AIA, or raise pa_OptimaMaxIters." },
+    { "E91IPM", "The Optima solver stopped with an error.",
+      "Try the mode HOP or AIA." },
+    { "E93IPM", "The pH or Eh target could not be set up for this system.",
+      "Check that the system has H, the charge and the species H+." },
+};
+
+// Mode name and solver of a status code
+std::pair<std::string, std::string> failureMode( long int st )
+{
+    switch( ( st - 1 ) / 4 )
+    {
+    case 0: return { "AIA", "GEMS3K IPM solver, cold start" };
+    case 1: return { "SIA", "GEMS3K IPM solver, warm start" };
+#ifdef USE_OPTIMA_SOLVER
+    case 2: return { "AOP", "Optima solver, cold start" };
+    case 3: return { "SOP", "Optima solver, warm start" };
+    case 4: return { "ROP", "Optima solver, reference setup" };
+    case 5: return { "HOP", "GEMS3K IPM solver, then the Optima solver" };
+    case 6: return { "SHP", "GEMS3K IPM solver with warm start, then the Optima solver" };
+#endif
+    default: return { "?", "" };
+    }
+}
+
+} // namespace
+
+void TNode::ReportFailure( long int requested, long int st )
+{
+    const long int number = ++g_failedCalls;
+    const bool isBad = st != T_ERROR_GEM && ( st - 1 ) % 4 == 2;
+    const auto [modeName, solver] = failureMode( st );
+
+    std::string r = fmt::format( "GEMS3K failure report {} (failed calls in this run)\n", number );
+    if( st == T_ERROR_GEM )
+        r += fmt::format( "Status {} (T_ERROR_GEM): terminal error, no result. Requested mode: {}.\n", st, requested );
+    else if( isBad )
+        r += fmt::format( "Status {} (BAD_GEM_{}): a result is returned, but it is not fully trusted. Mode {} ({}).\n",
+                          st, modeName, modeName, solver );
+    else
+        r += fmt::format( "Status {} (ERR_GEM_{}): no result. Mode {} ({}). The values in the node are not an answer: "
+                          "they are the inputs or the values of an earlier call.\n", st, modeName, modeName, solver );
+
+    std::string msg = ipmlog_error;
+    if( msg.empty() && pmm && pmm->errorCode[0] )
+        msg = char_array_to_string( pmm->errorCode, 100 ) + " " + char_array_to_string( pmm->errorBuf, 1024 );
+    const FailureCodeInfo* info = nullptr;
+    std::string code;
+    for( size_t p = 0; p + 6 <= msg.size(); p++ )
+    {
+        if( ( msg[p] == 'E' || msg[p] == 'W' ) && isdigit( (unsigned char)msg[p+1] ) && isdigit( (unsigned char)msg[p+2] )
+            && msg.compare( p + 3, 3, "IPM" ) == 0 )
+        {
+            code = msg.substr( p, 6 );
+            break;
+        }
+    }
+    for( const auto& c : kFailureCodes )
+        if( code == c.code )
+            info = &c;
+    if( !code.empty() )
+        r += "Error code: " + code + "\n";
+    r += "Message: " + ( msg.empty() ? std::string( "(the solver gave no message)" ) : msg ) + "\n";
+    if( info )
+    {
+        r += std::string( "Meaning: " ) + info->meaning + "\n";
+        if( msg.find( "Try:" ) == std::string::npos )
+            r += std::string( "Try: " ) + info->tip + "\n";
+    }
+    // an input error is not helped by another mode
+    const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E93IPM";
+    if( inputError )
+        ;
+    else if( modeName == "SIA" || modeName == "SOP" || modeName == "SHP" )
+        r += "Also try: a cold start (AIA, AOP or HOP).\n";
+    else if( modeName == "AIA" )
+        r += "Also try: the mode AOP or HOP.\n";
+    else if( modeName == "AOP" || modeName == "ROP" )
+        r += "Also try: the mode HOP or AIA.\n";
+
+    r += fmt::format( "Conditions: T = {:g} K, P = {:g} bar. Iterations: {} (mass balance refinement {}, IPM {}).\n",
+                      CNode->TK, CNode->P / bar_to_Pa, pmm->ITF + pmm->ITG, pmm->ITF, pmm->ITG );
+    if( isBad && CNode->rMB )
+    {
+        double worst = 0.;
+        long int iw = -1;
+        for( long int i = 0; i < CSD->nICb; i++ )
+        {
+            if( CSD->ccIC[ IC_xDB_to_xCH( i ) ] == IC_CHARGE || CNode->bIC[i] <= 0. )
+                continue;
+            const double rel = fabs( CNode->rMB[i] ) / CNode->bIC[i];
+            if( rel > worst ) { worst = rel; iw = i; }
+        }
+        if( iw >= 0 )
+            r += fmt::format( "Mass balance: the largest relative residual is {:.3g}, for {}.\n", worst,
+                              CSD->ICNL[ IC_xDB_to_xCH( iw ) ] );
+    }
+
+    // The dump: the input files of the call and this report with the last system of equations
+    if( number <= GemsSettings::failure_dump_max )
+    {
+        try
+        {
+            const std::string lst = WriteFailureDump( requested, st, r, number );
+            r += "Dump: " + lst + " (a GEMS3K input set; it can be loaded and run again).\n";
+        }
+        catch( std::exception& e ) { r += std::string( "Dump: not written (" ) + e.what() + ").\n"; }
+        catch( TError& e ) { r += "Dump: not written (" + e.mess + ").\n"; }
+    }
+
+    lastFailureReport_ = r;
+    const long int maxReports = GemsSettings::failure_report_max;
+    if( number <= maxReports )
+    {
+        failureMessage_ = r;
+        node_logger->error( "{}", r );
+    }
+    else if( number == maxReports + 1 )
+    {
+        failureMessage_ = fmt::format( "GEMS3K: {} failure reports were shown; later failures are not shown. Change the "
+                                       "limit with \"report-max\" in the section \"failure\" of gems3k-config.json, or switch "
+                                       "the reports off with \"report\": false.", maxReports );
+        node_logger->error( "{}", failureMessage_ );
+    }
+    else
+        node_logger->debug( "{}", r );
+}
+
+std::string TNode::WriteFailureDump( long int requested, long int st, const std::string& report, long int number )
+{
+    std::string dir = GemsSettings::failure_dump_directory.empty() ? GemsSettings::data_logger_directory
+                                                                   : GemsSettings::failure_dump_directory;
+    if( !dir.empty() && dir.back() != '/' && dir.back() != '\\' )
+        dir += "/";
+    const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::system_clock::now().time_since_epoch() ).count();
+    // the name says that the set is a failure, of which mode and status
+    const std::string base = fmt::format( "gems3k-failure-{}-status{}-{}-{}", failureMode( st ).first == "?" ? "mode"
+                                          : failureMode( st ).first, st, stamp, number );
+    const std::string lstPath = dir + base + "-dat.lst";
+
+    GEMS3KGenerator::IOModes mode = GEMS3KGenerator::f_json;
+#ifndef NO_THERMOFUN
+    if( thermo_engine )
+        mode = GEMS3KGenerator::f_thermofun;
+#endif
+    GEMS3KGenerator gen( lstPath, 1, mode );
+    if( !gen.create_dir() )
+        throw std::runtime_error( "cannot create the directory " + gen.get_dir() );
+
+    const std::string setName = current_output_set_name;
+    const long int status = CNode->NodeStatusCH;
+    struct Restore {
+        TNode* n; std::string set; long int st;
+        ~Restore() { n->current_output_set_name = set; n->CNode->NodeStatusCH = st; }
+    } restore{ this, setName, status };
+    current_output_set_name = gen.get_name();
+
+    std::fstream fLst( lstPath, std::ios::out );
+    if( !fLst.good() )
+        throw std::runtime_error( "cannot write " + lstPath );
+    fLst << gen.gen_dat_lst_head();
+    {
+        std::fstream f( gen.get_ipm_path(), std::ios::out );
+        multi_ptr()->write_ipm_format_stream( f, mode, false, false, false, current_output_set_name );
+    }
+    {
+        std::fstream f( gen.get_dch_path(), std::ios::out );
+        dbr_dch_api::write_dch_format_stream( current_output_set_name, CSD, f, mode, false, false );
+    }
+#ifndef NO_THERMOFUN
+    if( mode >= GEMS3KGenerator::f_thermofun )
+    {
+        std::fstream f( gen.get_thermofun_path(), std::ios::out );
+        write_ThermoFun_format_stream( f, false );
+    }
+#endif
+    // the node data with the requested mode, so that the set runs the same call again
+    CNode->NodeStatusCH = requested;
+    const std::string dbrName = gen.gen_dbr_file_name( 0, 0 );
+    write_dbr_format_file( gen.get_path( dbrName ), mode, false, false, false );
+    fLst << " \"" << dbrName << "\"\n";
+
+    std::fstream fRep( dir + base + "-report.txt", std::ios::out );
+    fRep << report;
+    fRep << "Dump: " << lstPath << "\n";
+    if( requested == NEED_GEM_SIA || requested == NEED_GEM_SOP || requested == NEED_GEM_SHP )
+        fRep << "Note: this was a warm start. The node data in the dump hold the values after the failed call, "
+                "so a run of the dump starts from other start values.\n";
+    const std::string sys = multi_ptr()->LastLinearSystemText();
+    fRep << "\n" << ( sys.empty() ? std::string( "No linear system of the GEMS3K IPM solver was built in this call. "
+                                                 "For the matrices of the Optima solver, set GEMS3K_OPTIMA_STEPTRACE_FILE "
+                                                 "and GEMS3K_OPTIMA_STEPTRACE_HESSIAN.\n" ) : sys );
+    return lstPath;
+}
+
 // A retry that recovered the answer is a detail (debug level); one that did not stays at the info level
 static spdlog::level::level_enum retryLevel( bool recovered )
 {
@@ -352,6 +588,10 @@ static bool callFailed( long int st )
 long int TNode::GEM_run( bool uPrimalSol )
 {
     WarnIfSystemTooLarge();
+    gemsSettings();   // reads the settings file once, with the failure report settings
+    lastFailureReport_.clear();
+    failureMessage_.clear();
+    multi_ptr()->ForgetLastLinearSystem();
     // A time step without any kinetic phase has no effect: the call runs as with dt = 0, and the caller's dt is
     // given back on every exit. (A transport code can export equilibrium nodes with its time step.)
     struct NoKineticsTimeStep {
@@ -373,7 +613,8 @@ long int TNode::GEM_run( bool uPrimalSol )
     const long int requested = CNode->NodeStatusCH;
     ApplyDbrTargets( requested );
     restoreEnteredComposition( requested );
-    // An element amount below pa_DB is an input error: a calculation request fails at once, without retries.
+    // A calculation request starts with no error message. An element amount below pa_DB is an input error:
+    // the call fails at once, without retries.
     const long int errOf[][2] = { { NEED_GEM_AIA, ERR_GEM_AIA }, { NEED_GEM_SIA, ERR_GEM_SIA },
                                   { NEED_GEM_AOP, ERR_GEM_AOP }, { NEED_GEM_SOP, ERR_GEM_SOP },
                                   { NEED_GEM_ROP, ERR_GEM_ROP }, { NEED_GEM_HOP, ERR_GEM_HOP },
@@ -382,13 +623,21 @@ long int TNode::GEM_run( bool uPrimalSol )
     {
         if( e[0] != requested )
             continue;
+        ipmlog_error.clear();   // the message of an earlier call is not reported for this one
         const std::string bad = BulkAmountError();
         if( bad.empty() )
             break;
-        ipmlog_error = bad;
+        ipmlog_error = "E20IPM: Input: " + bad;
         native_trace_decide( "badbulk" );
         CNode->NodeStatusCH = e[1];
-        node_logger->error( "GEM_run(): {}", bad );
+        try
+        {
+            if( GemsSettings::failure_report )
+                ReportFailure( requested, e[1] );
+            else
+                node_logger->error( "GEM_run(): {}", ipmlog_error );
+        }
+        catch( ... ) {}   // the status is returned even if the message cannot be written
         return CNode->NodeStatusCH;
     }
 #ifdef USE_OPTIMA_SOLVER
@@ -432,7 +681,9 @@ long int TNode::GEM_run( bool uPrimalSol )
     }
     try
     {
-        if( !ipmlog_error.empty() && callFailed( st ) )
+        if( callFailed( st ) && GemsSettings::failure_report )
+            ReportFailure( requested, st );
+        else if( !ipmlog_error.empty() && callFailed( st ) )
             node_logger->error( "{}", ipmlog_error );
     }
     catch( ... ) {}   // the status is returned even if the message cannot be written

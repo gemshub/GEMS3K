@@ -298,6 +298,19 @@ size_t GemsSettings::log_file_size = 1048576;
 size_t GemsSettings::log_file_count = 1;
 bool GemsSettings::log_thermodynamic = false;
 double GemsSettings::hkf_tfmax = 628.15;
+bool GemsSettings::failure_report = true;
+long GemsSettings::failure_report_max = 10;
+long GemsSettings::failure_dump_max = 1;
+std::string GemsSettings::failure_dump_directory = "";
+
+void GemsSettings::set_failure_report( bool on, long report_max, long dump_max )
+{
+    failure_report = on;
+    if( report_max >= 0 )
+        failure_report_max = report_max;
+    if( dump_max >= 0 )
+        failure_dump_max = dump_max;
+}
 
 
 GemsSettings& gemsSettings()
@@ -312,6 +325,13 @@ GemsSettings::GemsSettings(const std::string &config_file_path):
     update_logger();
     if( auto thermo = section("thermodynamics") )
         hkf_tfmax = thermo->value_or_default("hkf-tfmax", hkf_tfmax);
+    if( auto fail = section("failure") )
+    {
+        failure_report = fail->value_or_default("report", failure_report);
+        failure_report_max = fail->value_or_default("report-max", failure_report_max);
+        failure_dump_max = fail->value_or_default("dump-max", failure_dump_max);
+        failure_dump_directory = fail->value_or_default<std::string>("dump-directory", failure_dump_directory);
+    }
     //std::fstream f_out( settings_file_name, std::ios::out );
     //f_out << dump();
 }

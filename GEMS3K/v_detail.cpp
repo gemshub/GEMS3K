@@ -41,7 +41,10 @@ bool CalculationCancelled() { return g_calculationCancel.load(); }
 
 void LogError (const std::string& title, const std::string& message)
 {
-    gems_logger->error("{}: {}", logTitle( title ), message);
+    if( g_errorsHandledByCaller > 0 )
+        gems_logger->debug("{}: {}", logTitle( title ), message);
+    else
+        gems_logger->error("{}: {}", logTitle( title ), message);
 }
 
 void ErrorIf (bool error, const std::string& title, const std::string& message)
