@@ -307,6 +307,27 @@ void TNode::WarnIfSystemTooLarge()
     }
 }
 
+// The solvers need a positive amount of each element. The last entry (the charge) is not checked.
+std::string TNode::BulkAmountError() const
+{
+    const double minB = multi_ptr()->base_param()->DB;
+    std::string list;
+    for( long int i = 0; i < CSD->nICb-1; i++ )
+    {
+        if( CNode->bIC[i] >= minB )
+            continue;
+        if( !list.empty() )
+            list += ", ";
+        list += CSD->ICNL[ IC_xDB_to_xCH( i ) ] + " = "
+              + fmt::format( "{:g}", CNode->bIC[i] ) + " mol";
+    }
+    if( list.empty() )
+        return "";
+    return fmt::format( "The amount of an element is zero, negative or too small: {}. The solvers need at least "
+                        "{:g} mol (pa_DB) of each element. Set a small positive amount, for example 1e-9 mol, "
+                        "or remove the element and its species from the system.", list, minB );
+}
+
 // A retry that recovered the answer is a detail (debug level); one that did not stays at the info level
 static spdlog::level::level_enum retryLevel( bool recovered )
 {
@@ -352,6 +373,24 @@ long int TNode::GEM_run( bool uPrimalSol )
     const long int requested = CNode->NodeStatusCH;
     ApplyDbrTargets( requested );
     restoreEnteredComposition( requested );
+    // An element amount below pa_DB is an input error: a calculation request fails at once, without retries.
+    const long int errOf[][2] = { { NEED_GEM_AIA, ERR_GEM_AIA }, { NEED_GEM_SIA, ERR_GEM_SIA },
+                                  { NEED_GEM_AOP, ERR_GEM_AOP }, { NEED_GEM_SOP, ERR_GEM_SOP },
+                                  { NEED_GEM_ROP, ERR_GEM_ROP }, { NEED_GEM_HOP, ERR_GEM_HOP },
+                                  { NEED_GEM_SHP, ERR_GEM_SHP } };
+    for( const auto& e : errOf )
+    {
+        if( e[0] != requested )
+            continue;
+        const std::string bad = BulkAmountError();
+        if( bad.empty() )
+            break;
+        ipmlog_error = bad;
+        native_trace_decide( "badbulk" );
+        CNode->NodeStatusCH = e[1];
+        node_logger->error( "GEM_run(): {}", bad );
+        return CNode->NodeStatusCH;
+    }
 #ifdef USE_OPTIMA_SOLVER
     multi_ptr()->hop_split = TMultiBase::HopLegSplit();   // no split of an earlier call is reported for this one
 #endif
@@ -2040,15 +2079,9 @@ void TNode::unpackDataBr( bool uPrimalSol )
         }
     }
     for( ii=0; ii<CSD->nICb; ii++ )
-    {
         pmm->B[ CSD->xic[ii] ] = CNode->bIC[ii];
-        if( ii < CSD->nICb-1 && pmm->B[ CSD->xic[ii] ] < multi_ptr()->base_param()->DB )
-        {
-            Error("unpackDataBr", std::string("Bulk mole amount of IC ")+
-                  char_array_to_string(pmm->SB[CSD->xic[ii]], 6)+" is "+
-                    std::to_string(pmm->B[ CSD->xic[ii] ])+" - out of range" );
-        }
-    }
+    if( const std::string bad = BulkAmountError(); !bad.empty() )
+        Error( "unpackDataBr", bad );
     for( ii=0; ii<CSD->nPHb; ii++ )
     {
         if( CSD->nAalp > 0 )

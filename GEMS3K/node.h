@@ -1465,6 +1465,8 @@ protected:
     long int GEM_run_single( bool uPrimalSol );
     /// The layers of GEM_run(), outermost first; each calls the next.
     void WarnIfSystemTooLarge();
+    /// Message that names each element with an amount below pa_DB (zero or negative included), or empty.
+    std::string BulkAmountError() const;
     long int GEM_run_rescue( bool uPrimalSol );     // pa_FailRescue
     long int GEM_run_capped( bool uPrimalSol );     // pa_OptimaCallCap
     long int GEM_run_dry_redo( bool uPrimalSol );   // pa_OptimaDryRetry
