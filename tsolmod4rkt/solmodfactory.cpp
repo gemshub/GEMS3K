@@ -25,6 +25,7 @@
 
 #include <fstream>
 #include "solmodfactory.h"
+#include "thermofun_settings.h"
 #include "jsonconfig.h"
 #include "datach_api.h"
 #include "num_methods.h"
@@ -505,6 +506,7 @@ bool SolModFactory::load_ThermoEngine(const std::string &thermo_file_or_string)
 
 #ifndef NO_THERMOFUN
     thermo_engine.reset(new ThermoFun::ThermoEngine(thermo_file_or_string));
+    thermofun_settings::configureForGems(*thermo_engine);
     TSolMod::solmod_logger->trace("Read ThermoEngine: {}", thermo_file_or_string);
     return true;
 #else
@@ -609,12 +611,12 @@ bool SolModFactory::load_all_thermodynamic_from_thermo(double TK, double PPa)
             // depending on the presence of these arrays in DATACH and Multi structures
             for( j=jb; j<je; j++ )
             {
-                std::string symbol = CSD->DCNL[j];
+                std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[j], pmp->DCC[j] );
                 auto propAl    = thermo_engine->thermoPropertiesSubstance(funT, funP, symbol);
 
                 G0 = propAl.gibbs_energy.val;
-                pmp->Vol[j] = propAl.volume.val*10;
-                if( pmp->V0 ) pmp->V0[j] = propAl.volume.val/bar_to_Pa;
+                pmp->Vol[j] = propAl.volume.val * thermofun_settings::volume_to_cm3;
+                if( pmp->V0 ) pmp->V0[j] = propAl.volume.val * thermofun_settings::volume_to_cm3 * 1e-6;   // m3/mol
                 if( pmp->S0 ) pmp->S0[j] = propAl.entropy.val;
                 if( pmp->H0 ) pmp->H0[j] = propAl.enthalpy.val;
                 if( pmp->Cp0 ) pmp->Cp0[j] = propAl.heat_capacity_cp.val;

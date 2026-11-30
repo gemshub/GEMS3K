@@ -27,6 +27,7 @@
 
 #include  <sstream>
 #include "node.h"
+#include "thermofun_settings.h"
 #include "num_methods.h"
 #include "gdatastream.h"
 //#include "io_keyvalue.h"
@@ -604,6 +605,7 @@ bool TNode::load_ThermoEngine(const std::string &thermo_file_or_string)
 
 #ifndef NO_THERMOFUN
     thermo_engine.reset(new ThermoFun::ThermoEngine(thermo_file_or_string));
+    thermofun_settings::configureForGems(*thermo_engine);
     node_logger->debug("ThermoEngine substances: {}", thermo_engine->database().numberOfSubstances());
     node_logger->debug("Read ThermoEngine: {}", thermo_file_or_string);
     return true;
@@ -721,11 +723,11 @@ bool TNode::load_all_thermodynamic_from_thermo( double TK, double PPa )
             // depending on the presence of these arrays in DATACH and Multi structures
             for( j=jb; j<je; j++ )
             {
-                std::string symbol = CSD->DCNL[j];
+                std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[j], pmm->DCC[j] );
                 auto propAl    = thermo_engine->thermoPropertiesSubstance(funT, funP, symbol);
 
                 G0 = propAl.gibbs_energy.val;
-                pmm->Vol[j] = propAl.volume.val*10;
+                pmm->Vol[j] = propAl.volume.val * thermofun_settings::volume_to_cm3;
                 if( pmm->S0 ) pmm->S0[j] = propAl.entropy.val;
                 if( pmm->H0 ) pmm->H0[j] = propAl.enthalpy.val;
                 if( pmm->Cp0 ) pmm->Cp0[j] = propAl.heat_capacity_cp.val;

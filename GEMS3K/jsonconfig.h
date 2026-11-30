@@ -206,6 +206,20 @@ public:
     static size_t log_file_size;
     static size_t log_file_count;
     static bool log_thermodynamic;
+    /// HKF g function: T (K) where its difference function f has faded out, key "hkf-tfmax" of the section "thermodynamics".
+    /// 628.15 (355 C) is the rule of SUPCRT92. A higher value fades f out smoothly between 355 C and this T.
+    static double hkf_tfmax;
+
+    /// Failure reports, section "failure" of the settings file. A failed GEM_run() call gets a report with the
+    /// reason and tips (key "report", default true). Only the first "report-max" reports are logged (default 10);
+    /// later ones are kept in TNode::lastFailureReport() only. The first "dump-max" failed calls also write their
+    /// input files and the report into "dump-directory" (default 1 call; the logs directory or the current one).
+    static bool failure_report;
+    static long failure_report_max;
+    static long failure_dump_max;
+    static std::string failure_dump_directory;
+    /// Set the failure reports from a program. A negative limit leaves that limit unchanged.
+    static void set_failure_report( bool on, long report_max = -1, long dump_max = -1 );
 
     /// Add default logger directory if only the file name
     static std::string with_directory(const std::string& logfile_name);

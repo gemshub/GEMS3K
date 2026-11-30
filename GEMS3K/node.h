@@ -1426,6 +1426,17 @@ public:
         ipmlog_error.clear();
     }
 
+    /// Report of the last GEM_run() call if it failed: status, error code, reason, tips. Empty after a good call
+    /// or when failure reports are off (GemsSettings::failure_report).
+    const std::string& lastFailureReport() const {
+        return lastFailureReport_;
+    }
+    /// Text to show to the user for the last call: the report while the report limit is not reached, one notice
+    /// when it is reached, and empty after that or after a good call.
+    const std::string& failureMessage() const {
+        return failureMessage_;
+    }
+
     /// Generate thermodynamic data from ThermoEngine
     bool load_all_thermodynamic_from_thermo( double TK, double PPa );
 
@@ -1465,6 +1476,13 @@ protected:
     long int GEM_run_single( bool uPrimalSol );
     /// The layers of GEM_run(), outermost first; each calls the next.
     void WarnIfSystemTooLarge();
+    /// Message that names each element with an amount below pa_DB (zero or negative included), or empty.
+    std::string BulkAmountError() const;
+    /// Build the failure report of a call, log it within the report limit, and write a dump within the dump limit.
+    void ReportFailure( long int requested, long int st );
+    /// Write the inputs of the failed call and its report into the dump directory; returns the file list path.
+    std::string WriteFailureDump( long int requested, long int st, const std::string& report, long int number );
+    std::string lastFailureReport_, failureMessage_;
     long int GEM_run_rescue( bool uPrimalSol );     // pa_FailRescue
     long int GEM_run_capped( bool uPrimalSol );     // pa_OptimaCallCap
     long int GEM_run_dry_redo( bool uPrimalSol );   // pa_OptimaDryRetry
