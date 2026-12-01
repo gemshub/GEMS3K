@@ -164,6 +164,8 @@ To read config data add access to ```gemsSettings()``` object.
 
 * **log.level**     - level for all loggers except defined into log.module_level 
 * **log.module_level**  - specific level for particular logger
+  The loggers `thermofun` and `chemicalfun` show only errors by default. Their warnings are about the thermodynamic data.
+  To see them, set their level here, for example `"thermofun": "warn"`.
 * **log.modules**   - list of existing loggers
 * **log.file**  - description of rotating file sink based on size 
 * **log.file.modules**  - list of loggers to file
