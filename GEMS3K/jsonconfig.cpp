@@ -347,17 +347,25 @@ GemsSettings::~GemsSettings()
 
 spdlog::level::level_enum GemsSettings::get_level(const std::string &module_name)
 {
+    // The database loggers show only errors, unless "module_level" names them: their warnings are about the data, not the run
+    const bool database = ( module_name == "thermofun" || module_name == "chemicalfun" );
     if (!log_section) {
-        return spdlog::level::warn;
+        return database ? spdlog::level::err : spdlog::level::warn;
     }
-    auto level_name = log_section->value_or_default<std::string>("module_level."+module_name, gems3k_logger_level);
-    return spdlog::level::from_str(level_name);
+    auto level = spdlog::level::from_str(
+                log_section->value_or_default<std::string>("module_level."+module_name, gems3k_logger_level));
+    if (database && !log_section->contains("module_level."+module_name))
+        level = std::max(level, spdlog::level::err);
+    return level;
 }
 
 bool GemsSettings::update_logger()
 {
     log_section = section(logger_section_name);
     if (!log_section) {
+        for(const auto& lname: {"thermofun", "chemicalfun"})
+            if(auto logger = spdlog::get(lname))
+                logger->set_level(get_level(lname));
         return false;
     }
 

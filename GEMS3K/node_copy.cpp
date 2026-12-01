@@ -604,6 +604,7 @@ bool TNode::load_ThermoEngine(const std::string &thermo_file_or_string)
     }
 
 #ifndef NO_THERMOFUN
+    gemsSettings();   // the log levels are set before ThermoFun reads the data
     thermo_engine.reset(new ThermoFun::ThermoEngine(thermo_file_or_string));
     thermofun_settings::configureForGems(*thermo_engine);
     node_logger->debug("ThermoEngine substances: {}", thermo_engine->database().numberOfSubstances());
