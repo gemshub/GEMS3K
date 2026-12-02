@@ -6621,13 +6621,13 @@ std::string TMultiBase::LastLinearSystemText() const
         s += "  b[i]   = sum over present species j of a(j,i) * F(j) * W(j), F(j) = reduced chemical potential\n";
     s += "  The solution gives the chemical potential of each element.\n"
          "  A row of zeros: no present species holds that element.\n";
-    // M is a Gram matrix, so two rows are proportional if M[i][k]^2 = M[i][i] * M[k][k]
+    // M is a Gram matrix: two rows are proportional if M[i][k]^2 = M[i][i] * M[k][k]. The test has a tolerance.
     for( long int i = 0; i < N; i++ )
         for( long int k = i + 1; k < N; k++ )
         {
             const double d = sqrt( fabs( AA[i + i*N] ) ) * sqrt( fabs( AA[k + k*N] ) );
             if( d > 0. && fabs( AA[i + k*N] ) >= ( 1. - 1e-10 ) * d )
-                s += fmt::format( "  The rows of {} and {} are proportional: the system has no unique solution.\n",
+                s += fmt::format( "  The rows of {} and {} are proportional or almost proportional: the solution can be inaccurate or not unique.\n",
                                   name_for_message( pm.SB[i], MAXICNAME ), name_for_message( pm.SB[k], MAXICNAME ) );
         }
     s += "Elements:";

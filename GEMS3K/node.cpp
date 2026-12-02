@@ -717,6 +717,9 @@ long int TNode::GEM_run( bool uPrimalSol )
                                   { NEED_GEM_AOP, ERR_GEM_AOP }, { NEED_GEM_SOP, ERR_GEM_SOP },
                                   { NEED_GEM_ROP, ERR_GEM_ROP }, { NEED_GEM_HOP, ERR_GEM_HOP },
                                   { NEED_GEM_SHP, ERR_GEM_SHP } };
+#ifdef USE_OPTIMA_SOLVER
+    multi_ptr()->hop_split = TMultiBase::HopLegSplit();   // no split of an earlier call is reported for this one
+#endif
     for( const auto& e : errOf )
     {
         if( e[0] != requested )
@@ -743,9 +746,6 @@ long int TNode::GEM_run( bool uPrimalSol )
         catch( ... ) {}   // the status is returned even if the message cannot be written
         return CNode->NodeStatusCH;
     }
-#ifdef USE_OPTIMA_SOLVER
-    multi_ptr()->hop_split = TMultiBase::HopLegSplit();   // no split of an earlier call is reported for this one
-#endif
     long int st = T_ERROR_GEM;
     if( gems3k_timing::enabled() )
         gems3k_timing::acc = gems3k_timing::Acc();   // a call that ended on an error leaves no sums for this one
