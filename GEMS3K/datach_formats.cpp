@@ -36,7 +36,8 @@
 
 const std::string _GEMIPM_version_stamp = std::string(" GEMS3K v.") + GEMS3K_VERSION +
                                           " (ChemicalFun v." + GEMS3K_ChemicalFun +
-                                          ", ThermoFun v." + GEMS3K_ThermoFun + ") c."
+                                          ", ThermoFun v." + GEMS3K_ThermoFun +
+                                          ", Optima v." + GEMS3K_Optima + ") c."
                                           + GEMS3K_VERSION_HASH;
 
 namespace  dbr_dch_api {

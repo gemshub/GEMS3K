@@ -2040,6 +2040,8 @@ public:
     /// The last linear system that the GEMS3K IPM solver built, as text with each row and column named by its
     /// element. Empty if no system was built since ForgetLastLinearSystem(). Written into the failure dump.
     std::string LastLinearSystemText() const;
+    /// The same matrix and right-hand side as a CSV table, in full precision (empty if there is none)
+    std::string LastLinearSystemCsv() const;
     /// Forget the last linear system, so that a new call does not report the system of an earlier call.
     void ForgetLastLinearSystem() { lastSystemKind = 0; }
 private:

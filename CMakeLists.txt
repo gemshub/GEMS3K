@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.16..4.2)
 
 # Set the name of the project
-project(GEMS3K VERSION 5.3.0 LANGUAGES CXX C)
+project(GEMS3K VERSION 5.3.1 LANGUAGES CXX C)
 
 # The tests are built only with -DBUILD_TESTING=ON; ctest then finds them
 set(BUILD_TESTING OFF CACHE BOOL "Build the GEMS3K tests")
@@ -147,6 +147,12 @@ if(USE_THERMOFUN MATCHES ON)
 else()
    set(GEMS3K_ChemicalFun "-")
    set(GEMS3K_ThermoFun "-")
+endif()
+
+if(USE_OPTIMA_SOLVER AND Optima_VERSION)
+   set(GEMS3K_Optima "${Optima_VERSION}")
+else()
+   set(GEMS3K_Optima "-")
 endif()
 
 configure_file(

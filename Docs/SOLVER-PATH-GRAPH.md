@@ -1,4 +1,4 @@
-# GEMS3K 5.3.0 — solver paths
+# GEMS3K 5.3.1 — solver paths
 
 This page shows what happens when you call `GEM_run()` in each calculation mode. It shows which solver runs
 first. It shows what the solver tries when a calculation fails. It shows when the solver stops.

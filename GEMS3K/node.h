@@ -1431,7 +1431,8 @@ public:
     const std::string& lastFailureReport() const {
         return lastFailureReport_;
     }
-    /// Text to show to the user for the last call: the report while the report limit is not reached, one notice
+    /// Text to show to the user for the last call: the report (one line for a BAD result without "report-bad")
+    /// while the report limit is not reached, one notice
     /// when it is reached, and empty after that or after a good call.
     const std::string& failureMessage() const {
         return failureMessage_;
