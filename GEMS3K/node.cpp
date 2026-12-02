@@ -490,6 +490,9 @@ void TNode::ReportFailure( long int requested, long int st )
                           hop.fiaNative + hop.ipmNative, hop.fiaNative, hop.ipmNative, hop.fiaOptima + hop.ipmOptima );
     else if( ( modeName == "AOP" || modeName == "SOP" || modeName == "ROP" ) && pmm->ITF == 0 )
         r += fmt::format( "Iterations: {} (Optima solver).\n", pmm->ITG );
+    else if( modeName == "HOP" || modeName == "SHP" || modeName == "AOP" || modeName == "SOP" || modeName == "ROP" )
+        // the counters can hold iterations of both solvers
+        r += fmt::format( "Iterations: {} (all solvers).\n", pmm->ITF + pmm->ITG );
     else
         r += fmt::format( "Iterations: {} (mass balance refinement {}, IPM {}).\n", pmm->ITF + pmm->ITG, pmm->ITF, pmm->ITG );
     if( isBad && CNode->rMB )
