@@ -149,6 +149,12 @@ else()
    set(GEMS3K_ThermoFun "-")
 endif()
 
+if(USE_OPTIMA_SOLVER AND Optima_VERSION)
+   set(GEMS3K_Optima "${Optima_VERSION}")
+else()
+   set(GEMS3K_Optima "-")
+endif()
+
 configure_file(
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gems3k_version.h.in"
   "${CMAKE_CURRENT_SOURCE_DIR}/GEMS3K/gems3k_version.h"

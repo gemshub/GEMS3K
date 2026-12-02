@@ -5,3 +5,4 @@
 #cmakedefine GEMS3K_GIT_BRANCH "@GEMS3K_GIT_BRANCH@"
 #cmakedefine GEMS3K_ChemicalFun "@GEMS3K_ChemicalFun@"
 #cmakedefine GEMS3K_ThermoFun "@GEMS3K_ThermoFun@"
+#cmakedefine GEMS3K_Optima "@GEMS3K_Optima@"

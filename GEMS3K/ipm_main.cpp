@@ -6603,8 +6603,8 @@ std::string TMultiBase::LastLinearSystemText() const
         return "";
     const long int N = sizeN;
     std::string s;
-    s += fmt::format( "Last linear system of the GEMS3K IPM solver ({} step, IPM iteration {})\n",
-                      lastSystemKind == 1 ? "mass balance refinement" : "main descent", lastSystemIter );
+    s += fmt::format( "Last linear system of the GEMS3K IPM solver: {} of the element balances ({} step, IPM iteration {})\n",
+                      lastSystemKind == 1 ? "scaled Jacobian" : "Jacobian", lastSystemKind == 1 ? "mass balance refinement" : "main descent", lastSystemIter );
     s += "Key: each row and each column is one element, in the order of the list below.\n"
          "  M[i][k] = sum over present species j of a(j,i) * a(j,k) * W(j)\n"
          "  a(j,i) = number of atoms of element i in species j (the formula matrix)\n"
@@ -6620,8 +6620,16 @@ std::string TMultiBase::LastLinearSystemText() const
     else
         s += "  b[i]   = sum over present species j of a(j,i) * F(j) * W(j), F(j) = reduced chemical potential\n";
     s += "  The solution gives the chemical potential of each element.\n"
-         "  A row of zeros: no present species holds that element.\n"
-         "  Two proportional rows (for example H and O held only by water): the system has no unique solution.\n";
+         "  A row of zeros: no present species holds that element.\n";
+    // M is a Gram matrix, so two rows are proportional if M[i][k]^2 = M[i][i] * M[k][k]
+    for( long int i = 0; i < N; i++ )
+        for( long int k = i + 1; k < N; k++ )
+        {
+            const double d = sqrt( fabs( AA[i + i*N] ) ) * sqrt( fabs( AA[k + k*N] ) );
+            if( d > 0. && fabs( AA[i + k*N] ) >= ( 1. - 1e-10 ) * d )
+                s += fmt::format( "  The rows of {} and {} are proportional: the system has no unique solution.\n",
+                                  name_for_message( pm.SB[i], MAXICNAME ), name_for_message( pm.SB[k], MAXICNAME ) );
+        }
     s += "Elements:";
     for( long int i = 0; i < N; i++ )
         s += fmt::format( " {}={}", i, name_for_message( pm.SB[i], MAXICNAME ) );
@@ -6635,6 +6643,25 @@ std::string TMultiBase::LastLinearSystemText() const
         for( long int k = 0; k < N; k++ )
             s += fmt::format( " {:>12.5e}", AA[i + k*N] );
         s += fmt::format( " | {:>12.5e}\n", BB[i] );
+    }
+    return s;
+}
+
+std::string TMultiBase::LastLinearSystemCsv() const
+{
+    if( lastSystemKind == 0 || !AA || !BB || sizeN <= 0 )
+        return "";
+    const long int N = sizeN;
+    std::string s = "element";
+    for( long int k = 0; k < N; k++ )
+        s += "," + name_for_message( pm.SB[k], MAXICNAME );
+    s += ",b\n";
+    for( long int i = 0; i < N; i++ )
+    {
+        s += name_for_message( pm.SB[i], MAXICNAME );
+        for( long int k = 0; k < N; k++ )
+            s += fmt::format( ",{:.17g}", AA[i + k*N] );
+        s += fmt::format( ",{:.17g}\n", BB[i] );
     }
     return s;
 }

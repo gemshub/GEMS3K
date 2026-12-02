@@ -336,6 +336,7 @@ namespace {
 
 // Failed calls in this process, for the report and dump limits (shared by all nodes and threads)
 std::atomic<long> g_failedCalls{ 0 };
+std::atomic<long> g_badResults{ 0 };   // BAD results without a report
 
 // Plain meaning and tip for each solver error code
 struct FailureCodeInfo { const char* code; const char* meaning; const char* tip; };
@@ -440,40 +441,78 @@ void TNode::ReportFailure( long int requested, long int st )
     if( !code.empty() )
         r += "Error code: " + code + "\n";
     r += "Message: " + ( msg.empty() ? std::string( "(the solver gave no message)" ) : msg ) + "\n";
+    if( isBad )
+    {
+        if( msg.find( "Optima leg failed after a successful native solve" ) != std::string::npos )
+            r += "Answer: from the GEMS3K IPM solver, which converged. The Optima part that ran after it failed, so it did not confirm the answer.\n";
+        else
+            r += "Answer: it did not pass every check of GEMS3K. See the message.\n";
+    }
+    // the modes to try next, never the mode that failed
+    std::string otherModes;
+    if( modeName == "SIA" || modeName == "SOP" || modeName == "SHP" )
+        otherModes = "a cold start (AIA or AOP)";
+    else if( modeName == "AIA" )
+        otherModes = "the mode AOP or HOP";
+    else if( modeName == "HOP" )
+        otherModes = "the mode AIA or AOP";
+    else if( modeName == "AOP" || modeName == "ROP" )
+        otherModes = "the mode HOP or AIA";
+    bool modesShown = false;
     if( info )
     {
         r += std::string( "Meaning: " ) + info->meaning + "\n";
         if( msg.find( "Try:" ) == std::string::npos )
-            r += std::string( "Try: " ) + info->tip + "\n";
+        {
+            std::string tip = info->tip;
+            for( const std::string modes : { "the mode HOP or AOP, or a cold start", "the mode HOP or AOP", "the mode AOP or HOP",
+                                             "the mode HOP or AIA", "the mode AOP" } )
+            {
+                const size_t at = tip.find( modes );
+                if( at == std::string::npos || otherModes.empty() )
+                    continue;
+                tip.replace( at, modes.size(), otherModes );
+                modesShown = true;
+                break;
+            }
+            r += "Try: " + tip + "\n";
+        }
     }
     // an input error is not helped by another mode
     const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E93IPM";
-    if( inputError )
-        ;
-    else if( modeName == "SIA" || modeName == "SOP" || modeName == "SHP" )
-        r += "Also try: a cold start (AIA, AOP or HOP).\n";
-    else if( modeName == "AIA" )
-        r += "Also try: the mode AOP or HOP.\n";
-    else if( modeName == "AOP" || modeName == "ROP" )
-        r += "Also try: the mode HOP or AIA.\n";
+    if( !inputError && !modesShown && !otherModes.empty() )
+        r += "Also try: " + otherModes + ".\n";
 
-    r += fmt::format( "Conditions: T = {:g} K, P = {:g} bar. Iterations: {} (mass balance refinement {}, IPM {}).\n",
-                      CNode->TK, CNode->P / bar_to_Pa, pmm->ITF + pmm->ITG, pmm->ITF, pmm->ITG );
+    r += fmt::format( "Conditions: T = {:g} K, P = {:g} bar.\n", CNode->TK, CNode->P / bar_to_Pa );
+    const TMultiBase::HopLegSplit& hop = multi_ptr()->hop_split;
+    if( ( modeName == "HOP" || modeName == "SHP" ) && hop.valid )
+        r += fmt::format( "Iterations of the last attempt: GEMS3K IPM solver {} (mass balance refinement {}, IPM {}), Optima solver {}.\n",
+                          hop.fiaNative + hop.ipmNative, hop.fiaNative, hop.ipmNative, hop.fiaOptima + hop.ipmOptima );
+    else if( ( modeName == "AOP" || modeName == "SOP" || modeName == "ROP" ) && pmm->ITF == 0 )
+        r += fmt::format( "Iterations: {} (Optima solver).\n", pmm->ITG );
+    else
+        r += fmt::format( "Iterations: {} (mass balance refinement {}, IPM {}).\n", pmm->ITF + pmm->ITG, pmm->ITF, pmm->ITG );
     if( isBad && CNode->rMB )
     {
-        double worst = 0.;
-        long int iw = -1;
+        // the elements with the largest relative difference, with the amounts in mol
+        std::vector<std::pair<double, long int>> worst;
         for( long int i = 0; i < CSD->nICb; i++ )
         {
-            if( CSD->ccIC[ IC_xDB_to_xCH( i ) ] == IC_CHARGE || CNode->bIC[i] <= 0. )
+            if( CSD->ccIC[ IC_xDB_to_xCH( i ) ] == IC_CHARGE || CNode->bIC[i] <= 0. || CNode->rMB[i] == 0. )
                 continue;
-            const double rel = fabs( CNode->rMB[i] ) / CNode->bIC[i];
-            if( rel > worst ) { worst = rel; iw = i; }
+            worst.emplace_back( fabs( CNode->rMB[i] ) / CNode->bIC[i], i );
         }
-        if( iw >= 0 )
-            r += fmt::format( "Mass balance: the largest relative residual is {:.3g}, for {}.\n", worst,
-                              CSD->ICNL[ IC_xDB_to_xCH( iw ) ] );
+        std::sort( worst.rbegin(), worst.rend() );
+        if( !worst.empty() )
+            r += "Mass balance, largest relative differences (input amount, difference = input minus answer, in mol):\n";
+        for( size_t w = 0; w < worst.size() && w < 3; w++ )
+        {
+            const long int i = worst[w].second;
+            r += fmt::format( "  {:<8} input {:.6g}, difference {:.3g} (relative {:.3g})\n",
+                              CSD->ICNL[ IC_xDB_to_xCH( i ) ], CNode->bIC[i], CNode->rMB[i], worst[w].first );
+        }
     }
+    r += "Versions at build:" + _GEMIPM_version_stamp + "\n";
 
     // The dump: the input files of the call and this report with the last system of equations
     if( number <= GemsSettings::failure_dump_max )
@@ -596,6 +635,19 @@ std::string TNode::WriteFailureDump( long int requested, long int st, const std:
         fRep << "Note: this was a warm start. The node data in the dump hold the values after the failed call, "
                 "so a run of the dump starts from other start values.\n";
     const std::string sys = multi_ptr()->LastLinearSystemText();
+    const bool hybrid = requested == NEED_GEM_HOP || requested == NEED_GEM_SHP;
+    if( hybrid && !sys.empty() )
+        fRep << "Note: the matrix below is from the GEMS3K IPM solver, not from the Optima solver. "
+                "It does not explain a failure of the Optima part.\n";
+    const std::string csv = multi_ptr()->LastLinearSystemCsv();
+    if( !csv.empty() )
+    {
+        const std::string csvPath = dir + base + "-jacobian.csv";
+        std::fstream fCsv = open( csvPath );
+        fCsv << csv;
+        close( fCsv, csvPath );
+        fRep << "Jacobian as a table: " << csvPath << "\n";
+    }
     fRep << "\n" << ( sys.empty() ? std::string( "No linear system of the GEMS3K IPM solver was built in this call. "
                                                  "For the matrices of the Optima solver, set GEMS3K_OPTIMA_STEPTRACE_FILE "
                                                  "and GEMS3K_OPTIMA_STEPTRACE_HESSIAN.\n" ) : sys );
@@ -735,14 +787,24 @@ long int TNode::GEM_run( bool uPrimalSol )
         // a call without a result gets a report; a BAD result only with "report-bad"
         if( callFailed( st ) && GemsSettings::failure_report && ( !callBad( st ) || GemsSettings::failure_report_bad ) )
             ReportFailure( requested, st );
-        else if( !ipmlog_error.empty() && callFailed( st ) )
+        else if( callBad( st ) && GemsSettings::failure_report )
         {
-            // a BAD result without "report-bad": debug level, so that repeated BAD results do not bypass report-max
-            if( callBad( st ) && GemsSettings::failure_report && !GemsSettings::failure_report_bad )
-                node_logger->debug( "{}", ipmlog_error );
+            // one short line for a BAD result; after report-max lines, one notice and then the debug level
+            const long int number = ++g_badResults, maxLines = GemsSettings::failure_report_max;
+            const std::string line = fmt::format( "GEM_run(): BAD result (status {}, BAD_GEM_{}), not fully trusted: {}", st,
+                failureStatus( st ).mode, ipmlog_error.empty() ? std::string( "a check of the result failed" ) : ipmlog_error );
+            if( number <= maxLines )
+                failureMessage_ = line;
+            else if( number == maxLines + 1 )
+                failureMessage_ = fmt::format( "GEM_run(): {} BAD results were shown; later BAD results are not shown. "
+                    "Change the limit with \"report-max\" in the section \"failure\" of gems3k-config.json.", maxLines );
+            if( failureMessage_.empty() )
+                node_logger->debug( "{}", line );
             else
-                node_logger->error( "{}", ipmlog_error );
+                node_logger->error( "{}", failureMessage_ );
         }
+        else if( !ipmlog_error.empty() && callFailed( st ) )
+            node_logger->error( "{}", ipmlog_error );
     }
     catch( ... ) {}   // the status is returned even if the message cannot be written
     gems3k_timing::flush( requested, st, CNode->IterDone );
