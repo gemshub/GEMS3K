@@ -218,8 +218,13 @@ To read config data add access to ```gemsSettings()``` object.
 ### Failure reports
 
 A failed `GEM_run()` call gets a failure report. A failed call has an error status (ERR_GEM_...): it gives no result.
-A BAD result (BAD_GEM_...) gets a report only if **failure.report-bad** is `true`.
+A BAD result (BAD_GEM_...) writes one short line to the log.
+xGEMS also shows this line as a Python `RuntimeWarning`.
+After **failure.report-max** lines, one notice is shown, and later lines go to the debug level.
+A BAD result gets a full report only if **failure.report-bad** is `true`.
 The report gives the status and its meaning, the error code, the message, the meaning of the code and tips.
+The tips do not name the mode that failed. The report also gives the iterations (for HOP and SHP: of each solver in the last attempt) and the versions of GEMS3K, ChemicalFun, ThermoFun and Optima.
+For a BAD result, the report tells where the answer comes from. It lists the three elements with the largest relative mass balance difference, with the amounts in mol.
 GEMS3K writes the report to the `tnode` logger at error level.
 `TNode::lastFailureReport()` returns the report of the last call.
 `TNode::failureMessage()` returns the text to show to the user for the last call.
@@ -237,6 +242,8 @@ You can load it and run the same call again.
 The file `-report.txt` holds the report and the last system of equations of the GEMS3K IPM solver.
 The rows and the columns of this matrix are elements.
 A key in the file names them and tells what each entry means.
+This matrix is the Jacobian of the element balances. In a mass balance refinement step, it is scaled.
+The file `-jacobian.csv` holds the same matrix and the right-hand side `b` in full precision.
 
 Settings, in the section "failure" of *gems3k-config.json*:
 
