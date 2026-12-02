@@ -58,7 +58,7 @@ if(USE_THERMOFUN MATCHES ON)
     endif()
     # ThermoFun 2.0 gives a wrong volume to a species defined by a reaction with a gas, and cannot read log K tables in T and P.
     if(ThermoFun_VERSION VERSION_GREATER_EQUAL 2.0 AND ThermoFun_VERSION VERSION_LESS 2.1)
-      message(WARNING "ThermoFun ${ThermoFun_VERSION}: use ThermoFun 2.1.0 or newer. ThermoFun 2.0 gives wrong volumes to species defined by a reaction with a gas, and cannot read log K tables in T and P.")
+      message(WARNING "ThermoFun ${ThermoFun_VERSION}: use ThermoFun 2.1.0 or a later 2.x. ThermoFun 2.0 gives wrong volumes to species defined by a reaction with a gas, and cannot read log K tables in T and P.")
     endif()
   endif()
 

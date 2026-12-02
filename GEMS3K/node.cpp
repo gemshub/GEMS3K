@@ -736,7 +736,13 @@ long int TNode::GEM_run( bool uPrimalSol )
         if( callFailed( st ) && GemsSettings::failure_report && ( !callBad( st ) || GemsSettings::failure_report_bad ) )
             ReportFailure( requested, st );
         else if( !ipmlog_error.empty() && callFailed( st ) )
-            node_logger->error( "{}", ipmlog_error );
+        {
+            // a BAD result without "report-bad": debug level, so that repeated BAD results do not bypass report-max
+            if( callBad( st ) && GemsSettings::failure_report && !GemsSettings::failure_report_bad )
+                node_logger->debug( "{}", ipmlog_error );
+            else
+                node_logger->error( "{}", ipmlog_error );
+        }
     }
     catch( ... ) {}   // the status is returned even if the message cannot be written
     gems3k_timing::flush( requested, st, CNode->IterDone );
