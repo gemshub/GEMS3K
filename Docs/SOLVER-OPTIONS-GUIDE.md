@@ -468,6 +468,7 @@ The solver then adds a record for each call to that file. The record has these i
 - the bulk composition
 - the decisions of the solver
 - the outcome (phases that are present with amounts, pH, pe, ionic strength)
+- the cost of the call (`COST`): processor instructions and counts of the main calculations. The instruction count is -1 if the system does not allow it (Linux: `kernel.perf_event_paranoid` above 2).
 
 If the variable is not set, the solver writes nothing. On a long run, the file can be tens of megabytes. Write
 it to scratch space. Delete it after use.
