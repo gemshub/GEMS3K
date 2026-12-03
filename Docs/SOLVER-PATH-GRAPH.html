@@ -294,7 +294,7 @@ figcaption{font-size:.84rem;color:var(--ink-3);margin-top:.8rem;max-width:74ch}
     <li><b>Mass balance fix.</b> The solver changes the amounts until each element agrees with the bulk composition.
       If this fix stops at its iteration limit, a separate correction can finish it (<code>pa_IpmBalanceStep</code> = 2 or 3).</li>
     <li><b>Main descent.</b> The solver lowers the Gibbs energy step by step until the steps are small enough.
-      If a step leaves the mass balance outside its tolerance, a small correction restores it (<code>pa_IpmBalanceStep</code>).
+      A small correction restores the mass balance after a step that leaves it outside its tolerance (with mode 2: after every step) (<code>pa_IpmBalanceStep</code>).
       If the energy does not improve for 500 iterations (<code>pa_IpmNoProgress</code>), the descent stops and Optima
       finishes the result. If Optima fails, GEMS3K solves the call again without this stop.</li>
     <li><b>Phase check</b> (<code>pa_PC</code> = 2, the default). It removes phases that must not be there. It adds
