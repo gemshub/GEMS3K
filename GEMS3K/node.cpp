@@ -346,7 +346,7 @@ const FailureCodeInfo kFailureCodes[] = {
     { "E03IPM", "The first step, which makes the amounts match the bulk composition, failed.",
       "Check for elements with very small amounts; try the mode AOP or HOP." },
     { "E04IPM", "The first step, which makes the amounts match the bulk composition, did not reach the balance limit (pa_DHB).",
-      "Set a larger pa_DHB, for example 1e-13, or pa_DT = -6 or lower for trace elements; try the mode AOP or HOP." },
+      "Set a larger pa_DHB (the default is 1e-13; for example 1e-12), or pa_DT = -6 or lower for trace elements; try the mode AOP or HOP." },
     { "E05IPM", "The first step, which makes the amounts match the bulk composition, did not converge.",
       "Check for elements with very small amounts; try the mode AOP or HOP." },
     { "E06IPM", "The GEMS3K IPM solver did not reach its convergence tolerance (pa_DK) in the iteration limit (pa_IIM).",

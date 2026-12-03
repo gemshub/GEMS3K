@@ -4787,9 +4787,9 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
     // Worst normalised mass-balance residual over all N ICs (> 1: some IC is outside its
     // tolerance), with the same tolerance logic as the per-IC checks below but always over
     // the full range, so states from different iterations are comparable.
-    auto ResidualMetric = [&]( long int* worstIC = nullptr, bool* worstAbs = nullptr ) -> double
+    auto ResidualMetric = [&]( long int* worstIC = nullptr, bool* worstAbs = nullptr, double* namedRatio = nullptr ) -> double
     {
-        double worst = 0.;
+        double worst = 0., worstNamed = -1.;
         // With pa_MbClassRule, a trace IC keeps its relative tolerance, as in the convergence test below.
         double traceB = 0., absCls = 0.;
         const bool classRule = pa_p->MbClassRule > 0.;
@@ -4812,12 +4812,14 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
             if( denom <= 0. )
                 denom = ( pm.DHBM > 0. ? pm.DHBM : 1e-16 );
             const double ratio = fabs(pm.C[ii]) / denom;
-            if( ratio > worst && worstIC )
-                *worstIC = ii;
-            if( ratio > worst && worstAbs )
-                *worstAbs = ( denom != relDenom );   // the absolute cutoff (pa_DT) set this IC's limit
+            // the message names only a row the convergence test checks (not the charge row)
+            if( ratio > worstNamed && ii < pm.N - pm.E )
+            {   worstNamed = ratio;
+                if( worstIC ) *worstIC = ii;
+                if( worstAbs ) *worstAbs = ( denom != relDenom ); }
             worst = std::max( worst, ratio );
         }
+        if( namedRatio ) *namedRatio = std::max( worstNamed, 0. );
         return worst;
     };
 
@@ -5118,7 +5120,8 @@ STEP_POINT("FIA Iteration");
            MassBalanceResiduals( pm.N, pm.L, pm.A, pm.Y, pm.B, pm.C );
            long int iw = 0;
            bool absLim = false;
-           const double ratio = ResidualMetric( &iw, &absLim );
+           double ratio = 0.;
+           ResidualMetric( &iw, &absLim, &ratio );
            const std::string icName = trace_safe_name( char_array_to_string( pm.SB[iw], MAXICNAME ) );
            // Name the setting that made this element's limit, and suggest a value larger than the current one.
            const long int dt = std::labs( (long int)pa_p->DT );
@@ -6526,7 +6529,8 @@ long int TMultiBase::MakeAndSolveSystemOfLinearEquations( long int N, bool initA
     // this routine constructs the Cholesky decomposition, A = L x LT .
     JAMA::Cholesky<double> chol(A);
     if( tryNormal )
-    {   // condition estimate: (largest / smallest diagonal of the Cholesky factor) squared
+    {   // (largest / smallest diagonal of the Cholesky factor) squared: a cheap estimate that can be lower than the
+        // true condition number; pa_IpmKktCond is set by measurement with this estimate
         bool useNormal = false;
         if( chol.is_spd() )
         {   const Array2D<double> Lf = chol.getL();
