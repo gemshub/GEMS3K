@@ -1618,8 +1618,10 @@ std::vector<char> TMultiBase::PhaseHessianTwins() const
 struct WarmRedox
 {
     const TMultiBase& m;
+#ifdef USE_OPTIMA_SOLVER
     bool done = false;
     TMultiBase::RedoxFreeCheck rf;
+#endif
     explicit WarmRedox( const TMultiBase& mb ) : m( mb ) {}
     bool undetermined( long int j )
     {
