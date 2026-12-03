@@ -90,6 +90,9 @@ else()
     FetchContent_MakeAvailable(autodiff)
 endif()
 #endif() # TFUN_USE_AUTODIFF
+# autodiff defines AUTODIFF_EIGEN_FOUND when it finds Eigen. GEMS3K does not use the Eigen part of autodiff,
+# and autodiff 1.1.2 does not compile with it and Eigen 5.
+remove_definitions(-DAUTODIFF_EIGEN_FOUND)
 
   if(USE_SPDLOG_PRECOMPILED)
     if(NOT TARGET spdlog::spdlog)

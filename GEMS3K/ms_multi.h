@@ -537,10 +537,10 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_AG / pa_DGC rule (default). 0 = the pa_AG / pa_DGC rule for every phase.
     long int PhaseSmoothing = 1;
     /// pa_IpmBalanceStep: IPM solver: after each step, add the step part that restores the mass balance.
-    /// 2 = the part has its own factor with scaled columns and leaves trace species out (default); 3 = as 2, but only
-    /// after a step that leaves the balance outside its tolerance; 1 = the part uses the factor of the step's own
+    /// 2 = the part has its own factor with scaled columns and leaves trace species out; 3 = as 2, but only
+    /// after a step that leaves the balance outside its tolerance (default); 1 = the part uses the factor of the step's own
     /// linear system; 0 = off.
-    long int IpmBalanceStep = 2;
+    long int IpmBalanceStep = 3;
     /// pa_PsscCleanupBudget: phase selection: a species of a present solution phase that was set to zero is raised
     /// again by at most the amount the bulk composition can supply. 3 = as 2, and a present pure phase that stays
     /// oversaturated, limited by a trace element, gets that element from its dissolved species up to saturation (default);
@@ -565,6 +565,12 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_IpmWarmAbsent: after a warm GEMS3K IPM call, an absent solid solution is checked with its exact stability
     /// index; if it is supersaturated, the call is solved again cold. 1 = on (default), 0 = off.
     long int IpmWarmAbsent = 1;
+    /// pa_IpmFullStep: IPM solver: when the convergence criterion falls below this value and no amount limits the step,
+    /// the step-length search is not done and the full step is taken. 1e-4 = default; 0 = off.
+    double IpmFullStep = 1e-4;
+    /// pa_IpmKktCond: IPM solver with pa_IpmAugmentedKKT > 0: the small normal-equation system is tried first and used when
+    /// its condition estimate is below this value; otherwise the step uses the augmented solve. 0 = always the augmented solve.
+    double IpmKktCond = 3e9;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -1185,6 +1191,8 @@ class TMultiBase
     double prevTC_ = 0., prevP_ = 0.;
     std::vector<char> prevDulPositive_;
     bool warmInputChanged_ = true;
+    /// Present phases at the last EnergyDeterminacyCheck(); empty before the first.
+    std::vector<char> determinacyPhases_;
 
     friend class TNode;
 protected:
@@ -2070,6 +2078,17 @@ FILE* ipm_probe_file();
 /// TNode::GEM_run() call, for every solver mode.
 /// In plain words: records exactly which inputs and settings a run used.
 void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mode );
+/// Work done by the solver on this thread, counted for the COST trace record.
+struct SolverWork
+{
+    long int gx = 0;    ///< energy evaluations along a step
+    long int act = 0;   ///< activity-coefficient calculations
+    long int qr = 0;    ///< main-loop steps solved by the augmented (QR) system
+    long int ne = 0;    ///< main-loop steps solved by the small normal-equation system
+    long int bal = 0;   ///< mass-balance corrections calculated
+    long int mbr = 0;   ///< mass-balance refinements
+};
+extern thread_local SolverWork g_solverWork;   // defined in ipm_main.cpp
 
 /// Writes one DECIDE record: a choice the solver made during the call (as opposed to
 /// what it was configured with, SET/EFF, or what it returned, KEY). Format
@@ -2162,7 +2181,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaDryOut, f_pa_OptimaTailStop, f_pa_OptimaTailStopWarm, f_pa_OptimaTailDryOnly, f_pa_OptimaWaterKeep,
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
-    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent
+    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond
 
 } MULTI_DYNAMIC_FIELDS;
 

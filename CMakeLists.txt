@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.16..4.2)
 
 # Set the name of the project
-project(GEMS3K VERSION 5.3.1 LANGUAGES CXX C)
+project(GEMS3K VERSION 5.3.2 LANGUAGES CXX C)
 
 # The tests are built only with -DBUILD_TESTING=ON; ctest then finds them
 set(BUILD_TESTING OFF CACHE BOOL "Build the GEMS3K tests")
@@ -173,7 +173,6 @@ if(BUILD_NLOHMANNJSON MATCHES ON)
 endif()
 
 # Compile GEMS3K
-include_directories("/usr/local/include/eigen3")
 add_subdirectory(GEMS3K)
 link_directories(${CMAKE_BINARY_DIR}/GEMS3K)
 link_directories(${CMAKE_BINARY_DIR}/lib)

@@ -1,4 +1,4 @@
-# GEMS3K 5.3.1 — options guide
+# GEMS3K 5.3.2 — options guide
 
 This guide tells you what is new in this version. It tells you how to choose a solver and how to run it from
 code. It tells you how to change a setting in the project file. It describes each setting and the known
@@ -367,7 +367,7 @@ hand, the project is not correct. To change them, export the project again from 
 
 | Setting | Default | What it does | When it can help | Other values |
 |---|---|---|---|---|
-| `pa_DeterminacyWarn` | 0.01 | Writes a warning when the energy fixes the amount of a phase in the result only to worse than this relative uncertainty. Small amounts are then not reliable. | Keep it on. It tells you when you must not trust the reported small amounts. | 0 = no warning. |
+| `pa_DeterminacyWarn` | 0.01 | Writes a warning when the energy fixes the amount of a phase in the result only to worse than this relative uncertainty. Small amounts are then not reliable. A warm calculation does this check only if the set of phases changed. | Keep it on. It tells you when you must not trust the reported small amounts. | 0 = no warning. |
 
 ### Both solvers — rescue of failed calls
 

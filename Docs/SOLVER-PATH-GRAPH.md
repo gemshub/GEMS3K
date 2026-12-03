@@ -1,4 +1,4 @@
-# GEMS3K 5.3.1 — solver paths
+# GEMS3K 5.3.2 — solver paths
 
 This page shows what happens when you call `GEM_run()` in each calculation mode. It shows which solver runs
 first. It shows what the solver tries when a calculation fails. It shows when the solver stops.
@@ -68,7 +68,7 @@ The GEMS3K IPM solver runs in AIA and SIA. It also runs as the first part of HOP
    - If this fix stops at its iteration limit, a separate correction can finish it (`pa_IpmBalanceStep` = 2 or 3).
 3. **Main descent.** The solver lowers the Gibbs energy step by step and keeps the mass balance. It stops
    when the steps are small enough.
-   - After each step, a small correction restores the mass balance (`pa_IpmBalanceStep`).
+   - A small correction restores the mass balance after a step that leaves it outside its tolerance (with mode 2: after every step) (`pa_IpmBalanceStep`).
    - If the energy does not improve for 500 iterations (`pa_IpmNoProgress`), the descent stops. Optima then
      finishes the result from that point.
    - If Optima fails, GEMS3K solves the call again without this stop.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="GEMS3K 5.3.1: what runs, in what order, in each calculation mode, and what is tried when a calculation fails.">
+<meta name="description" content="GEMS3K 5.3.2: what runs, in what order, in each calculation mode, and what is tried when a calculation fails.">
 <title>GEMS3K Solver Paths</title>
 <style>
 :root{
@@ -95,7 +95,7 @@ figcaption{font-size:.84rem;color:var(--ink-3);margin-top:.8rem;max-width:74ch}
 <div class="wrap">
 
 <header>
-  <p class="eyebrow">GEMS3K 5.3.1 · solver paths</p>
+  <p class="eyebrow">GEMS3K 5.3.2 · solver paths</p>
   <h1>What runs, and in what order</h1>
   <p class="lede">This page shows, for each calculation mode, which solver runs first. It shows what the solver
   tries when a calculation fails and when it stops. The same content as plain text is in
@@ -294,7 +294,7 @@ figcaption{font-size:.84rem;color:var(--ink-3);margin-top:.8rem;max-width:74ch}
     <li><b>Mass balance fix.</b> The solver changes the amounts until each element agrees with the bulk composition.
       If this fix stops at its iteration limit, a separate correction can finish it (<code>pa_IpmBalanceStep</code> = 2 or 3).</li>
     <li><b>Main descent.</b> The solver lowers the Gibbs energy step by step until the steps are small enough.
-      After each step, a small correction restores the mass balance (<code>pa_IpmBalanceStep</code>).
+      A small correction restores the mass balance after a step that leaves it outside its tolerance (with mode 2: after every step) (<code>pa_IpmBalanceStep</code>).
       If the energy does not improve for 500 iterations (<code>pa_IpmNoProgress</code>), the descent stops and Optima
       finishes the result. If Optima fails, GEMS3K solves the call again without this stop.</li>
     <li><b>Phase check</b> (<code>pa_PC</code> = 2, the default). It removes phases that must not be there. It adds

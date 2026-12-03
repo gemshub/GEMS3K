@@ -252,13 +252,15 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmTwinSplit", 0 , 0, 0, "# pa_IpmTwinSplit: IPM solver: after a warm call, two copies of a solid solution at one composition are checked for a split; if one is found (lower by more than this, RT per mole), the call is solved again cold; 0 = off { 1e-6 }" },
     { "pa_OptimaTwinLabel", 0 , 0, 0, "# pa_OptimaTwinLabel: Optima: two present copies of one solid solution swap their amounts when the other copy's major end-members fit better; G does not change; 0 = off, 1 = on { 1 }" },
     { "pa_PhaseSmoothing", 0 , 0, 0, "# pa_PhaseSmoothing: IPM solver: damping of the activity terms of a non-ideal phase between iterations; 1 = by the phase's own non-ideality in solid and melt solutions, only when a correction changes direction (aqueous, sorption and polyelectrolyte phases keep pa_AG/pa_DGC), 0 = the pa_AG/pa_DGC rule { 1 }" },
-    { "pa_IpmBalanceStep", 0 , 0, 0, "# pa_IpmBalanceStep: IPM solver: after each step, add the step part that restores the mass balance; 2 = own scaled factor, trace species left out, 3 = as 2 only when outside tolerance, 1 = factor of the step, 0 = off { 2 }" },
+    { "pa_IpmBalanceStep", 0 , 0, 0, "# pa_IpmBalanceStep: IPM solver: after each step, add the step part that restores the mass balance; 2 = own scaled factor, trace species left out, 3 = as 2 only when outside tolerance, 1 = factor of the step, 0 = off { 3 }" },
     { "pa_PsscCleanupBudget", 0 , 0, 0, "# pa_PsscCleanupBudget: phase selection: a zeroed species of a present solution phase is raised by at most what the bulk can supply; 3 = as 2, and an oversaturated trace pure phase is filled to saturation; 2 = shared budget, no raise from a mole fraction above 1; 1 = budget per raise; 0 = off { 3 }" },
     { "pa_DcMinMolecule", 0 , 0, 0, "# pa_DcMinMolecule: IPM solver, cold calls: a species is cut to zero only below one molecule in real moles, not below pa_DcMin; 1 = on, 0 = off { 0 }" },
     { "pa_IpmJumpAhead", 0 , 0, 0, "# pa_IpmJumpAhead: IPM solver: after two steps in one direction that shrink at a steady ratio, try a longer step and keep it only if the energy falls; 1 = on, 0 = off { 0 }" },
     { "pa_OptimaJumpAhead", 0 , 0, 0, "# pa_OptimaJumpAhead: Optima solver: after two steps in one direction that shrink at a steady ratio, try a longer step that crosses no bound and keep it only if the error falls; 1 = on, 0 = off { 1 }" },
     { "pa_TracePolish", 0 , 0, 0, "# pa_TracePolish: IPM solver: after the solve, each trace element (below this fraction of the system) is solved again with the other potentials fixed; 0 = off { 1e-5 }" },
     { "pa_IpmWarmAbsent", 0 , 0, 0, "# pa_IpmWarmAbsent: IPM solver: after a warm call, an absent solid solution is checked with its exact stability index; if it is supersaturated, the call is solved again cold; 0 = off { 1 }" },
+    { "pa_IpmFullStep", 0 , 0, 0, "# pa_IpmFullStep: IPM solver: when the convergence criterion falls below this value and no amount limits the step, the full step is taken without the step-length search; 0 = off { 1e-4 }" },
+    { "pa_IpmKktCond", 0 , 0, 0, "# pa_IpmKktCond: IPM solver (pa_IpmAugmentedKKT > 0): the small normal-equation system is used when its condition estimate is below this value, else the augmented solve; 0 = always the augmented solve { 3e9 }" }
 };
 
 
@@ -277,7 +279,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 172, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 174, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -630,6 +632,10 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_TracePolish, pa_p->TracePolish, _comment, false  );
     if( pa_p->IpmWarmAbsent != pa_p_.IpmWarmAbsent )
         prar.writeField(f_pa_IpmWarmAbsent, pa_p->IpmWarmAbsent, _comment, false  );
+    if( pa_p->IpmFullStep != pa_p_.IpmFullStep )
+        prar.writeField(f_pa_IpmFullStep, pa_p->IpmFullStep, _comment, false  );
+    if( pa_p->IpmKktCond != pa_p_.IpmKktCond )
+        prar.writeField(f_pa_IpmKktCond, pa_p->IpmKktCond, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1035,7 +1041,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 172, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 174, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1636,6 +1642,10 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_TracePolish: rddar.readArray("pa_TracePolish" , &pa_p->TracePolish, 1);
             break;
         case f_pa_IpmWarmAbsent: rddar.readArray("pa_IpmWarmAbsent" , &pa_p->IpmWarmAbsent, 1);
+            break;
+        case f_pa_IpmFullStep: rddar.readArray("pa_IpmFullStep" , &pa_p->IpmFullStep, 1);
+            break;
+        case f_pa_IpmKktCond: rddar.readArray("pa_IpmKktCond" , &pa_p->IpmKktCond, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

@@ -34,6 +34,12 @@
 #include <Eigen/QR>
 #include <Eigen/Cholesky>
 #include <cstdarg>
+#include <cstring>
+#if defined(__linux__)
+#include <linux/perf_event.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include "ms_multi.h"
 #include "jama_lu.h"
 #include "jama_cholesky.h"
@@ -100,6 +106,10 @@ FILE* ipm_probe_file()
 static thread_local long int s_ipmKktFallbacks = 0;
 /// pa_IpmQrSortPivot: solves in the current InteriorPointsMethod() call; the first emits DECIDE "ipmqr-sortpivot".
 static thread_local long int s_ipmQrSortPivot = 0;
+/// pa_IpmFullStep: full steps taken in the current InteriorPointsMethod() call; the first emits DECIDE "ipmfullstep".
+static thread_local long int s_ipmFullSteps = 0;
+/// pa_IpmKktCond: main-loop steps solved by the normal equations in the current InteriorPointsMethod() call.
+static thread_local long int s_ipmKktNormal = 0;
 /// pa_IpmBalanceStep: the R factor of the QR that gives pm.U, kept by SolveIpmAugmented() for the
 /// mass-balance part of the step (two triangular solves, no new factorisation).
 static thread_local std::vector<double> s_feasR;      // N x N upper factor, row-major: R(i,c) = s_feasR[i*N + c]
@@ -213,6 +223,7 @@ static double balance_correction_step( const MULTI& pm, const double* amt, const
 static bool balance_correction_qr( const MULTI& pm, const double* amt, long int N, const std::vector<double>& r, std::vector<double>& d,
                                    long int dropRow = -1, bool traceBack = true )
 {
+    g_solverWork.bal++;
     std::vector<char> blocked( (size_t)pm.L, 0 );
     for( int attempt = 0; attempt < 4; attempt++ )
     {
@@ -301,40 +312,71 @@ static bool balance_correction_qr( const MULTI& pm, const double* amt, long int 
         static const bool s_balNE = !getenv( "GEMS3K_EXP_BALNE" ) || atoi( getenv( "GEMS3K_EXP_BALNE" ) ) != 0;
         bool same = fc.A == pm.A && fc.epoch == g_balanceQrEpoch && fc.N == pm.N && fc.rows == N && fc.drop == dropRow && fc.js == js;
         for( long int q = 0; same && q < La; q++ ) same = fc.w[(size_t)q] == pm.W[js[(size_t)q]];
+        // Column of each balance row in the small system (-1: row left out).
+        // The sparse columns list all ICs, also those beyond N.
+        std::vector<long int> pos( (size_t)pm.N, -1 );
+        for( long int i = 0; i < Nc; i++ ) pos[(size_t)ics[(size_t)i]] = i;
         if( !same )
         {
-            Eigen::MatrixXd S( La, Nc );
+            // Column scales c_i = |sqrt(W) A_i| over the species in js, from the few ICs each species holds.
+            fc.c = Eigen::VectorXd::Zero( Nc );
             for( long int q = 0; q < La; q++ )
-            {   const double sw = sqrt( pm.W[js[(size_t)q]] );
-                for( long int i = 0; i < Nc; i++ ) S( q, i ) = sw * pm.A[ics[(size_t)i] + js[(size_t)q]*pm.N]; }
-            fc.c.resize( Nc );
+            {   const long int jq = js[(size_t)q]; const double w = pm.W[jq];
+                for( long int k = sa.colStart[(size_t)jq]; k < sa.colStart[(size_t)jq + 1]; k++ )
+                {   const long int ci = pos[(size_t)sa.colIc[(size_t)k]];
+                    if( ci >= 0 ) fc.c( ci ) += w * sa.colA[(size_t)k] * sa.colA[(size_t)k]; } }
             for( long int i = 0; i < Nc; i++ )
-            {   fc.c( i ) = S.col( i ).norm();
-                if( !( fc.c( i ) > 0. ) ) fc.c( i ) = 1.;
-                S.col( i ) /= fc.c( i ); }
+            {   fc.c( i ) = sqrt( fc.c( i ) );
+                if( !( fc.c( i ) > 0. ) ) fc.c( i ) = 1.; }
             fc.ne = false;
             if( s_balNE )
             {
-                fc.ldlt.compute( S.transpose() * S );
+                // S^T S with S = sqrt(W) A^T / c, summed species by species over their own ICs only.
+                Eigen::MatrixXd G = Eigen::MatrixXd::Zero( Nc, Nc );
+                for( long int q = 0; q < La; q++ )
+                {   const long int jq = js[(size_t)q]; const double w = pm.W[jq];
+                    const long int k0 = sa.colStart[(size_t)jq], k1 = sa.colStart[(size_t)jq + 1];
+                    for( long int k = k0; k < k1; k++ )
+                    {   const long int ci = pos[(size_t)sa.colIc[(size_t)k]];
+                        if( ci < 0 ) continue;
+                        const double wa = w * sa.colA[(size_t)k] / fc.c( ci );
+                        for( long int m = k0; m < k1; m++ )
+                        {   const long int cm = pos[(size_t)sa.colIc[(size_t)m]];
+                            if( cm >= 0 ) G( ci, cm ) += wa * sa.colA[(size_t)m] / fc.c( cm ); } } }
+                fc.ldlt.compute( G );
                 const Eigen::VectorXd D = fc.ldlt.vectorD();
                 const double dMax = D.cwiseAbs().maxCoeff();
                 // columns of unit length: a pivot below 1e-10 of the largest means a dependent IC, which the QR handles
                 fc.ne = fc.ldlt.info() == Eigen::Success && dMax > 0. && D.minCoeff() > 1e-10 * dMax;
-                if( fc.ne ) fc.S = S;
             }
             if( !fc.ne )
+            {
+                Eigen::MatrixXd S( La, Nc );
+                for( long int q = 0; q < La; q++ )
+                {   const double sw = sqrt( pm.W[js[(size_t)q]] );
+                    for( long int i = 0; i < Nc; i++ ) S( q, i ) = sw * pm.A[ics[(size_t)i] + js[(size_t)q]*pm.N] / fc.c( i ); }
                 fc.qr.compute( S );
+            }
             fc.A = pm.A; fc.epoch = g_balanceQrEpoch; fc.N = pm.N; fc.rows = N; fc.drop = dropRow; fc.js = js;
             fc.w.resize( (size_t)La );
             for( long int q = 0; q < La; q++ ) fc.w[(size_t)q] = pm.W[js[(size_t)q]];
         }
         const Eigen::VectorXd& c = fc.c;
-        Eigen::VectorXd e;
         if( fc.ne )
-        {   // e = S (S^T S)^-1 (r / c): the same smallest correction as the QR gives on a system of full rank
+        {   // d_j = W_j sum_i A_ij y_i / c_i with (S^T S) y = r / c: the same smallest correction as the QR gives
             Eigen::VectorXd rc( Nc );
             for( long int i = 0; i < Nc; i++ ) rc( i ) = r[(size_t)ics[(size_t)i]] / c( i );
-            e.noalias() = fc.S * fc.ldlt.solve( rc );
+            const Eigen::VectorXd y = fc.ldlt.solve( rc );
+            bool bad = false;
+            for( long int q = 0; q < La; q++ )
+            {   const long int jq = js[(size_t)q];
+                double sum = 0.;
+                for( long int k = sa.colStart[(size_t)jq]; k < sa.colStart[(size_t)jq + 1]; k++ )
+                {   const long int ci = pos[(size_t)sa.colIc[(size_t)k]];
+                    if( ci >= 0 ) sum += sa.colA[(size_t)k] * y( ci ) / c( ci ); }
+                d[(size_t)jq] = pm.W[jq] * sum;
+                if( !std::isfinite( d[(size_t)jq] ) ) bad = true; }
+            if( bad ) { std::fill( d.begin(), d.end(), 0. ); return false; }
         }
         else
         {
@@ -348,12 +390,12 @@ static bool balance_correction_qr( const MULTI& pm, const double* amt, long int 
             double sum = r[(size_t)ics[(size_t)i]] / c( i );
             for( long int m = 0; m < k; m++ ) sum -= QR( m, k ) * t( m );
             t( k ) = sum / QR( k, k ); }
-        e = qr.householderQ() * t;
-        }
+        const Eigen::VectorXd e = qr.householderQ() * t;
         for( long int q = 0; q < La; q++ )
         {   const long int j = js[(size_t)q];
             d[(size_t)j] = sqrt( pm.W[j] ) * e( q );
             if( !std::isfinite( d[(size_t)j] ) ) { std::fill( d.begin(), d.end(), 0. ); return false; } }
+        }
         long int nBlocked = 0;
         for( long int j = 0; j < pm.L; j++ )
             if( d[(size_t)j] < -0.99 * amt[j] ) { blocked[(size_t)j] = 1; nBlocked++; }
@@ -384,6 +426,32 @@ void native_trace_decide( const char* fmt, ... )
     fflush( ntf );
 }
 
+/// Processor instructions of this thread so far, for the COST record; -1 where the system does not allow the counter.
+static long long trace_instructions()
+{
+#if defined(__linux__)
+    static thread_local int fd = -2;
+    if( fd == -2 )
+    {
+        struct perf_event_attr at;
+        memset( &at, 0, sizeof at );
+        at.size = sizeof at;
+        at.type = PERF_TYPE_HARDWARE;
+        at.config = PERF_COUNT_HW_INSTRUCTIONS;
+        at.exclude_kernel = 1;
+        at.exclude_hv = 1;
+        fd = (int)syscall( SYS_perf_event_open, &at, 0, -1, -1, 0 );
+    }
+    long long v = -1;
+    if( fd >= 0 && read( fd, &v, sizeof v ) == (ssize_t)sizeof v )
+        return v;
+#endif
+    return -1;
+}
+/// State at the start of the traced call, for the COST record.
+static thread_local SolverWork s_costStart;
+static thread_local long long s_costInstr = -1;
+
 /// Complete run configuration, once per GEM_run() call, for every solver mode. Three lines:
 /// RUN (mode, T, P, system shape), BULK (the bulk composition with IC names) and SET (every
 /// BASE_PARAM field in force), plus EFF (below). Written into the GEMS3K_NATIVE_TRACE_FILE trace
@@ -411,6 +479,8 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
       default: mname = "?";    break;
     }
 
+    s_costStart = g_solverWork;
+    s_costInstr = trace_instructions();
     // The requested T and P: pm.T and pm.P are set later, when the thermodynamic data are loaded.
     fprintf( ntf, "RUN   mode=%s(%ld) pNP=%ld TK=%.4f Pbar=%.6e"
                   " N=%ld L=%ld Ls=%ld FI=%ld FIs=%ld LO=%ld\n",
@@ -456,7 +526,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              " pa_OptimaLineSearch=%.6e pa_OptimaFDDiagFloor=%ld"
              " pa_OptimaLSStallEscape=%ld pa_OptimaLSWindow=%ld pa_OptimaLSRejectWorse=%ld"
              " pa_OptimaTpdAccept=%.6e pa_OptimaCgSeed=%.6e pa_OptimaColdRetry=%ld pa_OptimaFinish=%ld pa_OptimaAcceptRepair=%ld pa_NativeOptimaFinish=%ld pa_OptimaCollapseCheck=%ld"
-             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld\n",
+             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld pa_IpmFullStep=%g pa_IpmKktCond=%g\n",
              (int)pa->PC, (int)pa->PD, (int)pa->PRD, (int)pa->PSM, (int)pa->DP,
              (int)pa->DW, (int)pa->DT, (int)pa->PLLG, (int)pa->PE, (int)pa->IIM,
              pa->DG, pa->DHB, pa->DS, pa->DK, pa->DF, pa->DFM,
@@ -487,7 +557,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              (long)pa->OptimaPreSolveSeed, (long)pa->OptimaColdLevel, (long)pa->OptimaLevelStart,
              (long)pa->OptimaFastCollapse, (long)pa->OptimaFrozenCut, (long)pa->OptimaDryOut, (long)pa->OptimaTailStop,
              (long)pa->OptimaTailStopWarm, (long)pa->OptimaTailDryOnly, (long)pa->OptimaWaterKeep, (long)pa->OptimaSnapLeaving, (long)pa->OptimaPartialPivLU, (long)pa->IpmQrSortPivot, (long)pa->OptimaLSWarmTrials,
-             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent );
+             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent, pa->IpmFullStep, pa->IpmKktCond );
 
     // ---- EFF: the effective value of every auto-gated setting -------------
     // The SET line is literal (what the project file carries). For a three-valued field a
@@ -1488,6 +1558,7 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
 // In plain words: searches for the composition at which a missing mixed phase would be most
 // stable, and says whether it should form.
 // pa_OptimaLevelStart: set while the leveled start is certified; widens the composition search.
+thread_local SolverWork g_solverWork;
 thread_local unsigned long g_balanceQrEpoch = 1;   // raised at each native solve; keys the balance-step QR factor
 thread_local bool g_tpdStrongSearch = false;
 thread_local bool g_tpdTrialThrew = false;   // the last NativeTpdPhase() stopped on an error in a trial composition
@@ -1543,6 +1614,30 @@ std::vector<char> TMultiBase::PhaseHessianTwins() const
     return twin;
 }
 
+/// True for a species whose amount follows the redox level (H2, O2, ...) in a system where nothing sets that level.
+/// The check of the bulk is done once, when it is first needed.
+struct WarmRedox
+{
+    const TMultiBase& m;
+#ifdef USE_OPTIMA_SOLVER
+    bool done = false;
+    TMultiBase::RedoxFreeCheck rf;
+#endif
+    explicit WarmRedox( const TMultiBase& mb ) : m( mb ) {}
+    bool undetermined( long int j )
+    {
+#ifdef USE_OPTIMA_SOLVER
+        if( !done ) { rf = m.CheckRedoxFree(); done = true; }
+        const double e = m.RedoxShift( rf, j );
+        return !std::isnan( e ) && fabs( e ) > 1e-6;
+#else
+        (void)j;
+        return false;
+#endif
+    }
+};
+
+
 long int TMultiBase::WarmAbsentSolutionCheck()
 {
     if( base_param()->IpmWarmAbsent <= 0 || !pm.Falp || !pm.XF || !pm.L1 )
@@ -1553,6 +1648,7 @@ long int TMultiBase::WarmAbsentSolutionCheck()
     ReportAbsentPhaseIndexes();
     long int kWorst = -1;
     double worst = base_param()->DF;
+    WarmRedox redox( *this );
     for( long int k = 0, p0 = 0; k < pm.FIs; p0 += pm.L1[k], k++ )
     {
         if( !( pm.L1[k] > 1 && pm.XF[k] <= pm.DSM && pm.Falp[k] > worst ) )
@@ -1561,8 +1657,27 @@ long int TMultiBase::WarmAbsentSolutionCheck()
         bool canGrow = !pm.DUL;
         for( long int j = p0; j < p0 + pm.L1[k] && !canGrow; j++ )
             canGrow = pm.DUL[j] > pm.X[j] * ( 1. + 1e-9 );
-        if( canGrow )
-        { worst = pm.Falp[k]; kWorst = k; }
+        if( !canGrow )
+            continue;
+        // Where nothing sets the redox level, members such as H2 and O2 make the index meaningless. The phase then counts
+        // only if the other members alone make it supersaturated.
+        bool anyRedox = false;
+        double sum = 0.;
+        for( long int j = p0; j < p0 + pm.L1[k]; j++ )
+        {
+            if( redox.undetermined( j ) ) { anyRedox = true; continue; }
+            double mu = -pm.G0[j] - ( pm.fDQF ? pm.fDQF[j] : 0. );
+            for( long int i = 0; i < pm.N; i++ ) mu += pm.A[ i + j*pm.N ] * pm.U[i];
+            sum += std::exp( std::min( mu, 700. ) );
+        }
+        if( anyRedox && !( sum > 0. && std::log10( sum ) > base_param()->DF ) )
+        {
+            native_trace_decide( "warmredoxskip phase=%s index=%.4g plain=%.4g",
+                                 trace_safe_name( char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) ).c_str(), pm.Falp[k],
+                                 sum > 0. ? std::log10( sum ) : -999. );
+            continue;
+        }
+        worst = pm.Falp[k]; kWorst = k;
     }
     if( kWorst < 0 )
         return -1;
@@ -1845,6 +1960,16 @@ void native_trace_run_result( const MULTI& pm, long int mode, long int status, T
       case 22: mname = "HOP";  break;
       case 26: mname = "SHP";  break;
       default: mname = "?";    break;
+    }
+
+    // Cost of the call: instructions (-1 = not allowed here) and the work counts, before any trace work below.
+    {
+        const long long v = trace_instructions();
+        const SolverWork& w = g_solverWork;
+        fprintf( ntf, "COST  mode=%s status=%ld instr=%lld gx=%ld act=%ld qr=%ld ne=%ld bal=%ld mbr=%ld\n",
+                 mname, (long)status, v >= 0 && s_costInstr >= 0 ? v - s_costInstr : -1LL,
+                 w.gx - s_costStart.gx, w.act - s_costStart.act, w.qr - s_costStart.qr,
+                 w.ne - s_costStart.ne, w.bal - s_costStart.bal, w.mbr - s_costStart.mbr );
     }
 
     // FNV-1a over the present-phase names, order-independent by XOR-folding each phase's hash:
@@ -3312,6 +3437,8 @@ std::vector<TMultiBase::RedundantDCHold> TMultiBase::ExcludeRedundantDCs()
     };
     auto identical = [&]( long int j1, long int j2 ) {
         if( pm.DCC[j1] != pm.DCC[j2] ) return false;
+        // cheap first test: most pairs already differ in G0 by more than any tolerance of same()
+        if( fabs( pm.G0[j1] - pm.G0[j2] ) > 1e-12 * ( fabs( pm.G0[j1] ) + fabs( pm.G0[j2] ) + 1. ) ) return false;
         for( long int i = 0; i < N; i++ )
             if( pm.A[i + j1*N] != pm.A[i + j2*N] ) return false;
         if( !same( pm.G0[j1], pm.G0[j2] ) ) return false;
@@ -3356,7 +3483,9 @@ std::vector<TMultiBase::RedundantDCHold> TMultiBase::ExcludeRedundantDCs()
     // differs. Not interchangeable, so nothing is removed; reported only.
     std::string reportSuspicious;
     auto suspicious = [&]( long int j1, long int j2 ) {
-        if( pm.DCC[j1] != pm.DCC[j2] || !same( pm.G0[j1], pm.G0[j2] ) ) return false;
+        if( pm.DCC[j1] != pm.DCC[j2] ) return false;
+        if( fabs( pm.G0[j1] - pm.G0[j2] ) > 1e-12 * ( fabs( pm.G0[j1] ) + fabs( pm.G0[j2] ) + 1. ) ) return false;
+        if( !same( pm.G0[j1], pm.G0[j2] ) ) return false;
         for( long int i = 0; i < N; i++ )
             if( pm.A[i + j1*N] != pm.A[i + j2*N] ) return false;
         return true;   // caller has already found identical() false
@@ -3719,6 +3848,7 @@ FORCED_AIA:
            PrimalChemicalPotentials( Ft.data(), Yt.data(), YFt.data(), YFAt.data() );
            long int jBad = -1;
            double worst = 0.;
+           WarmRedox redox( *this );
            for( long int j : zj )
            {
                double mu = 0.;
@@ -3730,7 +3860,7 @@ FORCED_AIA:
                    if( !( a > 0. ) || !( pm.B[i] > 0. ) || ( pm.ICC && ( pm.ICC[i] == IC_CHARGE || pm.ICC[i] == IC_VOLUME ) ) )
                        continue;
                    const double share = a * std::exp( lnN ) / pm.B[i];
-                   if( share > worst ) { worst = share; jBad = j; }
+                   if( share > worst && !( share > 1e-6 && redox.undetermined( j ) ) ) { worst = share; jBad = j; }
                }
            }
            if( worst > 1e-6 )
@@ -3830,7 +3960,14 @@ FORCED_AIA:
 
    if( !pm.MK && !pm.PZ )
    {
-       EnergyDeterminacyCheck();
+       // A warm call needs this check only if the set of present phases is not the one checked last.
+       std::vector<char> present( (size_t)pm.FI );
+       for( long int k = 0; k < pm.FI; k++ ) present[(size_t)k] = pm.XF[k] > pm.DSM;
+       if( !pm.pNP || present != determinacyPhases_ )
+       {
+           EnergyDeterminacyCheck();
+           determinacyPhases_ = present;
+       }
        StrandedElementCheck();
    }
 
@@ -4534,7 +4671,26 @@ long int TMultiBase::RedoxFreeDropRow() const
 #ifdef USE_OPTIMA_SOLVER
     if( base_param()->IpmBalanceStep < 2 )
         return -1;
+    // An element with two valences among the allowed species rules the row out, whatever the amounts are. That answer
+    // is kept until A, the allowed species, the absent elements or the element classes change.
+    static thread_local struct { long int N = -1, L = -1; std::vector<double> A; std::vector<char> on, nz, icc; } no;
+    auto sameKey = [&]() {
+        if( no.N != pm.N || no.L != pm.L || memcmp( no.A.data(), pm.A, sizeof(double) * (size_t)( pm.N * pm.L ) ) != 0 ) return false;
+        for( long int j = 0; j < pm.L; j++ ) if( no.on[(size_t)j] != ( pm.DUL[j] > 0. ) ) return false;
+        for( long int i = 0; i < pm.N; i++ )
+            if( no.nz[(size_t)i] != ( pm.B[i] != 0. ) || no.icc[(size_t)i] != pm.ICC[i] ) return false;
+        return true; };
+    if( sameKey() )
+        return -1;
     const RedoxFreeCheck rf = CheckRedoxFree();
+    if( rf.checked && !rf.consistent )
+    {
+        no.N = pm.N; no.L = pm.L; no.A.assign( pm.A, pm.A + pm.N * pm.L );
+        no.on.resize( (size_t)pm.L ); no.nz.resize( (size_t)pm.N ); no.icc.resize( (size_t)pm.N );
+        for( long int j = 0; j < pm.L; j++ ) no.on[(size_t)j] = pm.DUL[j] > 0.;
+        for( long int i = 0; i < pm.N; i++ ) { no.nz[(size_t)i] = pm.B[i] != 0.; no.icc[(size_t)i] = pm.ICC[i]; }
+        return -1;
+    }
     if( !rf.exact || !( fabs( rf.excess ) <= 10. * pm.DHBM ) )
         return -1;
     for( long int i = 0; i < pm.N - pm.E; i++ )
@@ -4600,6 +4756,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
     // AbsMbCutoff_stall computed once before the loop —
     // mirrors the convergence check logic for the combined mode
     double AbsMbCutoff_stall = pm.DHBM;
+    g_solverWork.mbr++;
     // pa_IpmBalanceStep = 2 on a redox-free bulk: the H balance follows from the O and charge balances and is not tested.
     const long int hDrop = RedoxFreeDropRow();
     if( hDrop >= 0 )
@@ -4630,9 +4787,9 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
     // Worst normalised mass-balance residual over all N ICs (> 1: some IC is outside its
     // tolerance), with the same tolerance logic as the per-IC checks below but always over
     // the full range, so states from different iterations are comparable.
-    auto ResidualMetric = [&]() -> double
+    auto ResidualMetric = [&]( long int* worstIC = nullptr, bool* worstAbs = nullptr, double* namedRatio = nullptr ) -> double
     {
-        double worst = 0.;
+        double worst = 0., worstNamed = -1.;
         // With pa_MbClassRule, a trace IC keeps its relative tolerance, as in the convergence test below.
         double traceB = 0., absCls = 0.;
         const bool classRule = pa_p->MbClassRule > 0.;
@@ -4647,14 +4804,22 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
             if( ii == hDrop ) continue;
             double denom = pm.B[ii] * pm.DHBM;
             const bool isTrace = ( ii < pm.N - pm.E && pm.B[ii] < traceB );
+            const double relDenom = denom;
             if( classRule && ii < pm.N - pm.E && !isTrace )
                 denom = absCls;
             else if( pa_p->DT && !isTrace )
                 denom = std::max( denom, AbsMbCutoff_stall );
             if( denom <= 0. )
                 denom = ( pm.DHBM > 0. ? pm.DHBM : 1e-16 );
-            worst = std::max( worst, fabs(pm.C[ii]) / denom );
+            const double ratio = fabs(pm.C[ii]) / denom;
+            // the message names only a row the convergence test checks (not the charge row)
+            if( ratio > worstNamed && ii < pm.N - pm.E )
+            {   worstNamed = ratio;
+                if( worstIC ) *worstIC = ii;
+                if( worstAbs ) *worstAbs = ( denom != relDenom ); }
+            worst = std::max( worst, ratio );
         }
+        if( namedRatio ) *namedRatio = std::max( worstNamed, 0. );
         return worst;
     };
 
@@ -4946,9 +5111,35 @@ STEP_POINT("FIA Iteration");
    if( pa_p->DW && ( WhereCalledFrom == 0L || pm.pNP ) )  // Now controlled by DW flag
    {  // Strict mode of mass balance control
        iRet = 2;
-       std::string buf = "(MBR("+std::to_string(WhereCalledFrom);
-                   buf += ")) Maximum allowed number of MBR iterations (";
-                   buf += std::to_string(pa_p->DP) +") exceeded. Try: pa_DT (GEMS: Pa_DPV[2]) = -6 or lower for trace elements, or check the species stoichiometry.";
+       std::string buf = "(MBR("+std::to_string(WhereCalledFrom)+")) ";
+       if( IT1 >= pa_p->DP )
+           buf += "Maximum allowed number of MBR iterations (" + std::to_string(pa_p->DP) +
+                  ") exceeded. Try: pa_DT (GEMS: Pa_DPV[2]) = -6 or lower for trace elements, or check the species stoichiometry.";
+       else
+       {   // the refinement stopped early: name the element that is furthest outside its balance limit
+           MassBalanceResiduals( pm.N, pm.L, pm.A, pm.Y, pm.B, pm.C );
+           long int iw = 0;
+           bool absLim = false;
+           double ratio = 0.;
+           ResidualMetric( &iw, &absLim, &ratio );
+           const std::string icName = trace_safe_name( char_array_to_string( pm.SB[iw], MAXICNAME ) );
+           // Name the setting that made this element's limit, and suggest a value larger than the current one.
+           const long int dt = std::labs( (long int)pa_p->DT );
+           if( absLim && dt >= 2 )
+           {
+               buf += fmt::format( "No further improvement after {} of {} MBR iterations. The balance of {} is {:.3g} times outside its absolute limit (pa_DT = {}). ",
+                                   IT1, pa_p->DP, icName, ratio, (long)pa_p->DT );
+               buf += fmt::format( "Try: a larger absolute limit, for example pa_DT (GEMS: Pa_DPV[2]) = -{}, or check the species limits and stoichiometry.", dt - 1 );
+           }
+           else
+           {
+               const double dhbTry = std::max( 1e-13, 10. * pa_p->DHB );
+               buf += fmt::format( "No further improvement after {} of {} MBR iterations. The balance of {} is {:.3g} times outside its limit (pa_DHB = {:.1e}). ",
+                                   IT1, pa_p->DP, icName, ratio, pa_p->DHB );
+               buf += ratio < 100. ? fmt::format( "Try: a larger pa_DHB (GEMS: Pa_DHB), for example {:.0e}; the limit can be below the rounding error.", dhbTry )
+                                   : fmt::format( "Try: check the species limits and stoichiometry, or a larger pa_DHB (GEMS: Pa_DHB), for example {:.0e}.", dhbTry );
+           }
+       }
        setErrorMessage( 4, "E04IPM: Mass Balance Refinement: ", buf.c_str());
        native_trace_mbr_exit( pm, pa_p, "budget_strict", WhereCalledFrom, IT1, iRet, trRestored );
        return iRet; // no MBR() solution
@@ -5003,6 +5194,8 @@ long int TMultiBase::InteriorPointsMethod( long int &status/*, long int rLoop*/ 
     ipmKktRescues = 0;
     s_ipmKktFallbacks = 0;
     s_ipmQrSortPivot = 0;
+    s_ipmFullSteps = 0;
+    s_ipmKktNormal = 0;
     // pa_IpmBalanceStep and pa_IpmJumpAhead for this call.
     s_feasKeep = pa_p->IpmBalanceStep > 0;
     if( s_feasKeep ) balance_sparse_build( pm );
@@ -5116,7 +5309,26 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
 
        // Initial estimate of IPM descent step size LM
        LM = StepSizeEstimate( false );
-       LM1 = OptimizeStepSize( LM ); // Finding an optimal value of the descent step size
+       // pa_IpmFullStep: near the solution the energies compared by the step-length search differ only by
+       // rounding, so the search picks a random length. Take the full step instead, but only when no amount
+       // limits it; a limited step keeps the search, so a trace phase is not pushed towards zero.
+       bool fullStep = pa_p->IpmFullStep > 0. && pm.PCI < pa_p->IpmFullStep && LM >= 1.;
+       // The step length is bounded at the lower limits, which may be below pa_DcMin; an amount pushed below
+       // pa_DcMin would be set to zero without an energy check, so such a step keeps the search.
+       for( long int j = 0; fullStep && j < pm.L; j++ )
+           if( pm.Y[j] > pm.DcMinM && pm.Y[j] + pm.MU[j] < pm.DcMinM )
+               fullStep = false;
+       if( fullStep )
+       {
+           LM1 = 1.;
+           if( s_ipmFullSteps++ == 0 )
+           {
+               native_trace_decide( "ipmfullstep it=%ld pci=%.3e lm=%.3e", (long)IT1, pm.PCI, LM );
+               ipm_logger->debug( "IPM solver: full steps from iteration {} (criterion {:g} below pa_IpmFullStep)", IT1, pm.PCI );
+           }
+       }
+       else
+           LM1 = OptimizeStepSize( LM ); // Finding an optimal value of the descent step size
        FX1 = GX( LM1 ); // Calculation of the total Gibbs energy of the system G(X)
                           // and copying of Y, YF vectors into X,XF, respectively.
        // pa_IpmJumpAhead: when two successive steps point the same way and shrink at a steady ratio r,
@@ -5913,6 +6125,7 @@ static double InverseIterationMinEig( Decomp& decomp, long int N, int iters )
 ///         normal equations would have gone on.
 long int TMultiBase::SolveIpmAugmented( long int N )
 {
+    g_solverWork.qr++;
     s_feasOk = false;
     const long int Na = pm.N;   // stride of the a(j,i) macro
     const long int mode = base_param()->IpmAugmentedKKT;
@@ -6025,13 +6238,18 @@ long int TMultiBase::SolveIpmAugmented( long int N )
         }
         for( long int i = 0; i < N; i++ )
             rsize[(size_t)(La + i)] = sqrt( dreg[(size_t)i] );
-        ord.resize( (size_t)M );
-        for( long int r = 0; r < M; r++ ) ord[(size_t)r] = r;
+        // Rows of zero size (the regularisation rows of ICs that active species carry) do not change the
+        // factorisation; they are left out.
+        ord.clear();
+        for( long int r = 0; r < M; r++ ) if( rsize[(size_t)r] > 0. ) ord.push_back( r );
         std::stable_sort( ord.begin(), ord.end(),
                           [&]( long int x, long int y ) { return rsize[(size_t)x] > rsize[(size_t)y]; } );
-        S.resize( M, N );
-        sb.resize( M );
-        for( long int t = 0; t < M; t++ )
+        const long int Ms = (long int)ord.size();
+        if( Ms < N )
+            return 2;
+        S.resize( Ms, N );
+        sb.resize( Ms );
+        for( long int t = 0; t < Ms; t++ )
         {
             const long int r = ord[(size_t)t];
             if( r < La )
@@ -6182,7 +6400,12 @@ long int TMultiBase::MakeAndSolveSystemOfLinearEquations( long int N, bool initA
     long int ii, i, jj, kk, k, Na = pm.N;
 
 
-    if( !initAppr && base_param()->IpmAugmentedKKT > 0 )
+    // pa_IpmKktCond: a well-conditioned step is solved by the cheap normal equations below; the augmented solve
+    // is used only when the condition estimate of the normal matrix is at or above pa_IpmKktCond.
+    // pa_IpmBalanceStep = 1 needs the factor of the augmented solve.
+    const bool tryNormal = !initAppr && base_param()->IpmAugmentedKKT > 0 && base_param()->IpmKktCond > 0.
+                           && base_param()->IpmBalanceStep != 1;
+    if( !initAppr && base_param()->IpmAugmentedKKT > 0 && !tryNormal )
     {
         const long int ret = SolveIpmAugmented( N );
         if( ret == 2 )
@@ -6305,6 +6528,35 @@ long int TMultiBase::MakeAndSolveSystemOfLinearEquations( long int N, bool initA
     //    (credit: http://math.nist.gov/tnt/download.html)
     // this routine constructs the Cholesky decomposition, A = L x LT .
     JAMA::Cholesky<double> chol(A);
+    if( tryNormal )
+    {   // (largest / smallest diagonal of the Cholesky factor) squared: a cheap estimate that can be lower than the
+        // true condition number; pa_IpmKktCond is set by measurement with this estimate
+        bool useNormal = false;
+        if( chol.is_spd() )
+        {   const Array2D<double> Lf = chol.getL();
+            double lmax = 0., lmin = 1e300;
+            for( long int q = 0; q < N; q++ )
+            {   const double v = fabs( Lf[(int)q][(int)q] ); lmax = std::max( lmax, v ); lmin = std::min( lmin, v ); }
+            useNormal = lmin > 0. && ( lmax / lmin ) * ( lmax / lmin ) < base_param()->IpmKktCond; }
+        if( useNormal )
+        {   g_solverWork.ne++;
+            if( s_ipmKktNormal++ == 0 )
+                native_trace_decide( "ipmkkt-normal cond<%.1e itg=%ld", base_param()->IpmKktCond, (long)pm.ITG ); }
+        else
+        {   const long int ret = SolveIpmAugmented( N );
+            if( ret != 2 )
+            {
+#ifdef GEMS3K_BENCHMARK_DIAGNOSTICS
+                pm.SolveTimeMs += std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - solve_t0 ).count();
+                pm.CondNumTimeMs += diag_ms;
+#endif
+                return ret;
+            }
+            if( s_ipmKktFallbacks++ == 0 )
+                native_trace_decide( "ipmkkt-fallback mode=%ld itg=%ld N=%ld",
+                                     (long)base_param()->IpmAugmentedKKT, (long)pm.ITG, (long)N ); }
+    }
  #ifndef NDEBUG
     ipm_logger->debug("Cholesky Decomposition\n{}", chol.to_string());
  #endif
