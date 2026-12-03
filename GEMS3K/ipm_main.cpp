@@ -34,6 +34,12 @@
 #include <Eigen/QR>
 #include <Eigen/Cholesky>
 #include <cstdarg>
+#include <cstring>
+#if defined(__linux__)
+#include <linux/perf_event.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include "ms_multi.h"
 #include "jama_lu.h"
 #include "jama_cholesky.h"
@@ -215,6 +221,7 @@ static double balance_correction_step( const MULTI& pm, const double* amt, const
 static bool balance_correction_qr( const MULTI& pm, const double* amt, long int N, const std::vector<double>& r, std::vector<double>& d,
                                    long int dropRow = -1, bool traceBack = true )
 {
+    g_solverWork.bal++;
     std::vector<char> blocked( (size_t)pm.L, 0 );
     for( int attempt = 0; attempt < 4; attempt++ )
     {
@@ -416,6 +423,32 @@ void native_trace_decide( const char* fmt, ... )
     fflush( ntf );
 }
 
+/// Processor instructions of this thread so far, for the COST record; -1 where the system does not allow the counter.
+static long long trace_instructions()
+{
+#if defined(__linux__)
+    static thread_local int fd = -2;
+    if( fd == -2 )
+    {
+        struct perf_event_attr at;
+        memset( &at, 0, sizeof at );
+        at.size = sizeof at;
+        at.type = PERF_TYPE_HARDWARE;
+        at.config = PERF_COUNT_HW_INSTRUCTIONS;
+        at.exclude_kernel = 1;
+        at.exclude_hv = 1;
+        fd = (int)syscall( SYS_perf_event_open, &at, 0, -1, -1, 0 );
+    }
+    long long v = -1;
+    if( fd >= 0 && read( fd, &v, sizeof v ) == (ssize_t)sizeof v )
+        return v;
+#endif
+    return -1;
+}
+/// State at the start of the traced call, for the COST record.
+static thread_local SolverWork s_costStart;
+static thread_local long long s_costInstr = -1;
+
 /// Complete run configuration, once per GEM_run() call, for every solver mode. Three lines:
 /// RUN (mode, T, P, system shape), BULK (the bulk composition with IC names) and SET (every
 /// BASE_PARAM field in force), plus EFF (below). Written into the GEMS3K_NATIVE_TRACE_FILE trace
@@ -443,6 +476,8 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
       default: mname = "?";    break;
     }
 
+    s_costStart = g_solverWork;
+    s_costInstr = trace_instructions();
     // The requested T and P: pm.T and pm.P are set later, when the thermodynamic data are loaded.
     fprintf( ntf, "RUN   mode=%s(%ld) pNP=%ld TK=%.4f Pbar=%.6e"
                   " N=%ld L=%ld Ls=%ld FI=%ld FIs=%ld LO=%ld\n",
@@ -1520,6 +1555,7 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
 // In plain words: searches for the composition at which a missing mixed phase would be most
 // stable, and says whether it should form.
 // pa_OptimaLevelStart: set while the leveled start is certified; widens the composition search.
+thread_local SolverWork g_solverWork;
 thread_local unsigned long g_balanceQrEpoch = 1;   // raised at each native solve; keys the balance-step QR factor
 thread_local bool g_tpdStrongSearch = false;
 thread_local bool g_tpdTrialThrew = false;   // the last NativeTpdPhase() stopped on an error in a trial composition
@@ -1877,6 +1913,16 @@ void native_trace_run_result( const MULTI& pm, long int mode, long int status, T
       case 22: mname = "HOP";  break;
       case 26: mname = "SHP";  break;
       default: mname = "?";    break;
+    }
+
+    // Cost of the call: instructions (-1 = not allowed here) and the work counts, before any trace work below.
+    {
+        const long long v = trace_instructions();
+        const SolverWork& w = g_solverWork;
+        fprintf( ntf, "COST  mode=%s status=%ld instr=%lld gx=%ld act=%ld qr=%ld ne=%ld bal=%ld mbr=%ld\n",
+                 mname, (long)status, v >= 0 && s_costInstr >= 0 ? v - s_costInstr : -1LL,
+                 w.gx - s_costStart.gx, w.act - s_costStart.act, w.qr - s_costStart.qr,
+                 w.ne - s_costStart.ne, w.bal - s_costStart.bal, w.mbr - s_costStart.mbr );
     }
 
     // FNV-1a over the present-phase names, order-independent by XOR-folding each phase's hash:
@@ -4632,6 +4678,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
     // AbsMbCutoff_stall computed once before the loop —
     // mirrors the convergence check logic for the combined mode
     double AbsMbCutoff_stall = pm.DHBM;
+    g_solverWork.mbr++;
     // pa_IpmBalanceStep = 2 on a redox-free bulk: the H balance follows from the O and charge balances and is not tested.
     const long int hDrop = RedoxFreeDropRow();
     if( hDrop >= 0 )
@@ -5996,6 +6043,7 @@ static double InverseIterationMinEig( Decomp& decomp, long int N, int iters )
 ///         normal equations would have gone on.
 long int TMultiBase::SolveIpmAugmented( long int N )
 {
+    g_solverWork.qr++;
     s_feasOk = false;
     const long int Na = pm.N;   // stride of the a(j,i) macro
     const long int mode = base_param()->IpmAugmentedKKT;

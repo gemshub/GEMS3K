@@ -2073,6 +2073,17 @@ FILE* ipm_probe_file();
 /// TNode::GEM_run() call, for every solver mode.
 /// In plain words: records exactly which inputs and settings a run used.
 void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mode );
+/// Work done by the solver on this thread, counted for the COST trace record.
+struct SolverWork
+{
+    long int gx = 0;    ///< energy evaluations along a step
+    long int act = 0;   ///< activity-coefficient calculations
+    long int qr = 0;    ///< main-loop steps solved by the augmented (QR) system
+    long int ne = 0;    ///< main-loop steps solved by the small normal-equation system
+    long int bal = 0;   ///< mass-balance corrections calculated
+    long int mbr = 0;   ///< mass-balance refinements
+};
+extern thread_local SolverWork g_solverWork;   // defined in ipm_main.cpp
 
 /// Writes one DECIDE record: a choice the solver made during the call (as opposed to
 /// what it was configured with, SET/EFF, or what it returned, KEY). Format

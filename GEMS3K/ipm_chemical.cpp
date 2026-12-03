@@ -776,6 +776,7 @@ double TMultiBase::DC_GibbsEnergyContribution(
 //
 double TMultiBase::GX( double LM  )
 {
+    g_solverWork.gx++;
     long int i;
 //    double const1= pm.lowPosNum*10.,
 //           const2 = pm.lowPosNum*1000.;
