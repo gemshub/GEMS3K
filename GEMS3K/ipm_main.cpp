@@ -303,40 +303,70 @@ static bool balance_correction_qr( const MULTI& pm, const double* amt, long int 
         static const bool s_balNE = !getenv( "GEMS3K_EXP_BALNE" ) || atoi( getenv( "GEMS3K_EXP_BALNE" ) ) != 0;
         bool same = fc.A == pm.A && fc.epoch == g_balanceQrEpoch && fc.N == pm.N && fc.rows == N && fc.drop == dropRow && fc.js == js;
         for( long int q = 0; same && q < La; q++ ) same = fc.w[(size_t)q] == pm.W[js[(size_t)q]];
+        // Column of each balance row in the small system (-1: row left out).
+        std::vector<long int> pos( (size_t)N, -1 );
+        for( long int i = 0; i < Nc; i++ ) pos[(size_t)ics[(size_t)i]] = i;
         if( !same )
         {
-            Eigen::MatrixXd S( La, Nc );
+            // Column scales c_i = |sqrt(W) A_i| over the species in js, from the few ICs each species holds.
+            fc.c = Eigen::VectorXd::Zero( Nc );
             for( long int q = 0; q < La; q++ )
-            {   const double sw = sqrt( pm.W[js[(size_t)q]] );
-                for( long int i = 0; i < Nc; i++ ) S( q, i ) = sw * pm.A[ics[(size_t)i] + js[(size_t)q]*pm.N]; }
-            fc.c.resize( Nc );
+            {   const long int jq = js[(size_t)q]; const double w = pm.W[jq];
+                for( long int k = sa.colStart[(size_t)jq]; k < sa.colStart[(size_t)jq + 1]; k++ )
+                {   const long int ci = pos[(size_t)sa.colIc[(size_t)k]];
+                    if( ci >= 0 ) fc.c( ci ) += w * sa.colA[(size_t)k] * sa.colA[(size_t)k]; } }
             for( long int i = 0; i < Nc; i++ )
-            {   fc.c( i ) = S.col( i ).norm();
-                if( !( fc.c( i ) > 0. ) ) fc.c( i ) = 1.;
-                S.col( i ) /= fc.c( i ); }
+            {   fc.c( i ) = sqrt( fc.c( i ) );
+                if( !( fc.c( i ) > 0. ) ) fc.c( i ) = 1.; }
             fc.ne = false;
             if( s_balNE )
             {
-                fc.ldlt.compute( S.transpose() * S );
+                // S^T S with S = sqrt(W) A^T / c, summed species by species over their own ICs only.
+                Eigen::MatrixXd G = Eigen::MatrixXd::Zero( Nc, Nc );
+                for( long int q = 0; q < La; q++ )
+                {   const long int jq = js[(size_t)q]; const double w = pm.W[jq];
+                    const long int k0 = sa.colStart[(size_t)jq], k1 = sa.colStart[(size_t)jq + 1];
+                    for( long int k = k0; k < k1; k++ )
+                    {   const long int ci = pos[(size_t)sa.colIc[(size_t)k]];
+                        if( ci < 0 ) continue;
+                        const double wa = w * sa.colA[(size_t)k] / fc.c( ci );
+                        for( long int m = k0; m < k1; m++ )
+                        {   const long int cm = pos[(size_t)sa.colIc[(size_t)m]];
+                            if( cm >= 0 ) G( ci, cm ) += wa * sa.colA[(size_t)m] / fc.c( cm ); } } }
+                fc.ldlt.compute( G );
                 const Eigen::VectorXd D = fc.ldlt.vectorD();
                 const double dMax = D.cwiseAbs().maxCoeff();
                 // columns of unit length: a pivot below 1e-10 of the largest means a dependent IC, which the QR handles
                 fc.ne = fc.ldlt.info() == Eigen::Success && dMax > 0. && D.minCoeff() > 1e-10 * dMax;
-                if( fc.ne ) fc.S = S;
             }
             if( !fc.ne )
+            {
+                Eigen::MatrixXd S( La, Nc );
+                for( long int q = 0; q < La; q++ )
+                {   const double sw = sqrt( pm.W[js[(size_t)q]] );
+                    for( long int i = 0; i < Nc; i++ ) S( q, i ) = sw * pm.A[ics[(size_t)i] + js[(size_t)q]*pm.N] / fc.c( i ); }
                 fc.qr.compute( S );
+            }
             fc.A = pm.A; fc.epoch = g_balanceQrEpoch; fc.N = pm.N; fc.rows = N; fc.drop = dropRow; fc.js = js;
             fc.w.resize( (size_t)La );
             for( long int q = 0; q < La; q++ ) fc.w[(size_t)q] = pm.W[js[(size_t)q]];
         }
         const Eigen::VectorXd& c = fc.c;
-        Eigen::VectorXd e;
         if( fc.ne )
-        {   // e = S (S^T S)^-1 (r / c): the same smallest correction as the QR gives on a system of full rank
+        {   // d_j = W_j sum_i A_ij y_i / c_i with (S^T S) y = r / c: the same smallest correction as the QR gives
             Eigen::VectorXd rc( Nc );
             for( long int i = 0; i < Nc; i++ ) rc( i ) = r[(size_t)ics[(size_t)i]] / c( i );
-            e.noalias() = fc.S * fc.ldlt.solve( rc );
+            const Eigen::VectorXd y = fc.ldlt.solve( rc );
+            bool bad = false;
+            for( long int q = 0; q < La; q++ )
+            {   const long int jq = js[(size_t)q];
+                double sum = 0.;
+                for( long int k = sa.colStart[(size_t)jq]; k < sa.colStart[(size_t)jq + 1]; k++ )
+                {   const long int ci = pos[(size_t)sa.colIc[(size_t)k]];
+                    if( ci >= 0 ) sum += sa.colA[(size_t)k] * y( ci ) / c( ci ); }
+                d[(size_t)jq] = pm.W[jq] * sum;
+                if( !std::isfinite( d[(size_t)jq] ) ) bad = true; }
+            if( bad ) { std::fill( d.begin(), d.end(), 0. ); return false; }
         }
         else
         {
@@ -350,12 +380,12 @@ static bool balance_correction_qr( const MULTI& pm, const double* amt, long int 
             double sum = r[(size_t)ics[(size_t)i]] / c( i );
             for( long int m = 0; m < k; m++ ) sum -= QR( m, k ) * t( m );
             t( k ) = sum / QR( k, k ); }
-        e = qr.householderQ() * t;
-        }
+        const Eigen::VectorXd e = qr.householderQ() * t;
         for( long int q = 0; q < La; q++ )
         {   const long int j = js[(size_t)q];
             d[(size_t)j] = sqrt( pm.W[j] ) * e( q );
             if( !std::isfinite( d[(size_t)j] ) ) { std::fill( d.begin(), d.end(), 0. ); return false; } }
+        }
         long int nBlocked = 0;
         for( long int j = 0; j < pm.L; j++ )
             if( d[(size_t)j] < -0.99 * amt[j] ) { blocked[(size_t)j] = 1; nBlocked++; }
@@ -6078,13 +6108,18 @@ long int TMultiBase::SolveIpmAugmented( long int N )
         }
         for( long int i = 0; i < N; i++ )
             rsize[(size_t)(La + i)] = sqrt( dreg[(size_t)i] );
-        ord.resize( (size_t)M );
-        for( long int r = 0; r < M; r++ ) ord[(size_t)r] = r;
+        // Rows of zero size (the regularisation rows of ICs that active species carry) do not change the
+        // factorisation; they are left out.
+        ord.clear();
+        for( long int r = 0; r < M; r++ ) if( rsize[(size_t)r] > 0. ) ord.push_back( r );
         std::stable_sort( ord.begin(), ord.end(),
                           [&]( long int x, long int y ) { return rsize[(size_t)x] > rsize[(size_t)y]; } );
-        S.resize( M, N );
-        sb.resize( M );
-        for( long int t = 0; t < M; t++ )
+        const long int Ms = (long int)ord.size();
+        if( Ms < N )
+            return 2;
+        S.resize( Ms, N );
+        sb.resize( Ms );
+        for( long int t = 0; t < Ms; t++ )
         {
             const long int r = ord[(size_t)t];
             if( r < La )
