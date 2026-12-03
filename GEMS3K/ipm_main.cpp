@@ -4632,7 +4632,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
     // Worst normalised mass-balance residual over all N ICs (> 1: some IC is outside its
     // tolerance), with the same tolerance logic as the per-IC checks below but always over
     // the full range, so states from different iterations are comparable.
-    auto ResidualMetric = [&]( long int* worstIC = nullptr ) -> double
+    auto ResidualMetric = [&]( long int* worstIC = nullptr, bool* worstAbs = nullptr ) -> double
     {
         double worst = 0.;
         // With pa_MbClassRule, a trace IC keeps its relative tolerance, as in the convergence test below.
@@ -4649,6 +4649,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
             if( ii == hDrop ) continue;
             double denom = pm.B[ii] * pm.DHBM;
             const bool isTrace = ( ii < pm.N - pm.E && pm.B[ii] < traceB );
+            const double relDenom = denom;
             if( classRule && ii < pm.N - pm.E && !isTrace )
                 denom = absCls;
             else if( pa_p->DT && !isTrace )
@@ -4658,6 +4659,8 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
             const double ratio = fabs(pm.C[ii]) / denom;
             if( ratio > worst && worstIC )
                 *worstIC = ii;
+            if( ratio > worst && worstAbs )
+                *worstAbs = ( denom != relDenom );   // the absolute cutoff (pa_DT) set this IC's limit
             worst = std::max( worst, ratio );
         }
         return worst;
@@ -4959,11 +4962,25 @@ STEP_POINT("FIA Iteration");
        {   // the refinement stopped early: name the element that is furthest outside its balance limit
            MassBalanceResiduals( pm.N, pm.L, pm.A, pm.Y, pm.B, pm.C );
            long int iw = 0;
-           const double ratio = ResidualMetric( &iw );
-           buf += fmt::format( "No further improvement after {} of {} MBR iterations. The balance of {} is {:.3g} times outside its limit (pa_DHB = {:.1e}). ",
-                               IT1, pa_p->DP, trace_safe_name( char_array_to_string( pm.SB[iw], MAXICNAME ) ), ratio, pa_p->DHB );
-           buf += ratio < 100. ? "Try: a larger pa_DHB (GEMS: Pa_DHB), for example 1e-13; the limit can be below the rounding error."
-                               : "Try: check the species limits and stoichiometry, or a larger pa_DHB (GEMS: Pa_DHB).";
+           bool absLim = false;
+           const double ratio = ResidualMetric( &iw, &absLim );
+           const std::string icName = trace_safe_name( char_array_to_string( pm.SB[iw], MAXICNAME ) );
+           // Name the setting that made this element's limit, and suggest a value larger than the current one.
+           const long int dt = std::labs( (long int)pa_p->DT );
+           if( absLim && dt >= 2 )
+           {
+               buf += fmt::format( "No further improvement after {} of {} MBR iterations. The balance of {} is {:.3g} times outside its absolute limit (pa_DT = {}). ",
+                                   IT1, pa_p->DP, icName, ratio, (long)pa_p->DT );
+               buf += fmt::format( "Try: a larger absolute limit, for example pa_DT (GEMS: Pa_DPV[2]) = -{}, or check the species limits and stoichiometry.", dt - 1 );
+           }
+           else
+           {
+               const double dhbTry = std::max( 1e-13, 10. * pa_p->DHB );
+               buf += fmt::format( "No further improvement after {} of {} MBR iterations. The balance of {} is {:.3g} times outside its limit (pa_DHB = {:.1e}). ",
+                                   IT1, pa_p->DP, icName, ratio, pa_p->DHB );
+               buf += ratio < 100. ? fmt::format( "Try: a larger pa_DHB (GEMS: Pa_DHB), for example {:.0e}; the limit can be below the rounding error.", dhbTry )
+                                   : fmt::format( "Try: check the species limits and stoichiometry, or a larger pa_DHB (GEMS: Pa_DHB), for example {:.0e}.", dhbTry );
+           }
        }
        setErrorMessage( 4, "E04IPM: Mass Balance Refinement: ", buf.c_str());
        native_trace_mbr_exit( pm, pa_p, "budget_strict", WhereCalledFrom, IT1, iRet, trRestored );
@@ -5136,7 +5153,13 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
        // pa_IpmFullStep: near the solution the energies compared by the step-length search differ only by
        // rounding, so the search picks a random length. Take the full step instead, but only when no amount
        // limits it; a limited step keeps the search, so a trace phase is not pushed towards zero.
-       if( pa_p->IpmFullStep > 0. && pm.PCI < pa_p->IpmFullStep && LM >= 1. )
+       bool fullStep = pa_p->IpmFullStep > 0. && pm.PCI < pa_p->IpmFullStep && LM >= 1.;
+       // The step length is bounded at the lower limits, which may be below pa_DcMin; an amount pushed below
+       // pa_DcMin would be set to zero without an energy check, so such a step keeps the search.
+       for( long int j = 0; fullStep && j < pm.L; j++ )
+           if( pm.Y[j] > pm.DcMinM && pm.Y[j] + pm.MU[j] < pm.DcMinM )
+               fullStep = false;
+       if( fullStep )
        {
            LM1 = 1.;
            if( s_ipmFullSteps++ == 0 )
