@@ -1191,6 +1191,8 @@ class TMultiBase
     double prevTC_ = 0., prevP_ = 0.;
     std::vector<char> prevDulPositive_;
     bool warmInputChanged_ = true;
+    /// Present phases at the last EnergyDeterminacyCheck(); empty before the first.
+    std::vector<char> determinacyPhases_;
 
     friend class TNode;
 protected:

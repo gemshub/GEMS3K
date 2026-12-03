@@ -3957,7 +3957,14 @@ FORCED_AIA:
 
    if( !pm.MK && !pm.PZ )
    {
-       EnergyDeterminacyCheck();
+       // A warm call needs this check only if the set of present phases is not the one checked last.
+       std::vector<char> present( (size_t)pm.FI );
+       for( long int k = 0; k < pm.FI; k++ ) present[(size_t)k] = pm.XF[k] > pm.DSM;
+       if( !pm.pNP || present != determinacyPhases_ )
+       {
+           EnergyDeterminacyCheck();
+           determinacyPhases_ = present;
+       }
        StrandedElementCheck();
    }
 
