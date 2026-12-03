@@ -3392,6 +3392,8 @@ std::vector<TMultiBase::RedundantDCHold> TMultiBase::ExcludeRedundantDCs()
     };
     auto identical = [&]( long int j1, long int j2 ) {
         if( pm.DCC[j1] != pm.DCC[j2] ) return false;
+        // cheap first test: most pairs already differ in G0 by more than any tolerance of same()
+        if( fabs( pm.G0[j1] - pm.G0[j2] ) > 1e-12 * ( fabs( pm.G0[j1] ) + fabs( pm.G0[j2] ) + 1. ) ) return false;
         for( long int i = 0; i < N; i++ )
             if( pm.A[i + j1*N] != pm.A[i + j2*N] ) return false;
         if( !same( pm.G0[j1], pm.G0[j2] ) ) return false;
@@ -3436,7 +3438,9 @@ std::vector<TMultiBase::RedundantDCHold> TMultiBase::ExcludeRedundantDCs()
     // differs. Not interchangeable, so nothing is removed; reported only.
     std::string reportSuspicious;
     auto suspicious = [&]( long int j1, long int j2 ) {
-        if( pm.DCC[j1] != pm.DCC[j2] || !same( pm.G0[j1], pm.G0[j2] ) ) return false;
+        if( pm.DCC[j1] != pm.DCC[j2] ) return false;
+        if( fabs( pm.G0[j1] - pm.G0[j2] ) > 1e-12 * ( fabs( pm.G0[j1] ) + fabs( pm.G0[j2] ) + 1. ) ) return false;
+        if( !same( pm.G0[j1], pm.G0[j2] ) ) return false;
         for( long int i = 0; i < N; i++ )
             if( pm.A[i + j1*N] != pm.A[i + j2*N] ) return false;
         return true;   // caller has already found identical() false
@@ -4614,7 +4618,26 @@ long int TMultiBase::RedoxFreeDropRow() const
 #ifdef USE_OPTIMA_SOLVER
     if( base_param()->IpmBalanceStep < 2 )
         return -1;
+    // An element with two valences among the allowed species rules the row out, whatever the amounts are. That answer
+    // is kept until A, the allowed species, the absent elements or the element classes change.
+    static thread_local struct { long int N = -1, L = -1; std::vector<double> A; std::vector<char> on, nz, icc; } no;
+    auto sameKey = [&]() {
+        if( no.N != pm.N || no.L != pm.L || memcmp( no.A.data(), pm.A, sizeof(double) * (size_t)( pm.N * pm.L ) ) != 0 ) return false;
+        for( long int j = 0; j < pm.L; j++ ) if( no.on[(size_t)j] != ( pm.DUL[j] > 0. ) ) return false;
+        for( long int i = 0; i < pm.N; i++ )
+            if( no.nz[(size_t)i] != ( pm.B[i] != 0. ) || no.icc[(size_t)i] != pm.ICC[i] ) return false;
+        return true; };
+    if( sameKey() )
+        return -1;
     const RedoxFreeCheck rf = CheckRedoxFree();
+    if( rf.checked && !rf.consistent )
+    {
+        no.N = pm.N; no.L = pm.L; no.A.assign( pm.A, pm.A + pm.N * pm.L );
+        no.on.resize( (size_t)pm.L ); no.nz.resize( (size_t)pm.N ); no.icc.resize( (size_t)pm.N );
+        for( long int j = 0; j < pm.L; j++ ) no.on[(size_t)j] = pm.DUL[j] > 0.;
+        for( long int i = 0; i < pm.N; i++ ) { no.nz[(size_t)i] = pm.B[i] != 0.; no.icc[(size_t)i] = pm.ICC[i]; }
+        return -1;
+    }
     if( !rf.exact || !( fabs( rf.excess ) <= 10. * pm.DHBM ) )
         return -1;
     for( long int i = 0; i < pm.N - pm.E; i++ )
