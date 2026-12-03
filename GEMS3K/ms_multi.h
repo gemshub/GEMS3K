@@ -565,6 +565,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_IpmWarmAbsent: after a warm GEMS3K IPM call, an absent solid solution is checked with its exact stability
     /// index; if it is supersaturated, the call is solved again cold. 1 = on (default), 0 = off.
     long int IpmWarmAbsent = 1;
+    /// pa_IpmFullStep: IPM solver: when the convergence criterion falls below this value and no amount limits the step,
+    /// the step-length search is not done and the full step is taken. 1e-4 = default; 0 = off.
+    double IpmFullStep = 1e-4;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -2162,7 +2165,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaDryOut, f_pa_OptimaTailStop, f_pa_OptimaTailStopWarm, f_pa_OptimaTailDryOnly, f_pa_OptimaWaterKeep,
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
-    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent
+    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep
 
 } MULTI_DYNAMIC_FIELDS;
 
