@@ -367,7 +367,7 @@ hand, the project is not correct. To change them, export the project again from 
 
 | Setting | Default | What it does | When it can help | Other values |
 |---|---|---|---|---|
-| `pa_DeterminacyWarn` | 0.01 | Writes a warning when the energy fixes the amount of a phase in the result only to worse than this relative uncertainty. Small amounts are then not reliable. | Keep it on. It tells you when you must not trust the reported small amounts. | 0 = no warning. |
+| `pa_DeterminacyWarn` | 0.01 | Writes a warning when the energy fixes the amount of a phase in the result only to worse than this relative uncertainty. Small amounts are then not reliable. A warm calculation does this check only if the set of phases changed. | Keep it on. It tells you when you must not trust the reported small amounts. | 0 = no warning. |
 
 ### Both solvers — rescue of failed calls
 
