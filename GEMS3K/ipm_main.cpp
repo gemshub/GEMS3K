@@ -313,7 +313,8 @@ static bool balance_correction_qr( const MULTI& pm, const double* amt, long int 
         bool same = fc.A == pm.A && fc.epoch == g_balanceQrEpoch && fc.N == pm.N && fc.rows == N && fc.drop == dropRow && fc.js == js;
         for( long int q = 0; same && q < La; q++ ) same = fc.w[(size_t)q] == pm.W[js[(size_t)q]];
         // Column of each balance row in the small system (-1: row left out).
-        std::vector<long int> pos( (size_t)N, -1 );
+        // The sparse columns list all ICs, also those beyond N.
+        std::vector<long int> pos( (size_t)pm.N, -1 );
         for( long int i = 0; i < Nc; i++ ) pos[(size_t)ics[(size_t)i]] = i;
         if( !same )
         {
@@ -6398,7 +6399,9 @@ long int TMultiBase::MakeAndSolveSystemOfLinearEquations( long int N, bool initA
 
     // pa_IpmKktCond: a well-conditioned step is solved by the cheap normal equations below; the augmented solve
     // is used only when the condition estimate of the normal matrix is at or above pa_IpmKktCond.
-    const bool tryNormal = !initAppr && base_param()->IpmAugmentedKKT > 0 && base_param()->IpmKktCond > 0.;
+    // pa_IpmBalanceStep = 1 needs the factor of the augmented solve.
+    const bool tryNormal = !initAppr && base_param()->IpmAugmentedKKT > 0 && base_param()->IpmKktCond > 0.
+                           && base_param()->IpmBalanceStep != 1;
     if( !initAppr && base_param()->IpmAugmentedKKT > 0 && !tryNormal )
     {
         const long int ret = SolveIpmAugmented( N );
@@ -6537,7 +6540,15 @@ long int TMultiBase::MakeAndSolveSystemOfLinearEquations( long int N, bool initA
                 native_trace_decide( "ipmkkt-normal cond<%.1e itg=%ld", base_param()->IpmKktCond, (long)pm.ITG ); }
         else
         {   const long int ret = SolveIpmAugmented( N );
-            if( ret != 2 ) return ret;
+            if( ret != 2 )
+            {
+#ifdef GEMS3K_BENCHMARK_DIAGNOSTICS
+                pm.SolveTimeMs += std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - solve_t0 ).count();
+                pm.CondNumTimeMs += diag_ms;
+#endif
+                return ret;
+            }
             if( s_ipmKktFallbacks++ == 0 )
                 native_trace_decide( "ipmkkt-fallback mode=%ld itg=%ld N=%ld",
                                      (long)base_param()->IpmAugmentedKKT, (long)pm.ITG, (long)N ); }
