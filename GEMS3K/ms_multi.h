@@ -537,10 +537,10 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_AG / pa_DGC rule (default). 0 = the pa_AG / pa_DGC rule for every phase.
     long int PhaseSmoothing = 1;
     /// pa_IpmBalanceStep: IPM solver: after each step, add the step part that restores the mass balance.
-    /// 2 = the part has its own factor with scaled columns and leaves trace species out (default); 3 = as 2, but only
-    /// after a step that leaves the balance outside its tolerance; 1 = the part uses the factor of the step's own
+    /// 2 = the part has its own factor with scaled columns and leaves trace species out; 3 = as 2, but only
+    /// after a step that leaves the balance outside its tolerance (default); 1 = the part uses the factor of the step's own
     /// linear system; 0 = off.
-    long int IpmBalanceStep = 2;
+    long int IpmBalanceStep = 3;
     /// pa_PsscCleanupBudget: phase selection: a species of a present solution phase that was set to zero is raised
     /// again by at most the amount the bulk composition can supply. 3 = as 2, and a present pure phase that stays
     /// oversaturated, limited by a trace element, gets that element from its dissolved species up to saturation (default);
