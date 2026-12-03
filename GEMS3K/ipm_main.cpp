@@ -4630,7 +4630,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
     // Worst normalised mass-balance residual over all N ICs (> 1: some IC is outside its
     // tolerance), with the same tolerance logic as the per-IC checks below but always over
     // the full range, so states from different iterations are comparable.
-    auto ResidualMetric = [&]() -> double
+    auto ResidualMetric = [&]( long int* worstIC = nullptr ) -> double
     {
         double worst = 0.;
         // With pa_MbClassRule, a trace IC keeps its relative tolerance, as in the convergence test below.
@@ -4653,7 +4653,10 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
                 denom = std::max( denom, AbsMbCutoff_stall );
             if( denom <= 0. )
                 denom = ( pm.DHBM > 0. ? pm.DHBM : 1e-16 );
-            worst = std::max( worst, fabs(pm.C[ii]) / denom );
+            const double ratio = fabs(pm.C[ii]) / denom;
+            if( ratio > worst && worstIC )
+                *worstIC = ii;
+            worst = std::max( worst, ratio );
         }
         return worst;
     };
@@ -4946,9 +4949,20 @@ STEP_POINT("FIA Iteration");
    if( pa_p->DW && ( WhereCalledFrom == 0L || pm.pNP ) )  // Now controlled by DW flag
    {  // Strict mode of mass balance control
        iRet = 2;
-       std::string buf = "(MBR("+std::to_string(WhereCalledFrom);
-                   buf += ")) Maximum allowed number of MBR iterations (";
-                   buf += std::to_string(pa_p->DP) +") exceeded. Try: pa_DT (GEMS: Pa_DPV[2]) = -6 or lower for trace elements, or check the species stoichiometry.";
+       std::string buf = "(MBR("+std::to_string(WhereCalledFrom)+")) ";
+       if( IT1 >= pa_p->DP )
+           buf += "Maximum allowed number of MBR iterations (" + std::to_string(pa_p->DP) +
+                  ") exceeded. Try: pa_DT (GEMS: Pa_DPV[2]) = -6 or lower for trace elements, or check the species stoichiometry.";
+       else
+       {   // the refinement stopped early: name the element that is furthest outside its balance limit
+           MassBalanceResiduals( pm.N, pm.L, pm.A, pm.Y, pm.B, pm.C );
+           long int iw = 0;
+           const double ratio = ResidualMetric( &iw );
+           buf += fmt::format( "No further improvement after {} of {} MBR iterations. The balance of {} is {:.3g} times outside its limit (pa_DHB = {:.1e}). ",
+                               IT1, pa_p->DP, trace_safe_name( char_array_to_string( pm.SB[iw], MAXICNAME ) ), ratio, pa_p->DHB );
+           buf += ratio < 100. ? "Try: a larger pa_DHB (GEMS: Pa_DHB), for example 1e-13; the limit can be below the rounding error."
+                               : "Try: check the species limits and stoichiometry, or a larger pa_DHB (GEMS: Pa_DHB).";
+       }
        setErrorMessage( 4, "E04IPM: Mass Balance Refinement: ", buf.c_str());
        native_trace_mbr_exit( pm, pa_p, "budget_strict", WhereCalledFrom, IT1, iRet, trRestored );
        return iRet; // no MBR() solution
