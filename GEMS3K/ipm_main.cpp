@@ -1613,6 +1613,28 @@ std::vector<char> TMultiBase::PhaseHessianTwins() const
     return twin;
 }
 
+/// True for a species whose amount follows the redox level (H2, O2, ...) in a system where nothing sets that level.
+/// The check of the bulk is done once, when it is first needed.
+struct WarmRedox
+{
+    const TMultiBase& m;
+    bool done = false;
+    TMultiBase::RedoxFreeCheck rf;
+    explicit WarmRedox( const TMultiBase& mb ) : m( mb ) {}
+    bool undetermined( long int j )
+    {
+#ifdef USE_OPTIMA_SOLVER
+        if( !done ) { rf = m.CheckRedoxFree(); done = true; }
+        const double e = m.RedoxShift( rf, j );
+        return !std::isnan( e ) && fabs( e ) > 1e-6;
+#else
+        (void)j;
+        return false;
+#endif
+    }
+};
+
+
 long int TMultiBase::WarmAbsentSolutionCheck()
 {
     if( base_param()->IpmWarmAbsent <= 0 || !pm.Falp || !pm.XF || !pm.L1 )
@@ -1623,6 +1645,7 @@ long int TMultiBase::WarmAbsentSolutionCheck()
     ReportAbsentPhaseIndexes();
     long int kWorst = -1;
     double worst = base_param()->DF;
+    WarmRedox redox( *this );
     for( long int k = 0, p0 = 0; k < pm.FIs; p0 += pm.L1[k], k++ )
     {
         if( !( pm.L1[k] > 1 && pm.XF[k] <= pm.DSM && pm.Falp[k] > worst ) )
@@ -1631,8 +1654,27 @@ long int TMultiBase::WarmAbsentSolutionCheck()
         bool canGrow = !pm.DUL;
         for( long int j = p0; j < p0 + pm.L1[k] && !canGrow; j++ )
             canGrow = pm.DUL[j] > pm.X[j] * ( 1. + 1e-9 );
-        if( canGrow )
-        { worst = pm.Falp[k]; kWorst = k; }
+        if( !canGrow )
+            continue;
+        // Where nothing sets the redox level, members such as H2 and O2 make the index meaningless. The phase then counts
+        // only if the other members alone make it supersaturated.
+        bool anyRedox = false;
+        double sum = 0.;
+        for( long int j = p0; j < p0 + pm.L1[k]; j++ )
+        {
+            if( redox.undetermined( j ) ) { anyRedox = true; continue; }
+            double mu = -pm.G0[j] - ( pm.fDQF ? pm.fDQF[j] : 0. );
+            for( long int i = 0; i < pm.N; i++ ) mu += pm.A[ i + j*pm.N ] * pm.U[i];
+            sum += std::exp( std::min( mu, 700. ) );
+        }
+        if( anyRedox && !( sum > 0. && std::log10( sum ) > base_param()->DF ) )
+        {
+            native_trace_decide( "warmredoxskip phase=%s index=%.4g plain=%.4g",
+                                 trace_safe_name( char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) ).c_str(), pm.Falp[k],
+                                 sum > 0. ? std::log10( sum ) : -999. );
+            continue;
+        }
+        worst = pm.Falp[k]; kWorst = k;
     }
     if( kWorst < 0 )
         return -1;
@@ -3803,6 +3845,7 @@ FORCED_AIA:
            PrimalChemicalPotentials( Ft.data(), Yt.data(), YFt.data(), YFAt.data() );
            long int jBad = -1;
            double worst = 0.;
+           WarmRedox redox( *this );
            for( long int j : zj )
            {
                double mu = 0.;
@@ -3814,7 +3857,7 @@ FORCED_AIA:
                    if( !( a > 0. ) || !( pm.B[i] > 0. ) || ( pm.ICC && ( pm.ICC[i] == IC_CHARGE || pm.ICC[i] == IC_VOLUME ) ) )
                        continue;
                    const double share = a * std::exp( lnN ) / pm.B[i];
-                   if( share > worst ) { worst = share; jBad = j; }
+                   if( share > worst && !( share > 1e-6 && redox.undetermined( j ) ) ) { worst = share; jBad = j; }
                }
            }
            if( worst > 1e-6 )
