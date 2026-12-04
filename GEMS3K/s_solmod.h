@@ -1195,6 +1195,10 @@ class TBerman: public TSolMod
                 std::vector<long int> emCount;   ///< em_howmany() for every site and moiety, filled on first use
                 std::vector<std::vector<long int>> mjTable;   ///< dGref_dysigma(): for end member j and site s, its moieties not in all end members
                 std::vector<double> refSumM;     ///< per-site moiety sum of RefFrameTerm(), the same for every end member; set in ReciprocalPart()
+                std::vector<char> kronTable;     ///< KronDelta() for every end member, site and moiety, filled on first use
+                std::vector<long int> mjClass;   ///< first end member with the same mjTable entry on site s [NComp*NSub]
+                std::vector<double> dysigCall;   ///< dGref_dysigma() per mjClass entry in this ReciprocalPart() call
+                std::vector<char> dysigDone;     ///< marks the dysigCall entries already computed in this call
                 double *G0f;   ///< standard molar Gibbs energies of end members (constant)
             double *DGrc; ///< molar effects of reciprocal reactions [NrecR]
             double *pyp;  ///< Products of site fractions for end members (CEF mod.) [NComp]

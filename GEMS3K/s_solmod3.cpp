@@ -2200,15 +2200,22 @@ double TBerman::dGref_dysigma( const long int j, const long int s, const long in
 double TBerman::dGref_dysm( const long int s, const long m, const long int ex_j )
 {
     long int l;
-    double krond=0., ys, dst, dsum=0.;
+    double ys, dst, dsum=0.;
     bool kron;
+    if( kronTable.empty() )
+    {   // the same test as KronDelta(), once for the phase
+        kronTable.assign( (size_t)NComp * (size_t)NSub * (size_t)NMoi, 0 );
+        for( long int l1=0; l1<NComp; l1++ )
+            for( long int s1=0; s1<NSub; s1++ )
+                for( long int m1=0; m1<NMoi; m1++ )
+                    kronTable[(size_t)((l1*NSub+s1)*NMoi+m1)] = noZero( KronDelta( l1, s1, m1 ) );
+    }
     for( l=0; l<NComp; l++ )
     {
        if( l == ex_j )   // this end member is marked to be skipped
            continue;
        ys = 0.; kron = false;
-       krond = KronDelta( l, s, m );
-       if( noZero( krond ) )
+       if( kronTable[(size_t)((l*NSub+s)*NMoi+m)] )
        {
            ys = y[s][m];
            kron = true;
@@ -2278,7 +2285,15 @@ double TBerman::RefFrameTerm( const long int j, const double G_ref )
     {
         if( NmoS[s] < 2L )
             continue; // no reciprocal contribution from sublattices with one moiety
-        dgr_dys = dGref_dysigma( j, s, -1L );
+        // End members with the same moieties on this site have the same value: compute it once per call.
+        const long int jc = mjClass[(size_t)(j*NSub+s)];
+        const size_t ic = (size_t)(jc*NSub+s);
+        if( !dysigDone[ic] )
+        {
+            dysigCall[ic] = dGref_dysigma( jc, s, -1L );
+            dysigDone[ic] = 1;
+        }
+        dgr_dys = dysigCall[ic];
         sum_s += dgr_dys;
         sum_m = refSumM[(size_t)s];   // does not depend on j: computed once per call in ReciprocalPart()
         sum_s -= sum_m;
@@ -2365,6 +2380,23 @@ long int TBerman::ReciprocalPart()
         refSumM[(size_t)s] = sum_m;
     }
     // Calculation of reciprocal activity terms (modified from CEF, Sundman & Agren, 1981)
+    if( mjClass.empty() )
+    {   // dGref_dysigma() builds mjTable on its first call
+        if( mjTable.empty() )
+            dGref_dysigma( 0, 0, -1L );
+        mjClass.assign( (size_t)NComp * (size_t)NSub, 0 );
+        for( long int s1=0; s1<NSub; s1++ )
+            for( long int j1=0; j1<NComp; j1++ )
+            {
+                long int jc = j1;
+                for( long int j0=0; j0<j1; j0++ )
+                    if( mjTable[(size_t)(j0*NSub+s1)] == mjTable[(size_t)(j1*NSub+s1)] )
+                    {   jc = j0; break; }
+                mjClass[(size_t)(j1*NSub+s1)] = jc;
+            }
+    }
+    dysigCall.assign( (size_t)NComp * (size_t)NSub, 0. );
+    dysigDone.assign( (size_t)NComp * (size_t)NSub, 0 );
     for( j=0; j<NComp; j++)
     {
        rft = RefFrameTerm( j, G_ref );
