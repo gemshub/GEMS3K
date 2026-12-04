@@ -38,6 +38,22 @@ Some general settings apply to both solvers. Examples are `pa_PE`, `pa_DHB` and 
 
 ## What is new
 
+### In version 5.3
+
+**Faster warm calculations.** Near the solution, the GEMS3K IPM solver takes the full step (`pa_IpmFullStep`).
+A well-conditioned step uses the small system of equations (`pa_IpmKktCond`).
+The mass-balance correction runs only after a step that leaves the balance outside its tolerance (`pa_IpmBalanceStep` = 3).
+The results do not change. The settings are in [Advanced settings](SOLVER-ADVANCED-SETTINGS.md).
+
+**Failure reports.** A failed calculation gets a short report: the status, the reason and what to try.
+The first failed calculation also writes its input files, so that you can run it again.
+The reports and their settings are described in [Logging](spdlog-doc.md#failure-reports).
+
+**ThermoFun 2.** GEMS3K works with ThermoFun 2.1.1 or a later 2.x version.
+Results of projects with ThermoFun data can differ a little from results with ThermoFun 0.7.
+
+### In version 5.2
+
 **A second equilibrium solver.** GEMS3K can now calculate equilibrium with the Optima solver. Optima is more
 robust for solid solutions, melts and other systems where several mixing phases compete. You choose the
 solver for each calculation. Put a value in `NodeStatusCH` before you call `GEM_run()`. The GEMS3K IPM modes
