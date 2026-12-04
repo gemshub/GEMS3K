@@ -108,6 +108,11 @@ static thread_local long int s_ipmKktFallbacks = 0;
 static thread_local long int s_ipmQrSortPivot = 0;
 /// pa_IpmFullStep: full steps taken in the current InteriorPointsMethod() call; the first emits DECIDE "ipmfullstep".
 static thread_local long int s_ipmFullSteps = 0;
+/// pa_IpmFullStep: criterion at the start of the current run of full steps, the full steps in that run,
+/// and the stop flag for the current InteriorPointsMethod() call.
+static thread_local double s_ipmFullRunPCI = -1.;
+static thread_local long int s_ipmFullRunN = 0;
+static thread_local bool s_ipmFullOff = false;
 /// pa_IpmKktCond: main-loop steps solved by the normal equations in the current InteriorPointsMethod() call.
 static thread_local long int s_ipmKktNormal = 0;
 /// pa_IpmBalanceStep: the R factor of the QR that gives pm.U, kept by SolveIpmAugmented() for the
@@ -5195,6 +5200,9 @@ long int TMultiBase::InteriorPointsMethod( long int &status/*, long int rLoop*/ 
     s_ipmKktFallbacks = 0;
     s_ipmQrSortPivot = 0;
     s_ipmFullSteps = 0;
+    s_ipmFullRunPCI = -1.;
+    s_ipmFullRunN = 0;
+    s_ipmFullOff = false;
     s_ipmKktNormal = 0;
     // pa_IpmBalanceStep and pa_IpmJumpAhead for this call.
     s_feasKeep = pa_p->IpmBalanceStep > 0;
@@ -5312,12 +5320,25 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
        // pa_IpmFullStep: near the solution the energies compared by the step-length search differ only by
        // rounding, so the search picks a random length. Take the full step instead, but only when no amount
        // limits it; a limited step keeps the search, so a trace phase is not pushed towards zero.
-       bool fullStep = pa_p->IpmFullStep > 0. && pm.PCI < pa_p->IpmFullStep && LM >= 1.;
+       // Ten full steps that cut the criterion by less than 20 % are too short here; the search returns for this call.
+       if( s_ipmFullRunN >= 10 && !s_ipmFullOff )
+       {
+           if( pm.PCI > 0.8 * s_ipmFullRunPCI )
+           {
+               s_ipmFullOff = true;
+               native_trace_decide( "ipmfullstep-off it=%ld pci=%.3e start=%.3e lm=%.3e", (long)IT1, pm.PCI, s_ipmFullRunPCI, LM );
+               ipm_logger->debug( "IPM solver: full steps stopped at iteration {} (criterion {:g}, {:g} ten steps before)", IT1, pm.PCI, s_ipmFullRunPCI );
+           }
+           s_ipmFullRunN = 0;
+       }
+       bool fullStep = pa_p->IpmFullStep > 0. && !s_ipmFullOff && pm.PCI < pa_p->IpmFullStep && LM >= 1.;
        // The step length is bounded at the lower limits, which may be below pa_DcMin; an amount pushed below
        // pa_DcMin would be set to zero without an energy check, so such a step keeps the search.
        for( long int j = 0; fullStep && j < pm.L; j++ )
            if( pm.Y[j] > pm.DcMinM && pm.Y[j] + pm.MU[j] < pm.DcMinM )
                fullStep = false;
+       if( !fullStep ) s_ipmFullRunN = 0;
+       else if( s_ipmFullRunN++ == 0 ) s_ipmFullRunPCI = pm.PCI;
        if( fullStep )
        {
            LM1 = 1.;
