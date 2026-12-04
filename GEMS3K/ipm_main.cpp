@@ -106,6 +106,9 @@ FILE* ipm_probe_file()
 static thread_local long int s_ipmKktFallbacks = 0;
 /// pa_IpmQrSortPivot: solves in the current InteriorPointsMethod() call; the first emits DECIDE "ipmqr-sortpivot".
 static thread_local long int s_ipmQrSortPivot = 0;
+/// pa_IpmQrGivens: steps solved by Givens rotations, and steps that fell back to the pivoted QR, in the current
+/// InteriorPointsMethod() call; the first of each emits DECIDE "ipmqr-givens" / "ipmqr-givens-fallback".
+static thread_local long int s_ipmQrGivens = 0, s_ipmQrGivensFallback = 0;
 /// pa_IpmFullStep: full steps taken in the current InteriorPointsMethod() call; the first emits DECIDE "ipmfullstep".
 static thread_local long int s_ipmFullSteps = 0;
 /// pa_IpmFullStep: criterion at the start of the current run of full steps, the full steps in that run,
@@ -595,7 +598,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              " pa_OptimaLineSearch=%.6e pa_OptimaFDDiagFloor=%ld"
              " pa_OptimaLSStallEscape=%ld pa_OptimaLSWindow=%ld pa_OptimaLSRejectWorse=%ld"
              " pa_OptimaTpdAccept=%.6e pa_OptimaCgSeed=%.6e pa_OptimaColdRetry=%ld pa_OptimaFinish=%ld pa_OptimaAcceptRepair=%ld pa_NativeOptimaFinish=%ld pa_OptimaCollapseCheck=%ld"
-             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld pa_IpmFullStep=%g pa_IpmKktCond=%g\n",
+             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld pa_IpmFullStep=%g pa_IpmKktCond=%g pa_IpmQrGivens=%ld\n",
              (int)pa->PC, (int)pa->PD, (int)pa->PRD, (int)pa->PSM, (int)pa->DP,
              (int)pa->DW, (int)pa->DT, (int)pa->PLLG, (int)pa->PE, (int)pa->IIM,
              pa->DG, pa->DHB, pa->DS, pa->DK, pa->DF, pa->DFM,
@@ -626,7 +629,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              (long)pa->OptimaPreSolveSeed, (long)pa->OptimaColdLevel, (long)pa->OptimaLevelStart,
              (long)pa->OptimaFastCollapse, (long)pa->OptimaFrozenCut, (long)pa->OptimaDryOut, (long)pa->OptimaTailStop,
              (long)pa->OptimaTailStopWarm, (long)pa->OptimaTailDryOnly, (long)pa->OptimaWaterKeep, (long)pa->OptimaSnapLeaving, (long)pa->OptimaPartialPivLU, (long)pa->IpmQrSortPivot, (long)pa->OptimaLSWarmTrials,
-             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent, pa->IpmFullStep, pa->IpmKktCond );
+             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent, pa->IpmFullStep, pa->IpmKktCond, (long)pa->IpmQrGivens );
 
     // ---- EFF: the effective value of every auto-gated setting -------------
     // The SET line is literal (what the project file carries). For a three-valued field a
@@ -5296,6 +5299,7 @@ long int TMultiBase::InteriorPointsMethod( long int &status/*, long int rLoop*/ 
     ipmKktRescues = 0;
     s_ipmKktFallbacks = 0;
     s_ipmQrSortPivot = 0;
+    s_ipmQrGivens = 0; s_ipmQrGivensFallback = 0;
     s_ipmFullSteps = 0;
     s_ipmFullRunPCI = -1.;
     s_ipmFullRunN = 0;
@@ -6368,6 +6372,89 @@ long int TMultiBase::SolveIpmAugmented( long int N )
         const long int Ms = (long int)ord.size();
         if( Ms < N )
             return 2;
+        // pa_IpmQrGivens: on a system with many elements, Givens rotations row by row; the pivoted QR below is the fallback.
+        const bool useGivens = base_param()->IpmQrGivens > 0 && N >= base_param()->IpmQrGivens;
+        if( useGivens )
+        {
+            // Rows are taken one at a time, largest first, and rotated into an upper triangular R.
+            // Columns with few non-zero entries come first, so most rows start late and stay short.
+            thread_local std::vector<long int> gperm, gcnt;
+            thread_local std::vector<double> gRT, gw, gz;
+            thread_local std::vector<char> gfill;
+            gcnt.assign( (size_t)N, 0 );
+            for( long int r = 0; r < La; r++ )
+            {   const double* Aj = pm.A + act[(size_t)r]*Na;
+                for( long int c = 0; c < N; c++ ) if( Aj[c] != 0. ) gcnt[(size_t)c]++; }
+            gperm.resize( (size_t)N );
+            for( long int c = 0; c < N; c++ ) gperm[(size_t)c] = c;
+            std::stable_sort( gperm.begin(), gperm.end(),
+                              [&]( long int x, long int y ) { return gcnt[(size_t)x] < gcnt[(size_t)y]; } );
+            const long int W1 = N + 1;                      // R row c in gRT[c*W1 .. c*W1+N], column N = rhs
+            gRT.assign( (size_t)(N*W1), 0. );
+            gfill.assign( (size_t)N, 0 );
+            gw.resize( (size_t)W1 );
+            for( long int t = 0; t < Ms; t++ )
+            {
+                const long int r = ord[(size_t)t];
+                long int c0 = N;
+                if( r < La )
+                {   const double* Aj = pm.A + act[(size_t)r]*Na;
+                    const double sw = rscale[(size_t)r];
+                    for( long int k = 0; k < N; k++ )
+                    {   const double x = Aj[gperm[(size_t)k]];
+                        gw[(size_t)k] = sw * x;
+                        if( x != 0. && c0 == N ) c0 = k; }
+                    gw[(size_t)N] = sw * pm.F[act[(size_t)r]]; }
+                else
+                {   const long int i = r - La;
+                    for( long int k = 0; k < W1; k++ ) gw[(size_t)k] = 0.;
+                    for( long int k = 0; k < N; k++ ) if( gperm[(size_t)k] == i ) { gw[(size_t)k] = rsize[(size_t)r]; c0 = k; } }
+                for( long int c = c0; c < N; c++ )
+                {
+                    const double x = gw[(size_t)c];
+                    if( x == 0. ) continue;
+                    double* Rc = gRT.data() + c*W1;
+                    if( !gfill[(size_t)c] )
+                    {   for( long int k = c; k < W1; k++ ) Rc[k] = gw[(size_t)k];
+                        gfill[(size_t)c] = 1;
+                        break; }
+                    const double a0 = Rc[c], hh = std::hypot( a0, x ), cs = a0 / hh, sn = x / hh;
+                    Rc[c] = hh;
+                    for( long int k = c + 1; k < W1; k++ )
+                    {   const double p = Rc[k], q = gw[(size_t)k];
+                        Rc[k] = cs * p + sn * q;
+                        gw[(size_t)k] = cs * q - sn * p; }
+                }
+            }
+            double rmax = 0., rmin = HUGE_VAL;
+            for( long int i = 0; i < N; i++ )
+            {   const double d = fabs( gRT[(size_t)(i*W1 + i)] );
+                rmax = std::max( rmax, d ); rmin = std::min( rmin, d ); }
+            // A small diagonal entry without column pivoting is no safe rank verdict: such a step uses the pivoted QR below.
+            if( rmax > 0. && rmin > 1e-12 * rmax )
+            {
+                gz.resize( (size_t)N );
+                for( long int i = N - 1; i >= 0; i-- )
+                {   double sacc = gRT[(size_t)(i*W1 + N)];
+                    for( long int k = i + 1; k < N; k++ ) sacc -= gRT[(size_t)(i*W1 + k)] * gz[(size_t)k];
+                    gz[(size_t)i] = sacc / gRT[(size_t)(i*W1 + i)]; }
+                for( long int k = 0; k < N; k++ )
+                    pm.U[gperm[(size_t)k]] = gz[(size_t)k];
+                if( s_ipmQrGivens++ == 0 )
+                {   native_trace_decide( "ipmqr-givens La=%ld N=%ld itg=%ld", (long)La, (long)N, (long)pm.ITG );
+                    ipm_logger->debug( "IPM solver: steps solved by Givens rotations ({} species, {} elements)", La, N ); }
+                if( s_feasKeep )
+                {   s_feasR.assign( (size_t)(N*N), 0. ); s_feasPerm.resize( (size_t)N ); s_feasN = N;
+                    for( long int i = 0; i < N; i++ ) for( long int c = i; c < N; c++ ) s_feasR[(size_t)(i*N + c)] = gRT[(size_t)(i*W1 + c)];
+                    for( long int c = 0; c < N; c++ ) s_feasPerm[(size_t)c] = gperm[(size_t)c];
+                    s_feasOk = true; }
+                return 0;
+            }
+            if( s_ipmQrGivensFallback++ == 0 )
+            {   native_trace_decide( "ipmqr-givens-fallback La=%ld N=%ld itg=%ld rmin/rmax=%.1e", (long)La, (long)N,
+                                     (long)pm.ITG, rmax > 0. ? rmin / rmax : 0. );
+                ipm_logger->debug( "IPM solver: Givens step too close to singular at iteration {}; pivoted QR used", pm.ITG ); }
+        }
         S.resize( Ms, N );
         sb.resize( Ms );
         for( long int t = 0; t < Ms; t++ )
