@@ -168,6 +168,55 @@ static void balance_sparse_build( const MULTI& pm )
     s.copyA.assign( pm.A, pm.A + (size_t)pm.N * (size_t)pm.L );
 }
 
+/// The products a(j,i)*a(j,k) of the normal matrix A^T W A, for every species j and IC pair i <= k below N.
+/// They depend only on A and N, so they are made again only when A or N changes.
+struct NormalPairs
+{
+    const double* A = nullptr;
+    long int N = -1, L = -1, Na = -1;
+    std::vector<double> copyA;
+    std::vector<long int> start;   ///< entries of species j: start[j] .. start[j+1]-1
+    std::vector<long int> at;      ///< index of the entry (i,k) in the matrix
+    std::vector<long int> mirror;  ///< index of (k,i), or -1 on the diagonal
+    std::vector<double> prod;      ///< a(j,i) * a(j,k)
+};
+thread_local NormalPairs s_normalPairs;
+
+static const NormalPairs& normal_pairs( const MULTI& pm, long int N, const long int* arrL, const long int* arrAN )
+{
+    NormalPairs& s = s_normalPairs;
+    const size_t n = (size_t)pm.N * (size_t)pm.L;
+    if( s.A == pm.A && s.N == N && s.L == pm.L && s.Na == pm.N && s.copyA.size() == n
+        && ( n == 0 || std::memcmp( s.copyA.data(), pm.A, n * sizeof( double ) ) == 0 ) )
+        return s;
+    s.A = pm.A; s.N = N; s.L = pm.L; s.Na = pm.N;
+    s.copyA.assign( pm.A, pm.A + n );
+    s.start.assign( (size_t)pm.L + 1, 0 );
+    s.at.clear(); s.mirror.clear(); s.prod.clear();
+    for( long int jj = 0; jj < pm.L; jj++ )
+    {
+        s.start[(size_t)jj] = (long int)s.prod.size();
+        for( long int k = arrL[jj]; k < arrL[jj+1]; k++ )
+        {
+            const long int kk = arrAN[k];
+            if( kk >= N )
+                continue;
+            const double akk = pm.A[kk + jj*pm.N];
+            for( long int i = k; i < arrL[jj+1]; i++ )
+            {
+                const long int ii = arrAN[i];
+                if( ii >= N )
+                    continue;
+                s.prod.push_back( pm.A[ii + jj*pm.N] * akk );
+                s.at.push_back( ii + kk*N );
+                s.mirror.push_back( ii != kk ? kk + ii*N : -1 );
+            }
+        }
+    }
+    s.start[(size_t)pm.L] = (long int)s.prod.size();
+    return s;
+}
+
 /// Make s_balA again only if the matrix differs from the one it was made from.
 static void balance_sparse_refresh( const MULTI& pm )
 {
@@ -6509,26 +6558,21 @@ long int TMultiBase::MakeAndSolveSystemOfLinearEquations( long int N, bool initA
         for( ii=0; ii < N; ii++ )
             (*(AA+(ii)+(kk)*N)) = 0.;
 
-    for( jj=0; jj < pm.L; jj++ )
-    {
-        if( pm.Y[jj] > min( pm.lowPosNum, pm.DcMinM ) )
+    {   // The matrix is symmetric: each pair is computed once and added to both entries.
+        // a*b equals b*a exactly, so every entry gets the same sum as before.
+        // The products a(j,i)*a(j,k) are kept between calls; (a*b)*w is the same sum as a*b*w.
+        const NormalPairs& np = normal_pairs( pm, N, arrL, arrAN );
+        for( jj=0; jj < pm.L; jj++ )
         {
-            // The matrix is symmetric: each pair is computed once and added to both entries.
-            // a*b equals b*a exactly, so every entry gets the same sum as before.
-            const double wj = pm.W[jj];
-            for( k = arrL[jj]; k < arrL[jj+1]; k++)
-            {   kk = arrAN[k];
-                if( kk >= N )
-                    continue;
-                const double akk = a(jj,kk);
-                for( i = k; i < arrL[jj+1]; i++ )
-                {   ii = arrAN[i];
-                    if( ii >= N )
-                        continue;
-                    const double v = a(jj,ii) * akk * wj;
-                    (*(AA+(ii)+(kk)*N)) += v;
-                    if( ii != kk )
-                        (*(AA+(kk)+(ii)*N)) += v;
+            if( pm.Y[jj] > min( pm.lowPosNum, pm.DcMinM ) )
+            {
+                const double wj = pm.W[jj];
+                for( long int e = np.start[(size_t)jj]; e < np.start[(size_t)jj+1]; e++ )
+                {
+                    const double v = np.prod[(size_t)e] * wj;
+                    AA[np.at[(size_t)e]] += v;
+                    if( np.mirror[(size_t)e] >= 0 )
+                        AA[np.mirror[(size_t)e]] += v;
                 }
             }
         }
