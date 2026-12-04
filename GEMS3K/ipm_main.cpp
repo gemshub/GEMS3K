@@ -254,23 +254,26 @@ static bool balance_correction_qr( const MULTI& pm, const double* amt, long int 
         // correction while the IPM step makes it smaller. Its species are never small against their own phase, so
         // the rule above misses them. A phase that the step makes larger keeps its correction, so it can grow.
         static const int s_balElem = getenv( "GEMS3K_EXP_BALELEM" ) ? atoi( getenv( "GEMS3K_EXP_BALELEM" ) ) : 3;
+        const BalanceSparseA& sa = balance_sparse( pm );
+        // Only the nonzero entries of A are read; they are in IC order.
         auto elemTrace = [&]( long int j ) {
             bool any = false;
-            for( long int i = 0; i < N; i++ )
-            {   const double a = pm.A[i + j*pm.N];
-                if( a == 0. || !( pm.B[i] > 0. ) ) continue;
+            for( long int k = sa.colStart[(size_t)j]; k < sa.colStart[(size_t)j + 1]; k++ )
+            {   const long int i = sa.colIc[(size_t)k];
+                if( i >= N ) break;
+                if( !( pm.B[i] > 0. ) ) continue;
                 any = true;
-                if( fabs( a ) * amt[j] >= balTrace * pm.B[i] ) return false; }
+                if( fabs( sa.colA[(size_t)k] ) * amt[j] >= balTrace * pm.B[i] ) return false; }
             return any; };
         std::vector<char> phTrace( (size_t)pm.L, 0 );
         if( s_balElem > 0 )
         {   long int jb = 0;
             for( long int k = 0; k < pm.FI; k++ )
             {   bool all = true;
-                for( long int q = jb; q < jb + pm.L1[k] && all; q++ ) all = elemTrace( q );
                 // mode 3: only in the IPM step (amt is pm.X, pm.Y the previous point) and only while the phase shrinks
                 if( s_balElem >= 3 )
                     for( long int q = jb; q < jb + pm.L1[k] && all; q++ ) all = ( amt == pm.X ) && pm.X[q] <= pm.Y[q];
+                for( long int q = jb; q < jb + pm.L1[k] && all; q++ ) all = elemTrace( q );
                 // mode 1: every element-trace species (test only); mode 2: whole phase element-trace
                 for( long int q = jb; q < jb + pm.L1[k]; q++ )
                     phTrace[(size_t)q] = s_balElem == 1 ? elemTrace( q ) : all;
@@ -283,7 +286,6 @@ static bool balance_correction_qr( const MULTI& pm, const double* amt, long int 
         if( elemCut && attempt == 0 ) s_balElemCut++;
         // An IC that is held only by trace species (for example Na at 1e-9 mol) gets those species back.
         // Without them, the balance of that IC cannot be corrected and the IPM loop does not stop.
-        const BalanceSparseA& sa = balance_sparse( pm );
         for( long int i = 0; i < N; i++ )
         {
             if( i == dropRow || !( pm.B[i] > 0. ) ) continue;
@@ -3518,10 +3520,25 @@ std::vector<TMultiBase::RedundantDCHold> TMultiBase::ExcludeRedundantDCs()
                 const long int m = pm.IPx[ipb + t];
                 if( m >= 0 && m < n1 ) inIPx[(size_t)m] = 1;
             }
+        // Only species with close G0 can be identical (see the pure phases below).
+        std::vector<std::pair<double, long int>> phG0;
+        for( long int j = b; j < e; j++ )
+            if( std::isfinite( pm.G0[j] ) ) phG0.emplace_back( pm.G0[j], j );
+        std::sort( phG0.begin(), phG0.end() );
+        std::vector<long int> nearJ;
         for( long int j2 = b + 1; j2 < e; j2++ )
         {
             if( removed[(size_t)j2] || j2 == pm.LO || inIPx[(size_t)(j2 - b)] ) continue;
-            for( long int j1 = b; j1 < j2; j1++ )
+            nearJ.clear();
+            if( std::isfinite( pm.G0[j2] ) )
+            {
+                const double g2 = pm.G0[j2], w = 2e-12 * ( 2. * fabs( g2 ) + 1. );
+                auto it = std::lower_bound( phG0.begin(), phG0.end(), std::make_pair( g2 - w, (long int)-1 ) );
+                for( ; it != phG0.end() && it->first <= g2 + w; ++it )
+                    if( it->second < j2 ) nearJ.push_back( it->second );
+                std::sort( nearJ.begin(), nearJ.end() );
+            }
+            for( long int j1 : nearJ )
             {
                 if( removed[(size_t)j1] || j1 == pm.LO || inIPx[(size_t)(j1 - b)] || !identical( j1, j2 ) ) continue;
                 bool sameDMc = true;
@@ -3548,12 +3565,30 @@ std::vector<TMultiBase::RedundantDCHold> TMultiBase::ExcludeRedundantDCs()
             if( q < sym.size() && tolower( (unsigned char)c ) == tolower( (unsigned char)sym[q] ) ) q++;
         return q == sym.size();
     };
+    // A pair can only be identical or suspicious when the G0 values are close, so only such pairs are compared.
+    // The phases are sorted by G0; the window is wider than the G0 test of identical() and suspicious().
+    std::vector<std::pair<double, long int>> byG0;
+    for( long int k = 0; k < FI; k++ )
+        if( pm.L1[k] == 1 && pm.PHC[k] != PH_SORPTION && pm.PHC[k] != PH_POLYEL
+            && !( k < FIs && pm.LsMdc && pm.LsMdc[k*3] > 0 ) && std::isfinite( pm.G0[jb[(size_t)k]] ) )
+            byG0.emplace_back( pm.G0[jb[(size_t)k]], k );
+    std::sort( byG0.begin(), byG0.end() );
+    std::vector<long int> near;
     for( long int k2 = 1; k2 < FI; k2++ )
     {
         if( pm.L1[k2] != 1 || pm.PHC[k2] == PH_SORPTION || pm.PHC[k2] == PH_POLYEL ) continue;
         const long int j2 = jb[(size_t)k2];
         if( removed[(size_t)j2] || ( k2 < FIs && pm.LsMdc && pm.LsMdc[k2*3] > 0 ) ) continue;
-        for( long int k1 = 0; k1 < k2; k1++ )
+        near.clear();
+        if( std::isfinite( pm.G0[j2] ) )
+        {
+            const double g2 = pm.G0[j2], w = 2e-12 * ( 2. * fabs( g2 ) + 1. );
+            auto it = std::lower_bound( byG0.begin(), byG0.end(), std::make_pair( g2 - w, (long int)-1 ) );
+            for( ; it != byG0.end() && it->first <= g2 + w; ++it )
+                if( it->second < k2 ) near.push_back( it->second );
+            std::sort( near.begin(), near.end() );
+        }
+        for( long int k1 : near )
         {
             if( pm.L1[k1] != 1 || pm.PHC[k1] != pm.PHC[k2] ) continue;
             const long int j1 = jb[(size_t)k1];
@@ -6462,14 +6497,24 @@ long int TMultiBase::MakeAndSolveSystemOfLinearEquations( long int N, bool initA
     {
         if( pm.Y[jj] > min( pm.lowPosNum, pm.DcMinM ) )
         {
+            // The matrix is symmetric: each pair is computed once and added to both entries.
+            // a*b equals b*a exactly, so every entry gets the same sum as before.
+            const double wj = pm.W[jj];
             for( k = arrL[jj]; k < arrL[jj+1]; k++)
-                for( i = arrL[jj]; i < arrL[jj+1]; i++ )
+            {   kk = arrAN[k];
+                if( kk >= N )
+                    continue;
+                const double akk = a(jj,kk);
+                for( i = k; i < arrL[jj+1]; i++ )
                 {   ii = arrAN[i];
-                    kk = arrAN[k];
-                    if( ii >= N || kk >= N )
+                    if( ii >= N )
                         continue;
-                    (*(AA+(ii)+(kk)*N)) += a(jj,ii) * a(jj,kk) * pm.W[jj];
+                    const double v = a(jj,ii) * akk * wj;
+                    (*(AA+(ii)+(kk)*N)) += v;
+                    if( ii != kk )
+                        (*(AA+(kk)+(ii)*N)) += v;
                 }
+            }
         }
     }
 
