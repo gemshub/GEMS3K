@@ -140,10 +140,11 @@ struct BalanceSparseA
     std::vector<long int> colStart, colIc;    // species j: ICs colIc[colStart[j] .. colStart[j+1]-1]
     std::vector<double> colA;                 // and their entries of A
     std::vector<long int> rowStart, rowDc;    // IC i: species rowDc[rowStart[i] .. rowStart[i+1]-1]
+    std::vector<double> copyA;                // the matrix the lists were made from
 };
 static thread_local BalanceSparseA s_balA;
 
-/// Make s_balA for the matrix of pm. A new IPM call makes it again, so a changed matrix is never used.
+/// Make s_balA for the matrix of pm. Each IPM call checks the matrix again, so a changed matrix is never used.
 static void balance_sparse_build( const MULTI& pm )
 {
     BalanceSparseA& s = s_balA;
@@ -164,6 +165,18 @@ static void balance_sparse_build( const MULTI& pm )
     for( long int j = 0; j < pm.L; j++ )
         for( long int k = s.colStart[(size_t)j]; k < s.colStart[(size_t)j + 1]; k++ )
             s.rowDc[(size_t)pos[(size_t)s.colIc[(size_t)k]]++] = j;
+    s.copyA.assign( pm.A, pm.A + (size_t)pm.N * (size_t)pm.L );
+}
+
+/// Make s_balA again only if the matrix differs from the one it was made from.
+static void balance_sparse_refresh( const MULTI& pm )
+{
+    const BalanceSparseA& s = s_balA;
+    const size_t n = (size_t)pm.N * (size_t)pm.L;
+    if( s.A == pm.A && s.N == pm.N && s.L == pm.L && s.copyA.size() == n
+        && ( n == 0 || std::memcmp( s.copyA.data(), pm.A, n * sizeof( double ) ) == 0 ) )
+        return;
+    balance_sparse_build( pm );
 }
 
 /// s_balA for pm, made again if it belongs to another matrix.
@@ -5115,7 +5128,7 @@ STEP_POINT("FIA Iteration");
         MassBalanceResiduals( pm.N, pm.L, pm.A, pm.Y, pm.B, pm.C );
         double res = ResidualMetric();
         int kept = 0;
-        balance_sparse_build( pm );
+        balance_sparse_refresh( pm );
         for( int pass = 0; pass < 5 && res > 1.; pass++ )
         {
             WeightMultipliers( true );
@@ -5241,7 +5254,7 @@ long int TMultiBase::InteriorPointsMethod( long int &status/*, long int rLoop*/ 
     s_ipmKktNormal = 0;
     // pa_IpmBalanceStep and pa_IpmJumpAhead for this call.
     s_feasKeep = pa_p->IpmBalanceStep > 0;
-    if( s_feasKeep ) balance_sparse_build( pm );
+    if( s_feasKeep ) balance_sparse_refresh( pm );
     s_balTried = s_balKept = s_balShort = 0;
     s_balTraceIC = 0;
     s_balElemCut = 0;
