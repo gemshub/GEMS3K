@@ -806,6 +806,7 @@ long int TPitzer::Pitzer_calc_Gamma( )
 
     // Ionic Strength
     Is = IonicStr( I );
+    fillPairTerms();
 
     // F-Factor, Pitzer-Toughreact Report 2006 equation (A6)
     Ffac = F_Factor( Aphi );
@@ -1452,16 +1453,13 @@ void TPitzer::Ecalc( double z, double z1, double I1, double DH_term,
 {
     // The result depends only on the four inputs, and a call repeats the same few charge pairs many times:
     // keep the results for the current ionic strength and Debye-Hueckel term.
-    struct EcalcMemo { double z, z1, Et, Etp; };
-    thread_local std::vector<EcalcMemo> memo;
-    thread_local double memoI = -1., memoDH = 0.;
-    if( I1 != memoI || DH_term != memoDH )
+    if( I1 != ecalcI_ || DH_term != ecalcDH_ )
     {
-        memo.clear();
-        memoI = I1;
-        memoDH = DH_term;
+        ecalcMemo_.clear();
+        ecalcI_ = I1;
+        ecalcDH_ = DH_term;
     }
-    for( const auto& e : memo )
+    for( const auto& e : ecalcMemo_ )
         if( e.z == z && e.z1 == z1 )
         {
             Etheta = e.Et;
@@ -1469,7 +1467,7 @@ void TPitzer::Ecalc( double z, double z1, double I1, double DH_term,
             return;
         }
     EcalcRaw( z, z1, I1, DH_term, Etheta, Ethetap );
-    memo.push_back( { z, z1, Etheta, Ethetap } );
+    ecalcMemo_.push_back( { z, z1, Etheta, Ethetap } );
 }
 
 void TPitzer::EcalcRaw( double z, double z1, double I1, double DH_term,
@@ -1623,7 +1621,7 @@ double TPitzer::lnGammaH2O( double DH_term )
                 alp=Alp1[c][a];
             if (!essentiallyEqual(Alp2[c][a],0.0))
                 alp1=Alp2[c][a];
-            C = Cphi[c][a] / (2.*sqrt(fabs(za[a]*zc[c])));	// Pitzer-Toughreact Report 2006, equation (A7)
+            C = pairC_[(size_t)(c*Na+a)];
             h1=alp*Is;
             h2=alp1*Is;
             if ( approximatelyZero(alp1) )
@@ -1766,6 +1764,31 @@ void TPitzer::getAlp( long int c, long int a, double& alp, double& alp1 )
 
 
 /// calculate g
+/// Fill the cation-anion terms that lnGammaM(), lnGammaX() and lnGammaH2O() use for every ion.
+/// Each term is computed as in those functions, so the results do not change.
+void TPitzer::fillPairTerms()
+{
+    double alp = 0., alp1 = 0.;
+    pairB_.assign( (size_t)( Nc*Na ), 0. );
+    pairC_.assign( (size_t)( Nc*Na ), 0. );
+    pairSumC_ = 0.;
+    for( long int c=0; c<Nc; c++ )
+        for( long int a=0; a<Na; a++ )
+        {
+            getAlp( c, a, alp, alp1 );
+            if (!essentiallyEqual(Alp1[c][a],0.0))
+                alp=Alp1[c][a];
+            if (!essentiallyEqual(Alp2[c][a],0.0))
+                alp1=Alp2[c][a];
+            const double C = Cphi[c][a]/(2.*sqrt(fabs(za[a]*zc[c])));   // Pitzer-Toughreact Report 2006, equation (A7)
+            const double g1 = get_g( alp*Is );
+            const double g2 = get_g( alp1*Is );
+            pairB_[(size_t)(c*Na+a)] = Bet0[c][a]+(Bet1[c][a]*g1)+ (Bet2[c][a]*g2);   // equation (A10)
+            pairC_[(size_t)(c*Na+a)] = C;
+            pairSumC_ = pairSumC_+(pmc[c]*pma[a]* (C) );
+        }
+}
+
 double TPitzer::get_g( double x_alp )
 {
     double g = 0.0;
@@ -1860,28 +1883,18 @@ double TPitzer::lnGammaM( long int M, double DH_term  )
 {
     double Etheta=0., Ethetap=0.;
     long int a, n, c1, a1;
-    double GM1, GM2, alp, alp1, g1, g2, B2, C, x_alp,
+    double GM1, GM2, B2, C,
                 GM3, GM3a, Phi, z, z1, Q, GM4, GM5a, GM5, GM6a, GM6c, GM6, GM;
-    double actcoeffM;
 
     // Calculate GM1
     GM1 = (zc[M]*zc[M])*Ffac;
 
     // Term GM2
-    GM2 = alp = alp1 = 0.;
+    GM2 = 0.;
     for( a=0; a<Na; a++)
     {
-        getAlp(  M,  a, alp, alp1 );
-        if (!essentiallyEqual(Alp1[M][a],0.0))
-            alp=Alp1[M][a];
-        if (!essentiallyEqual(Alp2[M][a],0.0))
-            alp1=Alp2[M][a];
-        C = Cphi[M][a]/(2.*sqrt(fabs(za[a]*zc[M])));	// Pitzer-Toughreact Report 2006, equation (A7)
-        x_alp = alp*Is;
-        g1 = get_g( x_alp );
-        x_alp = alp1*Is;
-        g2 = get_g( x_alp );
-        B2= Bet0[M][a]+(Bet1[M][a]*g1)+ (Bet2[M][a]*g2); // Pitzer-Toughreact Report 2006, equation (A10)
+        C = pairC_[(size_t)(M*Na+a)];
+        B2 = pairB_[(size_t)(M*Na+a)];
         GM2 = GM2+(pma[a]*(2.*B2+Zfac*(C)));
     }
 
@@ -1925,15 +1938,7 @@ double TPitzer::lnGammaM( long int M, double DH_term  )
     }
 
     // Term GM5
-    GM5a = 0.;
-    for( c1=0; c1<Nc; c1++)
-    {
-        for( a=0; a<Na; a++)
-        {
-            C = Cphi[c1][a]/(2.*sqrt(fabs(za[a]*zc[c1])));			// Pitzer-Toughreact Report 2006, equation (A7)
-            GM5a = GM5a+(pmc[c1]*pma[a]* (C) );
-        }
-    }
+    GM5a = pairSumC_;
     GM5 = zc[M]*GM5a;
 
 
@@ -1962,7 +1967,6 @@ double TPitzer::lnGammaM( long int M, double DH_term  )
     // Term GM
     GM = GM1+GM2+GM3+GM4+GM5+GM6;
 
-    actcoeffM = exp(GM);
     return GM;
 }
 
@@ -1973,13 +1977,12 @@ double TPitzer::lnGammaX( long int X, double DH_term )
     double Etheta=0., Ethetap=0.;
     long int c, n, c1, a1;
     double GX1;
-    double GX2, C, g1, g2, B2, alp, alp1, x_alp;
+    double GX2, C, B2;
     double GX3, GX3a, z, z1, Phi1, Q ;
     double GX4;
     double GX5a, GX5;
     double GX6a, GX6, GX6b;
     double GX;//,
-    double actcoeffX;
 
     // Term GX1 (Pitzer-Toughreact Report 2006, equation A4)
     GX1=(za[X]*za[X])*Ffac;
@@ -1988,17 +1991,8 @@ double TPitzer::lnGammaX( long int X, double DH_term )
     GX2 = C = 0.;
     for( c=0; c<Nc; c++)
     {
-        getAlp(  c,  X, alp, alp1 );
-        if (!essentiallyEqual(Alp1[c][X],0.0))
-            alp=Alp1[c][X];
-        if (!essentiallyEqual(Alp2[c][X],0.0))
-            alp1=Alp2[c][X];
-        C = Cphi[c][X]/(2.*sqrt(fabs(za[X]*zc[c])));
-        x_alp = alp*Is;
-        g1 = get_g( x_alp );
-        x_alp = alp1*Is;
-        g2 = get_g( x_alp );
-        B2= Bet0[c][X]+Bet1[c][X]*g1+ (Bet2[c][X]*g2);
+        C = pairC_[(size_t)(c*Na+X)];
+        B2 = pairB_[(size_t)(c*Na+X)];
         GX2=GX2+(pmc[c]*(2.*B2+Zfac*(C)));
     }
 
@@ -2041,15 +2035,7 @@ double TPitzer::lnGammaX( long int X, double DH_term )
     }
 
     // Term GX5
-    GX5a = 0.;
-    for( c=0; c<Nc; c++)
-    {
-        for( a1=0; a1<Na; a1++)
-        {
-            C = Cphi[c][a1]/(2.*sqrt(fabs(za[a1]*zc[c])));	 // Pitzer-Toughreact Report 2006, equation (A7)
-            GX5a = GX5a+(pmc[c]*pma[a1]* C);
-        }
-    }
+    GX5a = pairSumC_;
     GX5 = fabs(za[X])*GX5a;
 
     // Term GX6
@@ -2075,7 +2061,6 @@ double TPitzer::lnGammaX( long int X, double DH_term )
     // Term GX
     GX = GX1+GX2+GX3+GX4+GX5+GX6;
 
-    actcoeffX = exp(GX);
 
     return GX;
 }
@@ -2086,7 +2071,6 @@ double TPitzer::lnGammaN( long int N )
 {
     long int c, a, c1, a1;
     double GN1, GN2, GN3, GN4, GN5, GN;//,
-    double actcoeffN;
 
     std::vector<double> testc, testa;
 
@@ -2137,7 +2121,6 @@ double TPitzer::lnGammaN( long int N )
     // Term GN
     GN = GN1+GN2+GN3+GN4+GN5;
 
-    actcoeffN = exp(GN);
 
   return GN;
 }
@@ -2250,6 +2233,7 @@ long int TPitzer::ExcessProp( double *Zex )
     OsmCoeffGex=0.0, catGex=0.0, aniGex=0.0, neutGex=0.0;
 
     Is = IonicStr( I );
+    fillPairTerms();
     Ffac = F_Factor( Aphi );
     Zfac = Z_Term();
     OsmCoeffGex = lnGammaH2O( Aphi );

@@ -1473,6 +1473,14 @@ private:
     double Is;  ///< Ionic Strength square root
     double Ffac; ///< F-Factor
     double Zfac; ///< Z-Term
+    /// Cation-anion terms that depend only on the pair and the ionic strength, filled by fillPairTerms() [Nc*Na]
+    std::vector<double> pairB_;   ///< B term (Beta0 + Beta1*g + Beta2*g)
+    std::vector<double> pairC_;   ///< C term (Cphi / 2 sqrt|zc*za|)
+    double pairSumC_ = 0.;        ///< sum over all pairs of mc*ma*C
+    /// Ecalc() results for the current ionic strength and Debye-Hueckel term, one entry per charge pair
+    struct EcalcMemo { double z, z1, Et, Etp; };
+    std::vector<EcalcMemo> ecalcMemo_;
+    double ecalcI_ = -1., ecalcDH_ = 0.;
 
     // Input parameter arrays
             //for Gex and activity coefficient calculation
@@ -1541,6 +1549,7 @@ private:
 	double IonicStr( double& I );
 	void getAlp( long int c, long int a, double& alp, double& alp1 );
 	double get_g( double x_alp );
+	void fillPairTerms();
 	double get_gp( double x_alp );
 	double G_ex_par5( long int ii );
     double G_ex_par6( long int ii );
