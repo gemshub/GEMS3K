@@ -2069,6 +2069,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
                       Optima::ObjectiveOptions opts )
         {
             gems3k_timing::Scope timingObj( gems3k_timing::Obj );
+            ConcLeanScope lean;   // the objective needs only the activity coefficients
             for( long int j = 0; j < L; j++ )
                 pm.X[j] = act[(size_t)j] ? x[ jToNx[(size_t)j] ] : xlo[(size_t)j];
             TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
@@ -3272,6 +3273,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                       Optima::ObjectiveOptions opts )
         {
             gems3k_timing::Scope timingObj( gems3k_timing::Obj );
+            ConcLeanScope lean;   // the objective needs only the activity coefficients
             for( long int j = 0; j < L; j++ )
                 pm.X[j] = x[j];
             TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );

@@ -1645,6 +1645,10 @@ public:
     long int CheckMassBalanceResiduals(double *Y );
     double ConvertGj_toUniformStandardState( double g0, long int j, long int k );
     double PhaseSpecificGamma( long int j, long int jb, long int je, long int k, long int DirFlag = 0L ); // Added 26.06.08
+    /// Asymmetry terms of a phase used by PhaseSpecificGamma(): solute, solvent and sorbent.
+    struct PhaseGammaTerms { double nl, nlw, nls; };
+    PhaseGammaTerms PhaseGammaTermsOf( long int k ) const;
+    double PhaseSpecificGamma( long int j, long int k, long int DirFlag, const PhaseGammaTerms& t );
 
     double HelmholtzEnergy( double x );
     double InternalEnergy( double TC, double P );
@@ -2089,6 +2093,15 @@ struct SolverWork
     long int mbr = 0;   ///< mass-balance refinements
 };
 extern thread_local SolverWork g_solverWork;   // defined in ipm_main.cpp
+
+/// While one exists, the concentration pass computes only the values that the solution models use.
+/// The values used only in the results (VL, Y_w, IC_m, IC_lm, IC_wm) are computed by the calls after the solve.
+extern thread_local bool g_concLean;   // defined in ipm_chemical2.cpp
+struct ConcLeanScope {
+    bool prev;
+    ConcLeanScope() : prev( g_concLean ) { g_concLean = true; }
+    ~ConcLeanScope() { g_concLean = prev; }
+};
 
 /// Writes one DECIDE record: a choice the solver made during the call (as opposed to
 /// what it was configured with, SET/EFF, or what it returned, KEY). Format

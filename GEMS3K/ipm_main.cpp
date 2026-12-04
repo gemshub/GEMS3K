@@ -5518,7 +5518,10 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
        // Main IPM iteration done
        // Main calculation of activity coefficients
         if( pm.PD >= 2 )
+        {   // Only the values that the solution models use are computed here.
+            ConcLeanScope lean;
             status = CalculateActivityCoefficients( LINK_UX_MODE );
+        }
 
 if( pm.pNP && status ) // && rLoop < 0  )
 {

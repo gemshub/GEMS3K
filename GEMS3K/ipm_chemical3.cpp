@@ -150,6 +150,12 @@ void TMultiBase::SetSmoothingFactor( long int mode )
 double
 TMultiBase::PhaseSpecificGamma( long int j, long int jb, long int je, long int k, long int DirFlag )
 {
+    return PhaseSpecificGamma( j, k, DirFlag, PhaseGammaTermsOf( k ) );
+}
+
+/// The asymmetry terms of phase k: they depend only on the phase amounts, so a loop over the species computes them once.
+TMultiBase::PhaseGammaTerms TMultiBase::PhaseGammaTermsOf( long int k ) const
+{
     double NonLogTerm = 0., NonLogTermW = 0., NonLogTermS = 0.;//, MMC = 0.;
 
     if( k>=pm.FIs || pm.sMod[k][SPHAS_TYP] != SM_AQPITZ)
@@ -192,6 +198,12 @@ TMultiBase::PhaseSpecificGamma( long int j, long int jb, long int je, long int k
     NonLogTerm = 0.0;
     NonLogTermS = 0.0;
 #endif
+    return PhaseGammaTerms{ NonLogTerm, NonLogTermW, NonLogTermS };
+}
+
+double TMultiBase::PhaseSpecificGamma( long int j, long int k, long int DirFlag, const PhaseGammaTerms& t )
+{
+    const double NonLogTerm = t.nl, NonLogTermW = t.nlw, NonLogTermS = t.nls;
     if( DirFlag == 0 )
     {	 // Converting lnGam[j] into Gamma[j]
         if( approximatelyZero(pm.X[j]) && approximatelyZero(pm.XF[k]) )   // && !pm->XF[k]  added by DK 13.04.2012
@@ -550,6 +562,7 @@ TMultiBase::CalculateActivityCoefficients( long int LinkMode  )
     END_LOOP:
         if( LinkMode == LINK_TP_MODE )  // TP mode - added 04.03.2008 by DK
         {
+            const PhaseGammaTerms gt = PhaseGammaTermsOf( k );
             for( j=jb; j<je; j++ )
             {
                 if( pm.XF[k] < pm.DSM )   // workaround 10.03.2008 DK
@@ -557,7 +570,7 @@ TMultiBase::CalculateActivityCoefficients( long int LinkMode  )
                 LnGam = pm.lnGmo[j];
                 pm.lnGam[j] = LnGam;
                 if(  fabs( LnGam ) < 84. )
-                    pm.Gamma[j] = PhaseSpecificGamma( j, jb, je, k, 0 );
+                    pm.Gamma[j] = PhaseSpecificGamma( j, k, 0, gt );
                 else pm.Gamma[j] = 1.0;
             }
         }
@@ -565,18 +578,19 @@ TMultiBase::CalculateActivityCoefficients( long int LinkMode  )
         { // Real mode for activity coefficients
             double lnGamG;
             smoothC8Phase_ = -1;   // the smoothing sum of this phase is computed again
+            const PhaseGammaTerms gt = PhaseGammaTermsOf( k );
             for( j=jb; j<je; j++ )
             {
                 if( pm.DCC[j] == DC_AQ_SURCOMP )  // Workaround for aqueous surface complexes DK 22.07.09
                 {   pm.lnGam[j] = 0.0; lnGamG = 0.0; }
                 else
-                    lnGamG = PhaseSpecificGamma( j, jb, je, k, 1 );
+                    lnGamG = PhaseSpecificGamma( j, k, 1, gt );
                 LnGam = pm.lnGam[j];
                 if( fabs( lnGamG ) > 1e-9 )
                     LnGam += lnGamG;
                 pm.lnGmo[j] = LnGam;
                 if( fabs( LnGam ) < 84. )   // before 26.02.08: < 42.
-                    pm.Gamma[j] = PhaseSpecificGamma( j, jb, je, k, 0 );
+                    pm.Gamma[j] = PhaseSpecificGamma( j, k, 0, gt );
                 else pm.Gamma[j] = 1.0;
                 if( pm.DCC[j] == DC_AQ_SURCOMP )  // bugfix 18.11.2017 by DK for K aq species
                     pm.Gamma[j] = 1.0;

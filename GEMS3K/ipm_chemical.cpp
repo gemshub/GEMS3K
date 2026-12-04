@@ -430,7 +430,8 @@ double TMultiBase::DC_PrimalChemicalPotentialUpdate( long int j, long int k )
         if( jc >= pm.L1[k] )
             jc = -1;
     }
-    if( k < pm.FIs && pm.XFA[k] > 1e-12)
+    // Mk is used only by the sorption species, which need Lads and FIat.
+    if( k < pm.FIs && pm.XFA[k] > 1e-12 && pm.Lads && pm.FIat )
     {
            if( jc < 0 ) // phase (carrier) molar mass g/mkmol
               Mk = pm.FWGT[k]/pm.XFA[k]*1e-6;
