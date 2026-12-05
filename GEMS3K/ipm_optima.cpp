@@ -2094,7 +2094,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
 
             if( opts.eval.fxx )
             {
-                res.fxx.setZero();
+                // Optima's solver clears res.fxx before each call, so it is not cleared here.
                 res.diagfxx = false;
                 // Per-multicomponent-phase ideal-mixing curvature, gathered into the reduced
                 // slots; same expressions as the full path's.
@@ -3302,7 +3302,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             if( opts.eval.fxx )
             {
                 gems3k_timing::Scope timingFxx( gems3k_timing::ObjFxx );
-                res.fxx.setZero();
+                // Optima's solver clears res.fxx before each call, so it is not cleared here.
                 // Ideal-mixing curvature per multicomponent phase (j < pm.Ls). Single-species
                 // (pure) phases get no 1/X[j] term: their chemical potential does not depend on
                 // their own amount, so their only curvature is the log-barrier term (below).
