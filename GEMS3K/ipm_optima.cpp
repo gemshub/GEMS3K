@@ -98,6 +98,8 @@ extern thread_local bool g_tpdTrialThrew;     // defined in ipm_main.cpp
 static thread_local std::chrono::steady_clock::time_point g_optimaCallStart = std::chrono::steady_clock::now();
 // inside NativeOptimaFinish() or NativeOptimaRescue(): a native-mode call, so no pe 4 target is added (pa_OptimaRedoxFree = 2)
 static thread_local bool g_optimaNativeHelper = false;
+// set by NoWaterNativeHandOff(): the O2 target applies although the call is native (pa_NoWaterLogO2)
+static thread_local bool g_noWaterHandOff = false;
 struct NativeHelperScope {
     bool prev;
     NativeHelperScope() : prev( g_optimaNativeHelper ) { g_optimaNativeHelper = true; }
@@ -425,6 +427,93 @@ void TMultiBase::SetControlCondition_Eh( double Eh_target, double tolerance )
     optima_control_conditions.push_back( c );
 }
 
+/// The gas species O2 (in a gas or fluid phase, formula O2 and nothing else), or -1.
+static long int O2GasSpecies( const MULTI& pm, long int xO )
+{
+    for( long int k = 0, j0 = 0; k < pm.FI; j0 += pm.L1[k], k++ )
+    {
+        if( !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_FLUID ) ) continue;
+        for( long int j = j0; j < j0 + pm.L1[k]; j++ )
+        {
+            bool only = pm.A[ xO + j*pm.N ] == 2.;
+            for( long int i = 0; i < pm.N && only; i++ ) if( i != xO && pm.A[ i + j*pm.N ] != 0. ) only = false;
+            if( only ) return j;
+        }
+    }
+    return -1;
+}
+
+bool TMultiBase::SetControlCondition_logO2( double logO2_target, double tolerance )
+{
+    if( node1 == nullptr )
+        Error( "E93IPM: Optima control condition: ", "SetControlCondition_logO2() requires an initialized TNode (call after GEM_init())" );
+    const long int xO = node1->IC_name_to_xCH( "O" );
+    if( xO < 0 ) return false;
+    const long int jO2 = O2GasSpecies( pm, xO );
+    if( jO2 < 0 ) return false;
+    optima_control_conditions.erase(
+        std::remove_if( optima_control_conditions.begin(), optima_control_conditions.end(),
+                         [](const EqControlCondition& c){ return c.name == "logO2"; } ),
+        optima_control_conditions.end() );
+    EqControlCondition c;
+    c.name = "logO2";
+    c.target = logO2_target;
+    c.tolerance = tolerance;
+    c.stoich = { { xO, 2.0 } };   // titrant O2
+    c.defaultToleranceFn = [this]() { return base_param()->GAS / std::log( 10. ); };
+    // ideal gas: mu(O2)/RT = G0 + ln f, f in bar
+    c.fixedGradientFn = [this, jO2]( double target ) { return pm.G0[jO2] + target * std::log( 10. ); };
+    c.achievedValueFn = [this, jO2]( double achievedMuj ) { return ( achievedMuj - pm.G0[jO2] ) / std::log( 10. ); };
+    c.needsAqueousPhase = false;
+    optima_control_conditions.push_back( c );
+    return true;
+}
+
+bool TMultiBase::NoWaterRedoxFree()
+{
+    if( base_param()->NoWaterLogO2 == 0. ) return false;
+    for( long int k = 0; k < pm.FI; k++ ) if( pm.PHC[k] == PH_AQUEL ) return false;
+    if( node1 == nullptr ) return false;
+    const long int xO = node1->IC_name_to_xCH( "O" );
+    const long int jO2 = xO < 0 ? -1 : O2GasSpecies( pm, xO );
+    if( jO2 < 0 ) return false;
+    const RedoxFreeCheck rf = CheckRedoxFree( true );
+    // O2 must be the only species that can take or give electrons; another one (H2, CO, a metal) fixes the level with it
+    long int other = -1;
+    if( rf.free )
+        for( long int j = 0; j < pm.L && other < 0; j++ )
+            if( j != jO2 && RedoxShift( rf, j ) != 0. )   // NaN (an unknown valence) also counts
+                other = j;
+    const bool undetermined = rf.free && other < 0;
+    if( rf.checked )
+        native_trace_decide( "nowater-redoxfree free=%d excess=%.3e rel=%.3e other=%s", (int)undetermined, rf.excess, rf.rel,
+                             other < 0 ? "-" : char_array_to_string( pm.SM[other], MAXDCNAME ).c_str() );
+    return undetermined;
+}
+
+bool TMultiBase::NoWaterNativeHandOff( long int& NumIterFIA, long int& NumIterIPM, double& seconds )
+{
+    if( !optima_control_conditions.empty() || !NoWaterRedoxFree() ) return false;
+    const long int savedPNP = pm.pNP;
+    long int fia = 0, ipm = 0;
+    bool ok = false;
+    g_noWaterHandOff = true;
+    try
+    {
+        seconds += CalculateEquilibriumStateOptima( fia, ipm, false, /* runKinetics */ false );
+        ok = !( pm.MK || pm.PZ );
+    }
+    catch( TError& ) { g_noWaterHandOff = false; pm.pNP = savedPNP; NumIterFIA += fia; NumIterIPM += ipm; throw; }
+    g_noWaterHandOff = false;
+    pm.pNP = savedPNP;
+    native_trace_decide( "nowater-handoff ok=%d fia=%ld ipm=%ld logO2=%g", ok ? 1 : 0, (long)fia, (long)ipm, base_param()->NoWaterLogO2 );
+    ipm_logger->log( first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "nowater-o2" ) ? spdlog::level::info : spdlog::level::debug,
+                     "No aqueous phase and nothing fixes the redox level: solved with the O2 partial pressure at 10^{} bar (Optima path)",
+                     base_param()->NoWaterLogO2 );
+    NumIterFIA += fia; NumIterIPM += ipm;
+    return true;
+}
+
 void TMultiBase::ClearControlConditions()
 {
     optima_control_conditions.clear();
@@ -458,7 +547,7 @@ bool TMultiBase::HasAqueousPhase() const
 /// Lists the valences each element has across the allowed species (O -2, H +1; species of H and O only are
 /// left out, since H2 and O2 are what carry the redox level). The bulk is redox-free if some choice of one
 /// listed valence per element leaves it with no electrons to spare: then nothing but traces sets the redox level.
-TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree() const
+TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree( bool noWater ) const
 {
     RedoxFreeCheck r;
     const long int N = pm.N, L = pm.L;
@@ -469,13 +558,15 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree() const
         else if( pm.ICC[i] == IC_HYDROGEN && iH < 0 ) iH = i;
         else if( pm.ICC[i] == IC_CHARGE && iZ < 0 ) iZ = i;
     }
-    if( iO < 0 || iH < 0 || iZ < 0 || !HasAqueousPhase() )
+    // noWater (pa_NoWaterLogO2): a system without an aqueous phase; a missing H or charge row counts as zero
+    if( noWater ? ( iO < 0 || HasAqueousPhase() ) : ( iO < 0 || iH < 0 || iZ < 0 || !HasAqueousPhase() ) )
         return r;
+    auto bAt = [&]( long int i ) { return i >= 0 ? pm.B[i] : 0.; };
     r.checked = true;
     auto a = [&]( long int j, long int i ) { return pm.A[ i + j*N ]; };
     auto isOther = [&]( long int i ) { return i != iO && i != iH && i != iZ; };
     // the valences of a species add up to its charge: sum_e v_e a_e - 2 nO + nH = z
-    auto rest = [&]( long int j ) { return a( j, iZ ) + 2. * a( j, iO ) - a( j, iH ); };
+    auto rest = [&]( long int j ) { return ( iZ >= 0 ? a( j, iZ ) : 0. ) + 2. * a( j, iO ) - ( iH >= 0 ? a( j, iH ) : 0. ); };
     auto addVal = []( std::vector<double>& vs, double v ) {
         for( double w : vs ) if( std::fabs( w - v ) < 1e-6 ) return;
         vs.push_back( v );
@@ -531,7 +622,7 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree() const
 
     // Search one valence per element with zero excess, largest amounts first, pruned by the reachable range.
     std::vector<long int> els;
-    double scale = 2. * std::fabs( pm.B[iO] ) + std::fabs( pm.B[iH] ) + std::fabs( pm.B[iZ] );
+    double scale = 2. * std::fabs( pm.B[iO] ) + std::fabs( bAt( iH ) ) + std::fabs( bAt( iZ ) );
     r.consistent = true;
     r.determined = true;
     for( long int i = 0; i < N; i++ )
@@ -576,7 +667,16 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree() const
         }
         return false;
     };
-    r.free = search( 0, -2. * pm.B[iO] + pm.B[iH] - pm.B[iZ] );
+    r.free = search( 0, -2. * pm.B[iO] + bAt( iH ) - bAt( iZ ) );
+    // noWater: every element in one valence and the electron balance closed to input rounding (1e-6 of the scale);
+    // the O2 target then takes up the small rest
+    if( noWater && !r.free && r.consistent && r.determined )
+    {
+        double e = -2. * pm.B[iO] + bAt( iH ) - bAt( iZ );
+        for( long int i : els ) { cur[(size_t)i] = val[(size_t)i][0]; e += val[(size_t)i][0] * pm.B[i]; }
+        best = std::fabs( e ); bestE = e;
+        r.free = std::fabs( e ) <= 1e-6 * std::max( scale, 1e-300 );
+    }
     if( r.free ) r.valence = cur;
     if( visits > kMaxVisits ) r.determined = false;
     r.excess = best < 1e300 ? bestE : 0.;
@@ -2672,6 +2772,26 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                       cc.end() );
         }
     } redoxTargetRemove{ this, redoxTargetAdded };
+    // pa_NoWaterLogO2: no aqueous phase and nothing fixes the redox level: fix the O2 partial pressure for this call.
+    bool o2TargetAdded = false;
+    if( !referenceMode && optima_control_conditions.empty() && ( !g_optimaNativeHelper || g_noWaterHandOff ) && NoWaterRedoxFree() )
+    {
+        o2TargetAdded = SetControlCondition_logO2( pa_p->NoWaterLogO2 );
+        native_trace_decide( "nowater-o2 added=%d logO2=%g", o2TargetAdded ? 1 : 0, pa_p->NoWaterLogO2 );
+    }
+    struct O2TargetRemove {
+        TMultiBase* m; bool added;
+        ~O2TargetRemove()
+        {
+            if( !added ) return;
+            auto& cc = m->optima_control_conditions;
+            for( const auto& c : cc )
+                if( c.name == "logO2" )
+                    native_trace_decide( "nowater-o2_done titrant=%.3e achieved=%.4g target=%.4g met=%d",
+                                         c.titrantAmount, c.achievedValue, c.target, (int)c.targetMet );
+            cc.erase( std::remove_if( cc.begin(), cc.end(), []( const EqControlCondition& c ){ return c.name == "logO2"; } ), cc.end() );
+        }
+    } o2TargetRemove{ this, o2TargetAdded };
 
     if( pa_p->DG > 1e-5 )
     {

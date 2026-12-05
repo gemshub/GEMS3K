@@ -2121,6 +2121,12 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             {
                 // an error here may be recovered below: it is logged there only if it is not
                 struct HandledErrors { HandledErrors() { g_errorsHandledByCaller++; } ~HandledErrors() { g_errorsHandledByCaller--; } } handled;
+                // pa_NoWaterLogO2: no aqueous phase and nothing fixes the redox level: the Optima path with the O2 target
+                double nwSec = 0.;
+                if( CNode->dt <= 0. && ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA )
+                    && multi_ptr()->NoWaterNativeHandOff( NumIterFIA, NumIterIPM, nwSec ) )
+                    CalcTime = nwSec;
+                else
                 CalcTime = multi_ptr()->CalculateEquilibriumState( /*RefineLoops,*/ NumIterFIA, NumIterIPM  );
             }
             catch( TError& nerr )

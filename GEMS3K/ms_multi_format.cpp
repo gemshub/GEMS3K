@@ -264,7 +264,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmQrGivens", 0 , 0, 0, "# pa_IpmQrGivens: IPM solver (pa_IpmQrSortPivot): a large step of a system with at least this many elements is solved row by row with Givens rotations; 0 = off { 20 }" },
     { "pa_SatTest", 0 , 0, 0, "# pa_SatTest: GEMS3K IPM solver: a solid that phase selection inserted in this call and that is then undersaturated by more than this value (log10) is removed again, once per call; 0 = off { 1e-4 }" },
     { "pa_OptimaCopySwap", 0 , 0, 0, "# pa_OptimaCopySwap: Optima solver (AOP/SOP): when one of two copies of a solid solution (same end-member formulas and standard energies) holds the phase, its amounts are moved to the other copy and solved warm once; the lower G is kept; 0 = off { 1 }" },
-    { "pa_IpmTwinLabel", 0 , 0, 0, "# pa_IpmTwinLabel: GEMS3K IPM solver: a solid solution held by one of two identical copies is put into the copy whose major end-members fit its composition best; G does not change; 0 = off { 1 }" }
+    { "pa_IpmTwinLabel", 0 , 0, 0, "# pa_IpmTwinLabel: GEMS3K IPM solver: a solid solution held by one of two identical copies is put into the copy whose major end-members fit its composition best; G does not change; 0 = off { 1 }" },
+    { "pa_NoWaterLogO2", 0 , 0, 0, "# pa_NoWaterLogO2: a system without an aqueous phase where nothing fixes the redox level and O2 is a gas species is solved with the O2 partial pressure fixed at 10^value bar (native calls use the Optima path); 0 = off { -20 }" }
 };
 
 
@@ -283,7 +284,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 178, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 179, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -648,6 +649,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaCopySwap, pa_p->OptimaCopySwap, _comment, false  );
     if( pa_p->IpmTwinLabel != pa_p_.IpmTwinLabel )
         prar.writeField(f_pa_IpmTwinLabel, pa_p->IpmTwinLabel, _comment, false  );
+    if( pa_p->NoWaterLogO2 != pa_p_.NoWaterLogO2 )
+        prar.writeField(f_pa_NoWaterLogO2, pa_p->NoWaterLogO2, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1053,7 +1056,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 178, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 179, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1666,6 +1669,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaCopySwap: rddar.readArray("pa_OptimaCopySwap" , &pa_p->OptimaCopySwap, 1);
             break;
         case f_pa_IpmTwinLabel: rddar.readArray("pa_IpmTwinLabel" , &pa_p->IpmTwinLabel, 1);
+            break;
+        case f_pa_NoWaterLogO2: rddar.readArray("pa_NoWaterLogO2" , &pa_p->NoWaterLogO2, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

@@ -584,6 +584,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_IpmTwinLabel: after a GEMS3K IPM solve, a solid solution held by one of two identical copies is put into the copy
     /// whose major end-members fit its composition best, as pa_OptimaTwinLabel = 2 does for Optima. G does not change. 0 = off.
     long int IpmTwinLabel = 1;
+    /// pa_NoWaterLogO2: a system without an aqueous phase, where nothing fixes the redox level and O2 is a gas species, is
+    /// solved with the O2 partial pressure fixed at 10^value bar (Optima target; native calls use the Optima path). 0 = off.
+    double NoWaterLogO2 = -20.;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -1534,6 +1537,13 @@ public:
     /// CalculateEquilibriumStateOptima() call. `tolerance < 0` (the default) uses pa_p->GAS.
     /// In plain words: asks the Optima solver to reach a given redox potential.
     void SetControlCondition_Eh( double Eh_target, double tolerance = -1. );
+    /// Target: log10 of the O2 partial pressure (bar) of the gas species O2; titrant O2. Returns false without an O2 gas species.
+    bool SetControlCondition_logO2( double logO2_target, double tolerance = -1. );
+    /// pa_NoWaterLogO2: true for a system without an aqueous phase where O2 is a gas species, nothing fixes the redox level
+    /// and no other species can take or give electrons.
+    bool NoWaterRedoxFree();
+    /// pa_NoWaterLogO2: a native call on such a system solved by the Optima path with the O2 target; false if not applied.
+    bool NoWaterNativeHandOff( long int& NumIterFIA, long int& NumIterIPM, double& seconds );
     /// Removes every registered control condition.
     void ClearControlConditions();
 
@@ -1567,7 +1577,7 @@ public:
     /// -2 for H2, +4 for O2). NaN when an element of j has no chosen valence.
     double RedoxShift( const RedoxFreeCheck& rf, long int j ) const;
     /// Checks whether nothing in the bulk fixes the redox level (pa_OptimaRedoxFree).
-    RedoxFreeCheck CheckRedoxFree() const;
+    RedoxFreeCheck CheckRedoxFree( bool noWater = false ) const;
 
     /// Per-run record of the curvature floor (twin flags, times it fired); see ipm_optima.cpp.
     void PhaseHessianBegin();
@@ -2218,7 +2228,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaDryOut, f_pa_OptimaTailStop, f_pa_OptimaTailStopWarm, f_pa_OptimaTailDryOnly, f_pa_OptimaWaterKeep,
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
-    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel
+    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2
 
 } MULTI_DYNAMIC_FIELDS;
 
