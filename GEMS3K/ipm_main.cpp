@@ -4087,6 +4087,43 @@ FORCED_AIA:
 ///  rLoop is the index of the primal solution refinement loop (for tracing)
 ///   or -1 if this is main GEM_IPM call
 //
+/// Warns once per loaded system about two solid solutions that are copies of one another (same end-member formulas and
+/// standard energies, whatever their mixing parameters). Changes nothing.
+void TMultiBase::CopyDefinitionWarning()
+{
+    if( copyDefChecked || pm.FIs < 2 || !pm.A || !pm.G0 ) return;
+    copyDefChecked = true;
+    const long int N = pm.N, FIs = pm.FIs;
+    std::vector<long int> st( (size_t)FIs + 1, 0 );
+    for( long int k = 0; k < FIs; k++ ) st[(size_t)k+1] = st[(size_t)k] + pm.L1[k];
+    auto key = [&]( long int k ) {
+        std::vector<std::vector<double>> v;
+        for( long int j = st[(size_t)k]; j < st[(size_t)k+1]; j++ )
+        {   std::vector<double> f( pm.A + j*N, pm.A + (j+1)*N ); f.push_back( pm.G0[j] ); v.push_back( f ); }
+        std::sort( v.begin(), v.end() ); return v; };
+    auto solid = [&]( long int k ) { return pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS; };
+    std::string pairs; long int n = 0;
+    for( long int a = 0; a < FIs; a++ )
+    {
+        if( pm.L1[a] < 2 || !solid( a ) ) continue;
+        const auto ka = key( a );
+        for( long int b = a + 1; b < FIs; b++ )
+        {
+            if( pm.L1[b] != pm.L1[a] || !solid( b ) || key( b ) != ka ) continue;
+            auto nm = [&]( long int k ) { std::string t = char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME );
+                                          while( !t.empty() && ( t.back() == ' ' || t.back() == '\0' ) ) t.pop_back(); return t; };
+            const std::string na = nm( a ), nb = nm( b );
+            native_trace_decide( "copydef a=%s b=%s", trace_safe_name( na ).c_str(), trace_safe_name( nb ).c_str() );
+            if( n++ < 6 ) pairs += ( pairs.empty() ? "" : ", " ) + na + " / " + nb;
+        }
+    }
+    if( n > 0 )
+        ipm_logger->log( first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "copydef" ) ? spdlog::level::warn : spdlog::level::debug,
+                         "The system has {} pair(s) of solid solutions that are copies of one another (same end-members and standard "
+                         "energies): {}. Keep both copies only to model a miscibility gap. Try: otherwise switch one copy of each pair off; "
+                         "two copies make the result depend on the starting point and cost extra iterations.", n, pairs );
+}
+
 void TMultiBase::GEM_IPM( long int /*rLoop*/ )
 {
     long int i, j, eRet, status=0; long int csRet=0;

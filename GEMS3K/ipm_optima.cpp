@@ -7385,6 +7385,13 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
                 ok = m[(size_t)q] >= 0 && pm.G0[start[(size_t)a]+q] == pm.G0[start[(size_t)b]+m[(size_t)q]];
             }
             if( !ok ) continue;
+            // the same trial was rejected on this node before: skipped, but tried again after 20 calls
+            if( a == copySwapRejFrom && b == copySwapRejTo && copySwapRejSkips < 20 )
+            {
+                copySwapRejSkips++;
+                native_trace_decide( "copyswap skip from=%ld to=%ld skips=%ld", (long)a, (long)b, (long)copySwapRejSkips );
+                continue;
+            }
             from = a; to = b; map = m; break;
         }
     }
@@ -7438,6 +7445,8 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
     }
     pm.pNP = savedPNP;
+    if( accept ) copySwapRejFrom = copySwapRejTo = -1;
+    else { copySwapRejFrom = from; copySwapRejTo = to; copySwapRejSkips = 0; }
     native_trace_decide( "copyswap from=%s to=%s ok=%d why=%s gans=%.10f gnew=%.10f moved=%.4e fia=%ld ipm=%ld",
                          char_array_to_string( pm.SF[from] + MAXSYMB, MAXPHNAME ).c_str(),
                          char_array_to_string( pm.SF[to] + MAXSYMB, MAXPHNAME ).c_str(),

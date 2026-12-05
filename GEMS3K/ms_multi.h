@@ -1471,6 +1471,10 @@ public:
     std::vector<char> insBudgetTried;
     /// pa_SatTest: phases that phase selection inserted in this GEM_IPM() call, and those it then removed again.
     std::vector<char> pssInserted, pssUndone;
+    /// CopyDefinitionWarning() has run for the system now loaded.
+    bool copyDefChecked = false;
+    /// pa_OptimaCopySwap: the last rejected trial on this node (from, to) and how many calls have skipped it since.
+    long int copySwapRejFrom = -1, copySwapRejTo = -1, copySwapRejSkips = 0;
     // Control conditions (pH, Eh targets) exist only with Optima; without it the list stays empty.
     /// Read-only access to the registered control conditions. After a
     /// CalculateEquilibriumStateOptima() call each entry's titrantAmount, achievedValue and
@@ -1573,6 +1577,9 @@ public:
     /// pa_OptimaTwinLabel: swaps the amounts of two present, identical copies of one solid solution when the
     /// other copy's major end-members (class M) fit the composition better. G does not change. Returns the swaps.
     long int OptimaTwinLabel( bool nativeCall = false );
+    /// Warns once per loaded system about two solid solutions that are copies of one another (same end-member formulas and
+    /// standard energies): keep both only to model a miscibility gap. Changes nothing.
+    void CopyDefinitionWarning();
     std::vector<char> phfTwin;
     std::vector<long int> phfFired;
 

@@ -2180,6 +2180,8 @@ long int TNode::GEM_run_single( bool uPrimalSol )
                 multi_ptr()->OptimaTwinLabel( true );
         }
 
+        // Two solid solutions that are copies of one another: warn once for the loaded system
+        multi_ptr()->CopyDefinitionWarning();
         // Extracting and packing GEM IPM results into work DATABR structure
         packDataBr();
         CNode->IterDone = NumIterFIA+NumIterIPM;
