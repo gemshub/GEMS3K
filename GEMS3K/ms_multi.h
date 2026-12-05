@@ -472,8 +472,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// a little each step. 0 = off, default 2.
     long int OptimaSnapLeaving = 2;
     /// pa_OptimaPartialPivLU: Optima's linear solve uses the faster partial-pivot LU for a matrix of at least this
-    /// size, and redoes a step with today's full-pivot LU only when an equation would be dropped. 0 = off, default 100.
-    long int OptimaPartialPivLU = 100;
+    /// size, and redoes a step with today's full-pivot LU only when an equation would be dropped. 0 = off, default 80.
+    long int OptimaPartialPivLU = 80;
     /// pa_IpmQrSortPivot: with pa_IpmAugmentedKKT = 2, a main-loop step with at least this many active species sorts the rows
     /// of its least-squares system by size and factorises it with column pivoting (faster and more accurate on large systems).
     /// Smaller steps keep the plain loop. 0 = off, default 100.
