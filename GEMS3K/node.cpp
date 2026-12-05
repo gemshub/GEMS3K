@@ -2174,6 +2174,10 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) && CNode->dt <= 0. )
                 CalcTime += multi_ptr()->NativeOptimaFinish( NumIterFIA, NumIterIPM );
 #endif
+            // pa_IpmTwinLabel: name the copies of one solid solution by their major end-members
+            if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA )
+                && !multi_ptr()->GetPM()->MK && !multi_ptr()->GetPM()->PZ )
+                multi_ptr()->OptimaTwinLabel( true );
         }
 
         // Extracting and packing GEM IPM results into work DATABR structure

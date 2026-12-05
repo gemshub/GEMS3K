@@ -625,9 +625,10 @@ double TMultiBase::RedoxShift( const RedoxFreeCheck& rf, long int j ) const
 /// pa_OptimaTwinLabel: for two present copies of one solid solution that are the same in every input (end-members
 /// in the same order, standard energies, bounds, model code and parameters), puts each composition into the copy
 /// whose major end-members (class M) it holds most of. Only amounts move, so G does not change.
-long int TMultiBase::OptimaTwinLabel()
+long int TMultiBase::OptimaTwinLabel( bool nativeCall )
 {
-    if( base_param()->OptimaTwinLabel <= 0 || pm.FIs < 2 || !pm.X || !pm.Y || !pm.DCC )
+    const long int mode = nativeCall ? ( base_param()->IpmTwinLabel > 0 ? 2 : 0 ) : base_param()->OptimaTwinLabel;
+    if( mode <= 0 || pm.FIs < 2 || !pm.X || !pm.Y || !pm.DCC )
         return 0;
     const std::vector<char> twin = PhaseHessianTwins();
     if( twin.size() != (size_t)pm.FIs )
@@ -676,19 +677,29 @@ long int TMultiBase::OptimaTwinLabel()
             for( long int q = 0; q < nDM && ok; q++ ) ok = same( pm.DMc[jd[(size_t)a]+q], pm.DMc[jd[(size_t)b]+q] );
             if( !ok )
                 continue;
-            // a copy parked at its floor is absent; its amounts must not move into the present copy
-            if( PhaseFloorParked( a ) || PhaseFloorParked( b ) )
+            // a copy parked at its floor is absent; its amounts must not move into the present copy (mode 2 then
+            // treats it as the absent copy)
+            const bool parkA = PhaseFloorParked( a ), parkB = PhaseFloorParked( b );
+            if( ( parkA && parkB ) || ( mode < 2 && ( parkA || parkB ) ) )
                 continue;
             double ta = 0., tb = 0.;
             for( long int i = 0; i < n; i++ ) { ta += std::max( pm.X[ja+i], 0. ); tb += std::max( pm.X[jb+i], 0. ); }
-            if( !( ta > presentMin && tb > presentMin ) )
+            bool pa = ta > presentMin && !parkA, pb = tb > presentMin && !parkB;
+            // mode 2: also when only one copy holds the phase (which copy it is would otherwise depend on the path);
+            // then a copy counts as present above the phase-presence limit pm.DSM, as in phase selection
+            if( !( pa && pb ) && mode >= 2 )
+            {
+                pa = ta > pm.DSM && !parkA; pb = tb > pm.DSM && !parkB;
+                if( pa && pb ) continue;   // both present only below presentMin: left as they are
+            }
+            if( !( pa && pb ) && !( mode >= 2 && ( pa || pb ) ) )
                 continue;
             used[(size_t)a] = used[(size_t)b] = 1;
             // share of each copy's major end-members, kept as is and swapped
             double keep = 0., swap = 0.;
             for( long int i = 0; i < n; i++ )
             {
-                const double xa = std::max( pm.X[ja+i], 0. ) / ta, xb = std::max( pm.X[jb+i], 0. ) / tb;
+                const double xa = pa ? std::max( pm.X[ja+i], 0. ) / ta : 0., xb = pb ? std::max( pm.X[jb+i], 0. ) / tb : 0.;
                 if( isMajor( ja+i ) ) { keep += xa; swap += xb; }
                 if( isMajor( jb+i ) ) { keep += xb; swap += xa; }
             }

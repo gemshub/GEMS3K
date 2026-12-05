@@ -529,8 +529,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     double IpmTwinSplit = 1e-6;
     /// pa_OptimaTwinLabel: after an Optima solve, two present copies of one solid solution (same end-members,
     /// standard energies and model parameters) swap their amounts when the other copy's major end-members (class M)
-    /// fit the composition better. G does not change. 0 = off, 1 = on (default).
-    long int OptimaTwinLabel = 1;
+    /// fit the composition better. G does not change. 0 = off, 1 = on, 2 = also when only one copy is present (default).
+    long int OptimaTwinLabel = 2;
     /// pa_PhaseSmoothing: native IPM solver: how the activity terms of a non-ideal phase are damped between
     /// iterations. 1 = in a solid or melt solution, by the phase's own non-ideality, factor 1/(1 + sum of x|ln gamma|),
     /// only when a species' correction changes direction; the aqueous, sorption and polyelectrolyte phases keep the
@@ -581,6 +581,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaCopySwap: Optima solver (AOP/SOP): when one of two copies of a solid solution (same end-member formulas and standard energies) holds the phase and the other is absent, its amounts are moved to the other copy and
     /// solved warm once; the answer with the lower G is kept. 0 = off.
     long int OptimaCopySwap = 1;
+    /// pa_IpmTwinLabel: after a GEMS3K IPM solve, a solid solution held by one of two identical copies is put into the copy
+    /// whose major end-members fit its composition best, as pa_OptimaTwinLabel = 2 does for Optima. G does not change. 0 = off.
+    long int IpmTwinLabel = 1;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -1569,7 +1572,7 @@ public:
     void WarnCollapsedTwins();
     /// pa_OptimaTwinLabel: swaps the amounts of two present, identical copies of one solid solution when the
     /// other copy's major end-members (class M) fit the composition better. G does not change. Returns the swaps.
-    long int OptimaTwinLabel();
+    long int OptimaTwinLabel( bool nativeCall = false );
     std::vector<char> phfTwin;
     std::vector<long int> phfFired;
 
@@ -2208,7 +2211,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaDryOut, f_pa_OptimaTailStop, f_pa_OptimaTailStopWarm, f_pa_OptimaTailDryOnly, f_pa_OptimaWaterKeep,
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
-    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap
+    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel
 
 } MULTI_DYNAMIC_FIELDS;
 
