@@ -261,7 +261,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmWarmAbsent", 0 , 0, 0, "# pa_IpmWarmAbsent: IPM solver: after a warm call, an absent solid solution is checked with its exact stability index; if it is supersaturated, the call is solved again cold; 0 = off { 1 }" },
     { "pa_IpmFullStep", 0 , 0, 0, "# pa_IpmFullStep: IPM solver: when the convergence criterion falls below this value and no amount limits the step, the full step is taken without the step-length search; 0 = off { 1e-4 }" },
     { "pa_IpmKktCond", 0 , 0, 0, "# pa_IpmKktCond: IPM solver (pa_IpmAugmentedKKT > 0): the small normal-equation system is used when its condition estimate is below this value, else the augmented solve; 0 = always the augmented solve { 3e9 }" },
-    { "pa_IpmQrGivens", 0 , 0, 0, "# pa_IpmQrGivens: IPM solver (pa_IpmQrSortPivot): a large step of a system with at least this many elements is solved row by row with Givens rotations; 0 = off { 20 }" }
+    { "pa_IpmQrGivens", 0 , 0, 0, "# pa_IpmQrGivens: IPM solver (pa_IpmQrSortPivot): a large step of a system with at least this many elements is solved row by row with Givens rotations; 0 = off { 20 }" },
+    { "pa_SatTest", 0 , 0, 0, "# pa_SatTest: GEMS3K IPM solver: phase selection removes a present solid phase already when undersaturated by more than this value (log10), not only by pa_DFM (a solid solution only while at most 1e-3 of the largest present solid); 0 = off { 0 }" }
 };
 
 
@@ -280,7 +281,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 175, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 176, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -639,6 +640,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_IpmKktCond, pa_p->IpmKktCond, _comment, false  );
     if( pa_p->IpmQrGivens != pa_p_.IpmQrGivens )
         prar.writeField(f_pa_IpmQrGivens, pa_p->IpmQrGivens, _comment, false  );
+    if( pa_p->SatTest != pa_p_.SatTest )
+        prar.writeField(f_pa_SatTest, pa_p->SatTest, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1044,7 +1047,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 175, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 176, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1651,6 +1654,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_IpmKktCond: rddar.readArray("pa_IpmKktCond" , &pa_p->IpmKktCond, 1);
             break;
         case f_pa_IpmQrGivens: rddar.readArray("pa_IpmQrGivens" , &pa_p->IpmQrGivens, 1);
+            break;
+        case f_pa_SatTest: rddar.readArray("pa_SatTest" , &pa_p->SatTest, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
