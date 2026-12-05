@@ -262,7 +262,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmFullStep", 0 , 0, 0, "# pa_IpmFullStep: IPM solver: when the convergence criterion falls below this value and no amount limits the step, the full step is taken without the step-length search; 0 = off { 1e-4 }" },
     { "pa_IpmKktCond", 0 , 0, 0, "# pa_IpmKktCond: IPM solver (pa_IpmAugmentedKKT > 0): the small normal-equation system is used when its condition estimate is below this value, else the augmented solve; 0 = always the augmented solve { 3e9 }" },
     { "pa_IpmQrGivens", 0 , 0, 0, "# pa_IpmQrGivens: IPM solver (pa_IpmQrSortPivot): a large step of a system with at least this many elements is solved row by row with Givens rotations; 0 = off { 20 }" },
-    { "pa_SatTest", 0 , 0, 0, "# pa_SatTest: GEMS3K IPM solver: phase selection removes a present solid phase already when undersaturated by more than this value (log10), not only by pa_DFM (a solid solution only while at most 1e-3 of the largest present solid); 0 = off { 0 }" },
+    { "pa_SatTest", 0 , 0, 0, "# pa_SatTest: GEMS3K IPM solver: a solid that phase selection inserted in this call and that is then undersaturated by more than this value (log10) is removed again, once per call; 0 = off { 1e-4 }" },
     { "pa_OptimaCopySwap", 0 , 0, 0, "# pa_OptimaCopySwap: Optima solver (AOP/SOP): when one of two copies of a solid solution (same end-member formulas and standard energies) holds the phase, its amounts are moved to the other copy and solved warm once; the lower G is kept; 0 = off { 1 }" }
 };
 

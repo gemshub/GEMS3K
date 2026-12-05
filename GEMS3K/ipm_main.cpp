@@ -4101,6 +4101,8 @@ void TMultiBase::GEM_IPM( long int /*rLoop*/ )
     pm.Ec = pm.MK = pm.PZ = 0;    // Return codes
     // Per solve, across this call's phase-selection passes (see insBudgetTried).
     insBudgetTried.assign( static_cast<size_t>( pm.FI ), 0 );
+    pssInserted.assign( static_cast<size_t>( pm.FI ), 0 );
+    pssUndone.assign( static_cast<size_t>( pm.FI ), 0 );
     if(!nCNud && !cnr )
         setErrorMessage( 0, "" , "");  // empty error info
  //   if( TProfil::pm->pa.p.PLLG == 0 )  // Disabled by DK 11.05.2011

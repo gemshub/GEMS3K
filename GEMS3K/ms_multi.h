@@ -574,10 +574,10 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_IpmQrGivens: IPM solver with pa_IpmQrSortPivot: a large step of a system with at least this many elements is solved
     /// row by row with Givens rotations, which skip the zero entries. 0 = off.
     long int IpmQrGivens = 20;
-    /// pa_SatTest: GEMS3K IPM solver: phase selection removes a present solid phase already when it is undersaturated by
-    /// more than this value (log10), not only by pa_DFM (a solid solution only while at most 1e-3 of the largest
-    /// present solid); it comes back only when oversaturated by more than pa_DF. 0 = off (default); 1e-4 was tried.
-    double SatTest = 0.;
+    /// pa_SatTest: GEMS3K IPM solver: a solid phase that phase selection inserted in this call, and that is then
+    /// undersaturated by more than this value (log10), is removed again, once per call; it comes back only when
+    /// oversaturated by more than pa_DF. 0 = off.
+    double SatTest = 1e-4;
     /// pa_OptimaCopySwap: Optima solver (AOP/SOP): when one of two copies of a solid solution (same end-member formulas and standard energies) holds the phase and the other is absent, its amounts are moved to the other copy and
     /// solved warm once; the answer with the lower G is kept. 0 = off.
     long int OptimaCopySwap = 1;
@@ -1466,6 +1466,8 @@ public:
     /// declared outside the USE_OPTIMA_SOLVER block (closed and reopened here, which keeps
     /// the member's position in the class).
     std::vector<char> insBudgetTried;
+    /// pa_SatTest: phases that phase selection inserted in this GEM_IPM() call, and those it then removed again.
+    std::vector<char> pssInserted, pssUndone;
     // Control conditions (pH, Eh targets) exist only with Optima; without it the list stays empty.
     /// Read-only access to the registered control conditions. After a
     /// CalculateEquilibriumStateOptima() call each entry's titrantAmount, achievedValue and

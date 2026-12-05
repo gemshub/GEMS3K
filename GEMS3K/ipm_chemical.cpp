@@ -1383,10 +1383,6 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
 {
     double logSI, PhaseAmount = 0., AmThExp, AmountThreshold = 0.;
     bool satLow = false;
-    // pa_SatTest: the largest present solid phase, the scale for "small" solid solutions
-    double maxSolid = 0.;
-    for( long int q = 0; q < pm.FI; q++ )
-        if( pm.PHC[q] == PH_SINCOND || pm.PHC[q] == PH_SINDIS ) maxSolid = std::max( maxSolid, pm.XF[q] );
     double YFcleaned, Yj, YjDiff, YjCleaned=0., MjuPrimal, MjuDual, MjuDiff;
     double CutoffDistortionMBR = 0.1 * pm.DHBM;
     bool KinConstrDC, KinConstrPh;
@@ -1548,16 +1544,17 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                kfr = k;
                MassBalanceViolation = true;
                trAction = budgetSized ? "INSERT_BUDGET" : "INSERT";
+               if( (size_t)k < pssInserted.size() ) pssInserted[(size_t)k] = 1;
            } // otherwise (if present), the phase is cleaned up
            else trAction = "STABLE_PRESENT";
            goto NextPhase;
        }
-       // pa_SatTest: a present solid phase sits at logSI 0 at its equilibrium; one below -SatTest is a leftover that the band
-       // (-DFM, DF) would keep or not by the path. It is removed and comes back only when oversaturated by more than DF.
-       // A solid solution takes part only while it is small (at most 1e-3 of the largest present solid): removing a major
-       // one throws away much of the mass and can end in another valley.
+       // pa_SatTest: a solid that phase selection inserted in this call at an intermediate state, and that the final
+       // state does not need (logSI below -SatTest), is removed again - once, so that it cannot cycle.
        satLow = pa_p->SatTest > 0. && ( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS ) && PhaseAmount >= pm.DcMinM
-                && logSI <= -pa_p->SatTest && logSI > -pa_p->DFM && ( L1k == 1 || PhaseAmount <= 1e-3 * maxSolid );
+                && logSI <= -pa_p->SatTest && logSI > -pa_p->DFM && (size_t)k < pssInserted.size()
+                && pssInserted[(size_t)k] && !pssUndone[(size_t)k];
+       if( satLow ) pssUndone[(size_t)k] = 1;
        if( satLow )
            native_trace_decide( "sattest remove phase=%s logSI=%.3e amount=%.6e", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(),
                                 logSI, PhaseAmount );
