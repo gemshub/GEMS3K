@@ -7344,6 +7344,99 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     return dt;
 }
 
+// pa_OptimaCopySwap: two copies of one solid solution (same end-member formulas and standard energies, different
+// mixing parameters) are two valleys; Optima can stop in the higher one. If one copy holds the phase and the other is absent, the amounts are
+// moved to the other copy and solved warm once (iteration cap 300); the answer with the lower G is kept, otherwise every
+// value is put back.
+double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
+{
+    if( base_param()->OptimaCopySwap <= 0 || pm.MK || pm.PZ || !optima_control_conditions.empty() )
+        return 0.;
+    const long int N = pm.N, FIs = pm.FIs;
+    std::vector<long int> start( (size_t)pm.FI + 1, 0 );
+    for( long int k = 0; k < pm.FI; k++ ) start[(size_t)k+1] = start[(size_t)k] + pm.L1[k];
+    auto formula = [&]( long int j ) { return std::vector<double>( pm.A + j*N, pm.A + (j+1)*N ); };
+    auto amount = [&]( long int k ) { double t = 0.; for( long int j = start[(size_t)k]; j < start[(size_t)k+1]; j++ ) t += pm.Y[j]; return t; };
+    auto solid = [&]( long int k ) { return pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS; };
+    long int from = -1, to = -1; std::vector<long int> map;
+    for( long int a = 0; a < FIs && from < 0; a++ )
+    {
+        if( pm.L1[a] < 2 || !solid( a ) || !( amount( a ) > pm.DSM ) ) continue;
+        for( long int b = 0; b < FIs; b++ )
+        {
+            if( b == a || pm.L1[b] != pm.L1[a] || !solid( b ) || amount( b ) > pm.DSM ) continue;
+            std::vector<long int> m( (size_t)pm.L1[a], -1 ); bool ok = true;
+            for( long int q = 0; q < pm.L1[a] && ok; q++ )
+            {
+                for( long int r = 0; r < pm.L1[b]; r++ )
+                    if( formula( start[(size_t)a]+q ) == formula( start[(size_t)b]+r ) ) { m[(size_t)q] = r; break; }
+                // a copy has the same standard energies; two different phases (bcc and fcc) do not
+                ok = m[(size_t)q] >= 0 && pm.G0[start[(size_t)a]+q] == pm.G0[start[(size_t)b]+m[(size_t)q]];
+            }
+            if( !ok ) continue;
+            from = a; to = b; map = m; break;
+        }
+    }
+    if( from < 0 ) return 0.;
+    auto snap = [&]( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
+    const std::vector<double> X0 = snap( pm.X, pm.L ), XF0 = snap( pm.XF, pm.FI ), XFA0 = snap( pm.XFA, pm.FIs );
+    const double Gans = TotalGibbsEnergy();
+    for( long int j = 0; j < pm.L; j++ )   pm.X[j]   = X0[(size_t)j];
+    for( long int k = 0; k < pm.FI; k++ )  pm.XF[k]  = XF0[(size_t)k];
+    for( long int k = 0; k < pm.FIs; k++ ) pm.XFA[k] = XFA0[(size_t)k];
+    const std::vector<double> Ys = snap( pm.Y, pm.L ), Xs = snap( pm.X, pm.L ), Us = snap( pm.U, pm.N ), Bs = snap( pm.B, pm.N ),
+        G0s = snap( pm.G0, pm.L ), fDQFs = snap( pm.fDQF, pm.L ), F0s = snap( pm.F0, pm.L ), Gs = snap( pm.G, pm.L ),
+        Fs = snap( pm.F, pm.L ), lnGams = snap( pm.lnGam, pm.L ), Gammas = snap( pm.Gamma, pm.L ), DULs = snap( pm.DUL, pm.L ),
+        DLLs = snap( pm.DLL, pm.L ), FitVars = snap( pm.FitVar, 5 ), BFs = snap( pm.BF, pm.FIs * pm.N ), BFCs = snap( pm.BFC, pm.N );
+    const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
+    const double FXs = pm.FX, scf0 = prev_scfact;
+    const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
+    const double moved = amount( from );
+    for( long int q = 0; q < pm.L1[from]; q++ )
+    {
+        const long int jf = start[(size_t)from] + q, jt = start[(size_t)to] + map[(size_t)q];
+        pm.Y[jt] += pm.Y[jf]; pm.X[jt] = pm.Y[jt]; pm.Y[jf] = pm.X[jf] = 0.;
+    }
+    long int fia = 0, ipm = 0; double dt = 0., Gnew = 0.; bool accept = false; std::string why;
+    struct Budget { explicit Budget( long int n ) { g_optimaIterBudget = n; } ~Budget() { g_optimaIterBudget = -1; } } budget( 300 );
+    pm.pNP = 1;
+    try
+    {
+        dt = CalculateEquilibriumStateOptima( fia, ipm, false, /* runKinetics */ false );
+        Gnew = pm.FX;
+        if( pm.MK || pm.PZ ) why = "notclean";
+        else if( !( Gnew < Gans - 1e-8 * std::max( fabs( Gans ), 1. ) ) ) why = "notlower";
+        else accept = true;
+    }
+    catch( TError& ) { why = "failed"; }
+    if( !accept )
+    {
+        for( long int j = 0; j < pm.L; j++ )
+        {
+            pm.Y[j] = Ys[(size_t)j]; pm.X[j] = Xs[(size_t)j]; pm.G0[j] = G0s[(size_t)j]; pm.fDQF[j] = fDQFs[(size_t)j];
+            pm.F0[j] = F0s[(size_t)j]; pm.G[j] = Gs[(size_t)j]; pm.F[j] = Fs[(size_t)j]; pm.lnGam[j] = lnGams[(size_t)j];
+            pm.Gamma[j] = Gammas[(size_t)j]; pm.DUL[j] = DULs[(size_t)j]; pm.DLL[j] = DLLs[(size_t)j];
+        }
+        for( long int i = 0; i < pm.N; i++ ) { pm.U[i] = Us[(size_t)i]; pm.B[i] = Bs[(size_t)i]; }
+        std::copy( FitVars.begin(), FitVars.end(), pm.FitVar );
+        if( pm.BF && !BFs.empty() ) std::copy( BFs.begin(), BFs.end(), pm.BF );
+        if( pm.BFC && !BFCs.empty() ) std::copy( BFCs.begin(), BFCs.end(), pm.BFC );
+        zeroed_floor_amount = zeroed0; phase_floor_parked = parked0; prev_scfact = scf0;
+        pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
+        TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+        CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
+    }
+    pm.pNP = savedPNP;
+    native_trace_decide( "copyswap from=%s to=%s ok=%d why=%s gans=%.10f gnew=%.10f moved=%.4e fia=%ld ipm=%ld",
+                         char_array_to_string( pm.SF[from] + MAXSYMB, MAXPHNAME ).c_str(),
+                         char_array_to_string( pm.SF[to] + MAXSYMB, MAXPHNAME ).c_str(),
+                         accept ? 1 : 0, accept ? "-" : why.c_str(), Gans, Gnew, moved, (long)fia, (long)ipm );
+    if( accept )
+        ipm_logger->debug( "Optima: the other copy of a solid solution gave a lower G by {:.3g} RT; that answer is kept", Gans - Gnew );
+    NumIterFIA += fia; NumIterIPM += ipm;
+    return dt;
+}
+
 // Native stopped at its iteration limit, or (broken) its linear system broke down. Optima solves from native's
 // last state, then once from scratch; a clean answer is kept, otherwise the caller reports native's failure.
 bool TMultiBase::NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM, double& seconds, bool broken )

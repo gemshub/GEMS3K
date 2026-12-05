@@ -2102,6 +2102,8 @@ long int TNode::GEM_run_single( bool uPrimalSol )
 #ifdef USE_OPTIMA_SOLVER
             CalcTime = multi_ptr()->CalculateEquilibriumStateOptima( NumIterFIA, NumIterIPM,
                                        CNode->NodeStatusCH == NEED_GEM_ROP );
+            if( CNode->NodeStatusCH != NEED_GEM_ROP )
+                CalcTime += multi_ptr()->OptimaCopySwap( NumIterFIA, NumIterIPM );   // pa_OptimaCopySwap
 #else
             node_logger->warn("GEM_run(): NEED_GEM_AOP/SOP/ROP requested but GEMS3K was not built with "
                                "USE_OPTIMA_SOLVER - falling back to the equivalent native {} solve",
