@@ -6393,6 +6393,11 @@ long int TMultiBase::SolveIpmAugmented( long int N )
             gRT.assign( (size_t)(N*W1), 0. );
             gfill.assign( (size_t)N, 0 );
             gw.resize( (size_t)W1 );
+            // Plain pointers: each access to a thread_local vector costs a lookup in the inner loop.
+            double* const wv = gw.data();
+            double* const RT = gRT.data();
+            char* const fl = gfill.data();
+            const long int* const pv = gperm.data();
             for( long int t = 0; t < Ms; t++ )
             {
                 const long int r = ord[(size_t)t];
@@ -6401,29 +6406,32 @@ long int TMultiBase::SolveIpmAugmented( long int N )
                 {   const double* Aj = pm.A + act[(size_t)r]*Na;
                     const double sw = rscale[(size_t)r];
                     for( long int k = 0; k < N; k++ )
-                    {   const double x = Aj[gperm[(size_t)k]];
-                        gw[(size_t)k] = sw * x;
+                    {   const double x = Aj[pv[k]];
+                        wv[k] = sw * x;
                         if( x != 0. && c0 == N ) c0 = k; }
-                    gw[(size_t)N] = sw * pm.F[act[(size_t)r]]; }
+                    wv[N] = sw * pm.F[act[(size_t)r]]; }
                 else
                 {   const long int i = r - La;
-                    for( long int k = 0; k < W1; k++ ) gw[(size_t)k] = 0.;
-                    for( long int k = 0; k < N; k++ ) if( gperm[(size_t)k] == i ) { gw[(size_t)k] = rsize[(size_t)r]; c0 = k; } }
+                    for( long int k = 0; k < W1; k++ ) wv[k] = 0.;
+                    for( long int k = 0; k < N; k++ ) if( pv[k] == i ) { wv[k] = rsize[(size_t)r]; c0 = k; } }
                 for( long int c = c0; c < N; c++ )
                 {
-                    const double x = gw[(size_t)c];
+                    const double x = wv[c];
                     if( x == 0. ) continue;
-                    double* Rc = gRT.data() + c*W1;
-                    if( !gfill[(size_t)c] )
-                    {   for( long int k = c; k < W1; k++ ) Rc[k] = gw[(size_t)k];
-                        gfill[(size_t)c] = 1;
+                    double* Rc = RT + c*W1;
+                    if( !fl[c] )
+                    {   for( long int k = c; k < W1; k++ ) Rc[k] = wv[k];
+                        fl[c] = 1;
                         break; }
-                    const double a0 = Rc[c], hh = std::hypot( a0, x ), cs = a0 / hh, sn = x / hh;
+                    const double a0 = Rc[c];
+                    double hh = std::sqrt( a0 * a0 + x * x );          // std::hypot is several times slower
+                    if( !( hh > 0. ) || !std::isfinite( hh ) ) hh = std::hypot( a0, x );   // squares out of range
+                    const double cs = a0 / hh, sn = x / hh;
                     Rc[c] = hh;
                     for( long int k = c + 1; k < W1; k++ )
-                    {   const double p = Rc[k], q = gw[(size_t)k];
+                    {   const double p = Rc[k], q = wv[k];
                         Rc[k] = cs * p + sn * q;
-                        gw[(size_t)k] = cs * q - sn * p; }
+                        wv[k] = cs * q - sn * p; }
                 }
             }
             double rmax = 0., rmin = HUGE_VAL;
