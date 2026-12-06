@@ -5792,7 +5792,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             state.x[pm.LO] = ws;
                             psWaterDone = true;
                             // During this solve, a solid that holds H and O may not hold more than half of the
-                            // water seed. The limits are removed for a second, free solve.
+                            // water seed. If it converges, the limits are removed for a second, free solve.
                             std::vector<std::pair<long int,double>> pwCapped;
                             {
                                 const long int xH = ic_index_by_name( pm, "H" );
@@ -5816,8 +5816,12 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                     j0 = j1;
                                 }
                             }
+                            // Without the stall guard these two solves get their own limit of 1000 iterations
+                            Optima::Options pwOptions = options;
+                            if( stallWatch->window <= 0 )
+                                pwOptions.maxiters = std::min( pwOptions.maxiters, 1000u );
                             Optima::Solver solverPW;
-                            solverPW.setOptions( options );
+                            solverPW.setOptions( pwOptions );
                             stallWatch->reset();
                             Optima::State pwState = state;
                             Optima::Result pwResult = timed_solve( solverPW, problem, pwState );
@@ -5829,8 +5833,12 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                                      (long)pwResult.iterations, pwResult.succeeded ? 1 : 0 );
                                 for( const auto& c : pwCapped )
                                     problem.xupper[c.first] = c.second;
+                            }
+                            // a failed capped solve gives no point for the free solve
+                            if( !pwCapped.empty() && pwResult.succeeded )
+                            {
                                 Optima::Solver solverPF;
-                                solverPF.setOptions( options );
+                                solverPF.setOptions( pwOptions );
                                 stallWatch->reset();
                                 pwResult = timed_solve( solverPF, problem, pwState );
                                 applyStall( pwResult );
@@ -6172,8 +6180,12 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     state.x[hj] = fixAt;
                     problem.xlower[hj] = fixAt;
                     problem.xupper[hj] = fixAt;
+                    // Without the stall guard these two solves get their own limit of 1000 iterations
+                    Optima::Options hdOptions = options;
+                    if( stallWatch->window <= 0 )
+                        hdOptions.maxiters = std::min( hdOptions.maxiters, 1000u );
                     Optima::Solver solverHD;
-                    solverHD.setOptions( options );
+                    solverHD.setOptions( hdOptions );
                     stallWatch->reset();
                     Optima::State hdState = state;
                     Optima::Result hdResult = timed_solve( solverHD, problem, hdState );
@@ -6186,7 +6198,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     if( okHeld )   // a failed held solve gives no point for the free solve
                     {
                         Optima::Solver solverHF;
-                        solverHF.setOptions( options );
+                        solverHF.setOptions( hdOptions );
                         stallWatch->reset();
                         hdResult = timed_solve( solverHF, problem, hdState );
                         applyStall( hdResult );
