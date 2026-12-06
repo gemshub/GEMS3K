@@ -593,6 +593,10 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaTpdReseed: Optima solver (AOP/SOP and the no-water hand-off): a solid solution that holds almost nothing but would
     /// lower G at another composition is put there with a small amount and solved warm once; the lower G is kept. 0 = off.
     long int OptimaTpdReseed = 1;
+    /// pa_OptimaExactActivity: Optima solver: the Hessian columns of the aqueous species come from the activity model's exact
+    /// derivatives (Pitzer only). 1 = exact where the finite-difference step is small next to the amount, and the model's own
+    /// secant for a species near the floor; 2 = exact for every aqueous column; 0 = finite differences.
+    long int OptimaExactActivity = 0;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -2247,7 +2251,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaDryOut, f_pa_OptimaTailStop, f_pa_OptimaTailStopWarm, f_pa_OptimaTailDryOnly, f_pa_OptimaWaterKeep,
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
-    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed
+    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity
 
 } MULTI_DYNAMIC_FIELDS;
 

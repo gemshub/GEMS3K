@@ -840,6 +840,12 @@ long int TMultiBase::OptimaTwinLabel( bool nativeCall )
 // F_w = G_w + ln a(H2O) for the solvent (Pitzer has no asymmetry term). The model gives
 // d lnGam / d m; the molality is m_b = 1000 X_b / (M_w X_w), so
 // d m_b / d X_i = delta_bi 1000 / (M_w X_w) - delta_iw m_b / X_w.
+// Use of the exact aqueous columns in one Optima call (pa_OptimaExactActivity), for its DECIDE record
+namespace {
+struct ExactActivityCount { long int mode = 0, hessians = 0, exact = 0, secant = 0; };
+thread_local ExactActivityCount g_exactActivity;
+}
+
 bool TMultiBase::AqueousExactColumnsApply( long int& jb, long int& je )
 {
     if( !pm.LO || pm.FIs < 1 || pm.PHC[0] != PH_AQUEL || !phSolMod || !phSolMod[0] )
@@ -2781,6 +2787,15 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
 {
     gems3k_timing::Scope timing( gems3k_timing::OptimaCall );
     g_optimaCallStart = std::chrono::steady_clock::now();
+    // pa_OptimaExactActivity: one DECIDE per call with the number of exact and secant columns used
+    struct ExactActivityGuard {
+        ExactActivityGuard() { g_exactActivity = ExactActivityCount(); }
+        ~ExactActivityGuard() {
+            if( g_exactActivity.hessians > 0 )
+                native_trace_decide( "exactactivity mode=%ld hessians=%ld exact=%ld secant=%ld", g_exactActivity.mode,
+                                     g_exactActivity.hessians, g_exactActivity.exact, g_exactActivity.secant );
+        }
+    } exactActivityGuard;
     optima_dndb.clear(); optima_dndb_rows = optima_dndb_cols = 0;   // no sensitivity is left from an earlier call
     phase_floor_parked.clear();   // set again below only for an accepted answer
     optima_soft_unconverged = false;
@@ -3706,7 +3721,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     // =5: as 1 for the choice of columns, but the near-floor secants are only compared with the
                     // finite differences (kept), and the difference goes to stderr. =6: as 1, and each
                     // near-floor secant is also compared with the finite differences on the path of mode 1.
-                    static const int kAdMode = []{ const char* e = std::getenv( "GEMS3K_AD_ACTIVITY" ); return e ? std::atoi( e ) : 0; }();
+                    // pa_OptimaExactActivity 1 -> mode 1, 2 -> mode 3; GEMS3K_AD_ACTIVITY, when set, overrides it (tests)
+                    static const int kAdEnv = []{ const char* e = std::getenv( "GEMS3K_AD_ACTIVITY" ); return e ? std::atoi( e ) : -1; }();
+                    const long int kAdField = base_param()->OptimaExactActivity;
+                    const int kAdMode = ( kAdEnv >= 0 ) ? kAdEnv : ( kAdField == 1 ? 1 : ( kAdField == 2 ? 3 : 0 ) );
                     std::vector<double> adB;
                     long int adJb = 0, adJe = 0;
                     const double adThr = std::min( pm.DcMinM, pm.lowPosNum );
@@ -3749,6 +3767,13 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             std::fill( secColOf.begin(), secColOf.end(), -1 );
                         }
                         adOk = !adCols.empty() && AqueousExactColumns( adCols, adB, adJb, adJe );
+                        if( adOk || !secCols.empty() )
+                        {
+                            g_exactActivity.mode = kAdMode;
+                            g_exactActivity.hessians++;
+                            if( adOk && kAdMode != 2 ) g_exactActivity.exact += (long int)adCols.size();
+                            if( kAdMode == 1 || kAdMode == 6 ) g_exactActivity.secant += (long int)secCols.size();
+                        }
                     }
                     double adMaxRel = 0.; long int adWorstCol = -1, adWorstRow = -1;
                     double adWFd = 0., adWAd = 0., adWH = 0., adWCmax = 0.;
