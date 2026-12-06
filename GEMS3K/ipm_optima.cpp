@@ -1004,7 +1004,8 @@ bool TMultiBase::SolutionExactColumnsApply( long int k, long int& jb, long int& 
     if( ph != PH_SINCOND && ph != PH_SINDIS && ph != PH_LIQUID && ph != PH_SIMELT && ph != PH_HCARBL )
         return false;
     const char typ = pm.sMod[k][SPHAS_TYP];
-    if( ( typ != SM_IDEAL && typ != SM_REDKIS && typ != SM_GUGGENM && typ != SM_REGULAR && typ != SM_VANLAAR && typ != SM_BERMAN )
+    // Berman phases keep the finite differences: their exact columns take a slower path on CASH systems
+    if( ( typ != SM_IDEAL && typ != SM_REDKIS && typ != SM_GUGGENM && typ != SM_REGULAR && typ != SM_VANLAAR )
         || pm.sMod[k][SGM_MODE] != SM_STNGAM )
         return false;
     jb = 0;
