@@ -590,6 +590,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_IpmNoProgressNoSS: native solver: the pa_IpmNoProgress wait used while no solid solution is present; with a solid solution
     /// present the pa_IpmNoProgress wait is kept. 0 = always pa_IpmNoProgress.
     long int IpmNoProgressNoSS = 100;
+    /// pa_OptimaTpdReseed: Optima solver (AOP/SOP and the no-water hand-off): a solid solution that holds almost nothing but would
+    /// lower G at another composition is put there with a small amount and solved warm once; the lower G is kept. 0 = off.
+    long int OptimaTpdReseed = 1;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -1527,6 +1530,8 @@ public:
     double NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIPM );
     /// pa_OptimaCopySwap: after an AOP/SOP call, try the other copy of a solid solution once; keep the lower G.
     double OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM );
+    /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
+    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM );
     /// After a native solve that stopped at its iteration limit (E06IPM): Optima solves from native's last state
     /// (then once from scratch), at most pa_NativeOptimaFinish iterations each. True if it found a clean answer.
     bool NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM, double& seconds, bool broken = false );
@@ -2231,7 +2236,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaDryOut, f_pa_OptimaTailStop, f_pa_OptimaTailStopWarm, f_pa_OptimaTailDryOnly, f_pa_OptimaWaterKeep,
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
-    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS
+    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed
 
 } MULTI_DYNAMIC_FIELDS;
 

@@ -7565,6 +7565,7 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
     }
     pm.pNP = savedPNP;
+    pm.ITF = itf0 + fia; pm.ITG = itg0 + ipm;   // the reported count holds the first solve and the trial
     if( accept ) copySwapRejFrom = copySwapRejTo = -1;
     else { copySwapRejFrom = from; copySwapRejTo = to; copySwapRejSkips = 0; }
     native_trace_decide( "copyswap from=%s to=%s ok=%d why=%s gans=%.10f gnew=%.10f moved=%.4e fia=%ld ipm=%ld",
@@ -7573,6 +7574,127 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
                          accept ? 1 : 0, accept ? "-" : why.c_str(), Gans, Gnew, moved, (long)fia, (long)ipm );
     if( accept )
         ipm_logger->debug( "Optima: the other copy of a solid solution gave a lower G by {:.3g} RT; that answer is kept", Gans - Gnew );
+    NumIterFIA += fia; NumIterIPM += ipm;
+    return dt;
+}
+
+// pa_OptimaTpdReseed: a solid solution that holds almost nothing can sit on the wrong side of its own miscibility gap, where it
+// cannot grow; the phase stability test at the answer finds the composition where it would lower G. The phase is put there with
+// a tenth of the solids' amount and solved warm once (iteration cap 300); the answer with the lower G is kept, otherwise every
+// value is put back. A present phase is seeded there only after its content has moved to a nearly absent phase with the same
+// end-member formulas (it holds the other side of the gap).
+double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
+{
+    if( base_param()->OptimaTpdReseed <= 0 || pm.MK || pm.PZ || !optima_control_conditions.empty() )
+        return 0.;
+    double total = 0., solids = 0.;
+    long int jb = 0;
+    for( long int k = 0; k < pm.FI; k++ )
+    {
+        for( long int j = jb; j < jb + pm.L1[k]; j++ )
+        {
+            total += std::max( pm.X[j], 0. );
+            if( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS ) solids += std::max( pm.X[j], 0. );
+        }
+        jb += pm.L1[k];
+    }
+    std::vector<long int> start( (size_t)pm.FI + 1, 0 );
+    for( long int k = 0; k < pm.FI; k++ ) start[(size_t)k+1] = start[(size_t)k] + pm.L1[k];
+    // only a non-ideal solid solution can have a miscibility gap; an ideal one never needs a second composition
+    auto solidSS = [&]( long int k ) { return k < pm.FIs && pm.L1[k] > 1 && ( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS )
+                                              && pm.sMod[k][SPHAS_TYP] != SM_IDEAL; };
+    auto nearAbsent = [&]( long int k ) { return pm.XF[k] < 1e-9 * total; };
+    // a nearly absent phase with the same end-member formulas as k, which can take over k's present content (-1 if none)
+    auto partner = [&]( long int k, std::vector<long int>& map ) -> long int
+    {
+        for( long int b = 0; b < pm.FIs; b++ )
+        {
+            if( b == k || !solidSS( b ) || !nearAbsent( b ) || pm.L1[b] != pm.L1[k] ) continue;
+            std::vector<long int> m( (size_t)pm.L1[k], -1 ); bool ok = true;
+            for( long int q = 0; q < pm.L1[k] && ok; q++ )
+            {
+                for( long int r = 0; r < pm.L1[b]; r++ )
+                    if( std::equal( pm.A + (start[(size_t)k]+q)*pm.N, pm.A + (start[(size_t)k]+q+1)*pm.N, pm.A + (start[(size_t)b]+r)*pm.N ) )
+                    { m[(size_t)q] = r; break; }
+                ok = m[(size_t)q] >= 0;
+            }
+            if( ok ) { map = m; return b; }
+        }
+        return -1;
+    };
+    // the most unstable solid solution at the answer's potentials: a nearly absent one is seeded there; a present one is seeded
+    // there after its content has moved to a nearly absent phase with the same formulas
+    long int best = -1, bestTo = -1; double bestTpd = -1e-4; std::vector<double> bestY; std::vector<long int> bestMap;
+    const bool strongWas = g_tpdStrongSearch;
+    g_tpdStrongSearch = true;   // the other side of a gap needs the search over the whole composition range
+    for( long int k = 0; k < pm.FIs; k++ )
+    {
+        if( !solidSS( k ) ) continue;
+        std::vector<long int> map; long int to = -1;
+        if( !nearAbsent( k ) && ( to = partner( k, map ) ) < 0 ) continue;
+        std::vector<double> yb;
+        const double tpd = NativeTpdPhase( k, start[(size_t)k], yb );
+        if( !g_tpdTrialThrew && tpd < bestTpd ) { bestTpd = tpd; best = k; bestTo = to; bestY = yb; bestMap = map; }
+    }
+    g_tpdStrongSearch = strongWas;
+    if( best < 0 || !( solids > 0. ) ) return 0.;
+    const long int bestStart = start[(size_t)best];
+    auto snap = [&]( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
+    const double Gans = TotalGibbsEnergy();
+    const std::vector<double> Ys = snap( pm.Y, pm.L ), Xs = snap( pm.X, pm.L ), Us = snap( pm.U, pm.N ), Bs = snap( pm.B, pm.N ),
+        G0s = snap( pm.G0, pm.L ), fDQFs = snap( pm.fDQF, pm.L ), F0s = snap( pm.F0, pm.L ), Gs = snap( pm.G, pm.L ),
+        Fs = snap( pm.F, pm.L ), lnGams = snap( pm.lnGam, pm.L ), Gammas = snap( pm.Gamma, pm.L ), DULs = snap( pm.DUL, pm.L ),
+        DLLs = snap( pm.DLL, pm.L ), FitVars = snap( pm.FitVar, 5 ), BFs = snap( pm.BF, pm.FIs * pm.N ), BFCs = snap( pm.BFC, pm.N );
+    const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
+    const double FXs = pm.FX, scf0 = prev_scfact;
+    const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
+    const double amt = 0.1 * solids;
+    for( long int q = 0; q < pm.L1[best]; q++ )
+    {
+        if( bestTo >= 0 )
+        {
+            const long int jt = start[(size_t)bestTo] + bestMap[(size_t)q];
+            pm.Y[jt] += pm.Y[bestStart+q]; pm.X[jt] = pm.Y[jt];
+        }
+        pm.Y[bestStart+q] = pm.X[bestStart+q] = amt * bestY[(size_t)q];
+    }
+    long int fia = 0, ipm = 0; double dt = 0., Gnew = 0.; bool accept = false; std::string why;
+    struct Budget { explicit Budget( long int n ) { g_optimaIterBudget = n; } ~Budget() { g_optimaIterBudget = -1; } } budget( 300 );
+    pm.pNP = 1;
+    try
+    {
+        dt = CalculateEquilibriumStateOptima( fia, ipm, false, /* runKinetics */ false );
+        Gnew = pm.FX;
+        if( pm.MK || pm.PZ ) why = "notclean";
+        else if( !( Gnew < Gans - 1e-8 * std::max( fabs( Gans ), 1. ) ) ) why = "notlower";
+        else accept = true;
+    }
+    catch( TError& ) { why = "failed"; }
+    if( !accept )
+    {
+        for( long int j = 0; j < pm.L; j++ )
+        {
+            pm.Y[j] = Ys[(size_t)j]; pm.X[j] = Xs[(size_t)j]; pm.G0[j] = G0s[(size_t)j]; pm.fDQF[j] = fDQFs[(size_t)j];
+            pm.F0[j] = F0s[(size_t)j]; pm.G[j] = Gs[(size_t)j]; pm.F[j] = Fs[(size_t)j]; pm.lnGam[j] = lnGams[(size_t)j];
+            pm.Gamma[j] = Gammas[(size_t)j]; pm.DUL[j] = DULs[(size_t)j]; pm.DLL[j] = DLLs[(size_t)j];
+        }
+        for( long int i = 0; i < pm.N; i++ ) { pm.U[i] = Us[(size_t)i]; pm.B[i] = Bs[(size_t)i]; }
+        std::copy( FitVars.begin(), FitVars.end(), pm.FitVar );
+        if( pm.BF && !BFs.empty() ) std::copy( BFs.begin(), BFs.end(), pm.BF );
+        if( pm.BFC && !BFCs.empty() ) std::copy( BFCs.begin(), BFCs.end(), pm.BFC );
+        zeroed_floor_amount = zeroed0; phase_floor_parked = parked0; prev_scfact = scf0;
+        pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
+        TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+        CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+    }
+    pm.pNP = savedPNP;
+    pm.ITF = itf0 + fia; pm.ITG = itg0 + ipm;   // the reported count holds the first solve and the trial
+    native_trace_decide( "tpdreseed phase=%s moved_to=%s tpd=%.4e amount=%.4e ok=%d why=%s gans=%.10f gnew=%.10f fia=%ld ipm=%ld",
+                         char_array_to_string( pm.SF[best] + MAXSYMB, MAXPHNAME ).c_str(),
+                         bestTo >= 0 ? char_array_to_string( pm.SF[bestTo] + MAXSYMB, MAXPHNAME ).c_str() : "-", bestTpd, amt, accept ? 1 : 0,
+                         accept ? "-" : why.c_str(), Gans, Gnew, (long)fia, (long)ipm );
+    if( accept )
+        ipm_logger->debug( "Optima: a nearly absent solid solution formed at another composition and lowered G by {:.3g} RT", Gans - Gnew );
     NumIterFIA += fia; NumIterIPM += ipm;
     return dt;
 }

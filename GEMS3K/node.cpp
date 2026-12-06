@@ -2104,6 +2104,8 @@ long int TNode::GEM_run_single( bool uPrimalSol )
                                        CNode->NodeStatusCH == NEED_GEM_ROP );
             if( CNode->NodeStatusCH != NEED_GEM_ROP )
                 CalcTime += multi_ptr()->OptimaCopySwap( NumIterFIA, NumIterIPM );   // pa_OptimaCopySwap
+            if( CNode->NodeStatusCH != NEED_GEM_ROP )
+                CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM );   // pa_OptimaTpdReseed
 #else
             node_logger->warn("GEM_run(): NEED_GEM_AOP/SOP/ROP requested but GEMS3K was not built with "
                                "USE_OPTIMA_SOLVER - falling back to the equivalent native {} solve",
@@ -2125,7 +2127,7 @@ long int TNode::GEM_run_single( bool uPrimalSol )
                 double nwSec = 0.;
                 if( CNode->dt <= 0. && ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA )
                     && multi_ptr()->NoWaterNativeHandOff( NumIterFIA, NumIterIPM, nwSec ) )
-                    CalcTime = nwSec;
+                    CalcTime = nwSec + multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM );   // pa_OptimaTpdReseed
                 else
                 CalcTime = multi_ptr()->CalculateEquilibriumState( /*RefineLoops,*/ NumIterFIA, NumIterIPM  );
             }
