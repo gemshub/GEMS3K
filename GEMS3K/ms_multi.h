@@ -593,8 +593,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaTpdReseed: Optima solver (AOP/SOP and the no-water hand-off): a solid solution that holds almost nothing but would
     /// lower G at another composition is put there with a small amount and solved warm once; the lower G is kept. 0 = off.
     long int OptimaTpdReseed = 1;
-    /// pa_OptimaExactActivity: Optima solver: the Hessian columns of the aqueous species come from the activity model's exact
-    /// derivatives (Pitzer only). 1 = exact where the finite-difference step is small next to the amount, and the model's own
+    /// pa_OptimaExactActivity: Optima solver: the Hessian columns of solution species come from the activity model's exact
+    /// derivatives (aqueous: Pitzer, SIT, Helgeson, Davies; solutions: ideal, Guggenheim, Redlich-Kister, regular, Van Laar, Berman). 1 = exact where the finite-difference step is small next to the amount, and the model's own
     /// secant for a species near the floor (default); 2 = exact for every aqueous column; 0 = finite differences.
     /// Above 100 molal ionic strength the finite differences are used.
     long int OptimaExactActivity = 1;
@@ -1436,7 +1436,7 @@ public:
     /// Per phase: 1 if another phase has the same end-members (a miscibility gap needs two copies).
     std::vector<char> PhaseHessianTwins() const;
     /// Exact columns dF_r/dX_i of the chemical potentials inside the aqueous phase, from the
-    /// activity model's own derivatives (Pitzer only), for the species i in cols (system indexes).
+    /// activity model's own derivatives, for the species i in cols (system indexes).
     /// B[r*cols.size()+c] is the column for cols[c], rows r over the phase species [jb, je).
     /// Returns false where this does not apply; the caller then uses finite differences.
     bool AqueousExactColumns( const std::vector<long int>& cols, std::vector<double>& B, long int& jb, long int& je );

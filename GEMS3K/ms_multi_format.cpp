@@ -268,7 +268,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_NoWaterLogO2", 0 , 0, 0, "# pa_NoWaterLogO2: a system without an aqueous phase where nothing fixes the redox level and O2 is a gas species is solved with the O2 partial pressure fixed at 10^value bar (native calls use the Optima path); 0 = off { -20 }" },
     { "pa_IpmNoProgressNoSS", 0 , 0, 0, "# pa_IpmNoProgressNoSS: native solver: the no-progress wait (pa_IpmNoProgress) used while no solid solution is present; 0 = always pa_IpmNoProgress { 100 }" },
     { "pa_OptimaTpdReseed", 0 , 0, 0, "# pa_OptimaTpdReseed: Optima solver: a solid solution that holds almost nothing but would lower G at another composition is put there and solved once; the lower G is kept; 0 = off { 1 }" },
-    { "pa_OptimaExactActivity", 0 , 0, 0, "# pa_OptimaExactActivity: Optima solver: aqueous Hessian columns from the activity model's exact derivatives (Pitzer). 1 = exact where the finite-difference step is small, the model's secant near the floor; 2 = exact everywhere; 0 = finite differences (default 1)" }
+    { "pa_OptimaExactActivity", 0 , 0, 0, "# pa_OptimaExactActivity: Optima solver: Hessian columns of solution species from the activity model's exact derivatives. 1 = exact where the finite-difference step is small, the model's secant near the floor; 2 = exact everywhere; 0 = finite differences (default 1)" }
 };
 
 
