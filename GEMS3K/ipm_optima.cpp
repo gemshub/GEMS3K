@@ -871,6 +871,11 @@ bool TMultiBase::AqueousExactColumnsApply( long int& jb, long int& je )
     // The potentials were computed: the same test as PrimalChemicalPotentials()
     if( pm.XF[0] <= pm.DSM || pm.XFA[0] < pm.XwMinM )
         return false;
+    // Above 100 molal ionic strength the activity model is far outside its range and its exact slopes can pull
+    // Optima into an unphysical brine: the finite differences stay there. GEMS3K_AD_ICMAX overrides the limit (tests).
+    static const double kIcMax = []{ const char* e = std::getenv( "GEMS3K_AD_ICMAX" ); return e ? std::atof( e ) : 100.; }();
+    if( pm.IC > kIcMax )
+        return false;
     for( long int j = jb; j < je; j++ )
     {
         if( j == pm.LO )

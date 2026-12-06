@@ -596,6 +596,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaExactActivity: Optima solver: the Hessian columns of the aqueous species come from the activity model's exact
     /// derivatives (Pitzer only). 1 = exact where the finite-difference step is small next to the amount, and the model's own
     /// secant for a species near the floor; 2 = exact for every aqueous column; 0 = finite differences.
+    /// Above 100 molal ionic strength the finite differences are used.
     long int OptimaExactActivity = 0;
 
     void write(GemDataStream& oss);
