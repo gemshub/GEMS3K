@@ -1446,6 +1446,11 @@ public:
                                std::vector<double>& B, long int& jb, long int& je );
     /// True when the aqueous phase can give exact columns; sets its species range [jb, je)
     bool AqueousExactColumnsApply( long int& jb, long int& je );
+    /// True when solution phase k can give exact columns from its model; sets its species range [jb, je)
+    bool SolutionExactColumnsApply( long int k, long int& jb, long int& je );
+    /// Exact columns of F over the amounts of solution phase k (rows of the phase only)
+    bool SolutionExactColumns( long int k, const std::vector<long int>& cols, std::vector<double>& B,
+                               long int& jb, long int& je );
     /// pa_IpmTwinSplit: true when a warm GEMS3K IPM answer has two present copies of one solid solution at
     /// one composition (within 1e-3 in each mole fraction) and the tangent-plane search finds a composition of
     /// that phase lower than the answer by more than pa_IpmTwinSplit (RT per mole). Then the copies should
