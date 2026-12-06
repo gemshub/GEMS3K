@@ -2193,6 +2193,8 @@ long int TNode::GEM_run_single( bool uPrimalSol )
         // Extracting and packing GEM IPM results into work DATABR structure
         packDataBr();
         CNode->IterDone = NumIterFIA+NumIterIPM;
+        // GEM_CalcTime() reports the whole call, also when a later leg (an Optima finish) wrote its own counts
+        pmm->ITF = NumIterFIA; pmm->ITG = NumIterIPM;
         //**************************************************************
         // only for testing output results for files
         //    GEM_write_dbr( "calculated_dbr.dat",  2 /*json*/ );
