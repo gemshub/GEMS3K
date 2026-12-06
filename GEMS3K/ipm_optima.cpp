@@ -477,6 +477,17 @@ bool TMultiBase::NoWaterRedoxFree()
     const long int xO = node1->IC_name_to_xCH( "O" );
     const long int jO2 = xO < 0 ? -1 : O2GasSpecies( pm, xO );
     if( jO2 < 0 ) return false;
+    // O2 alone in its gas phase has the fugacity of the whole gas (mole fraction 1): a small fixed value can only be met with
+    // the gas gone, and then nothing needs it
+    {
+        long int k = 0, j0 = 0;
+        while( k < pm.FI && j0 + pm.L1[k] <= jO2 ) { j0 += pm.L1[k]; k++; }
+        if( k >= pm.FI || pm.L1[k] < 2 )
+        {
+            native_trace_decide( "nowater-redoxfree free=0 why=o2alone" );
+            return false;
+        }
+    }
     const RedoxFreeCheck rf = CheckRedoxFree( true );
     // O2 must be the only species that can take or give electrons; another one (H2, CO, a metal) fixes the level with it
     long int other = -1;
