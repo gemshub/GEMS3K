@@ -3704,7 +3704,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     // near the floor keeps the finite-difference secant. =3: exact for every aqueous column.
                     // =2: both are computed, the finite differences are kept and the difference goes to stderr.
                     // =5: as 1 for the choice of columns, but the near-floor secants are only compared with the
-                    // finite differences (kept), and the difference goes to stderr.
+                    // finite differences (kept), and the difference goes to stderr. =6: as 1, and each
+                    // near-floor secant is also compared with the finite differences on the path of mode 1.
                     static const int kAdMode = []{ const char* e = std::getenv( "GEMS3K_AD_ACTIVITY" ); return e ? std::atoi( e ) : 0; }();
                     std::vector<double> adB;
                     long int adJb = 0, adJe = 0;
@@ -3713,7 +3714,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     std::vector<long int> secCols, secColOf( (size_t)L, -1 );
                     std::vector<double> secH, secB;
                     bool adOk = !skipFD && kAdMode > 0 && AqueousExactColumnsApply( adJb, adJe );
-                    const bool secMode = ( kAdMode == 1 || kAdMode == 5 );
+                    const bool secMode = ( kAdMode == 1 || kAdMode == 5 || kAdMode == 6 );
+                    const bool useMode1 = ( kAdMode == 1 || kAdMode == 6 );
                     double secMaxRel = 0.;
                     if( adOk )
                     {
@@ -3786,7 +3788,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         const long int adC = ( adOk && i < L ) ? adColOf[(size_t)i] : -1;
                         const bool adCol = adC >= 0;
                         const long int adNc = (long int)adCols.size();
-                        if( adCol && ( kAdMode == 1 || kAdMode == 3 ) )
+                        if( adCol && ( useMode1 || kAdMode == 3 ) )
                         {
                             const long int n = adJe - adJb;
                             for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
@@ -3795,12 +3797,28 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             continue;
                         }
                         const long int secC = ( i < L ) ? secColOf[(size_t)i] : -1;
-                        if( kAdMode == 1 && secC >= 0 && std::fabs( secH[(size_t)secC] - h ) <= 1e-12 * h )
+                        if( useMode1 && secC >= 0 && std::fabs( secH[(size_t)secC] - h ) <= 1e-12 * h )
                         {   // the model secant replaces the full recomputation; the corrections below still apply
                             const long int n = adJe - adJb, ns = (long int)secCols.size();
                             for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
                             for( long int r = 0; r < n; r++ )
                                 res.fxx(adJb+r,i) = secB[(size_t)( r*ns + secC )];
+                            if( kAdMode == 6 )
+                            {   // compare with the finite differences at this point; res is not changed
+                                pm.X[i] = Xi + h;
+                                TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+                                CalculateActivityCoefficients( LINK_UX_MODE );
+                                PrimalChemicalPotentials( pm.F, pm.X, pm.XF, pm.XFA );
+                                double cmax = 0., dmax = 0.;
+                                for( long int j = 0; j < L; j++ ) cmax = std::max( cmax, std::fabs( ( pm.F[j] - Fbase[j] ) / h ) );
+                                for( long int j = 0; j < L; j++ )
+                                    dmax = std::max( dmax, std::fabs( ( pm.F[j] - Fbase[j] ) / h - res.fxx(j,i) ) );
+                                secMaxRel = std::max( secMaxRel, dmax / std::max( cmax, 1e-300 ) );
+                                pm.X[i] = Xi;
+                                TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+                                CalculateActivityCoefficients( LINK_UX_MODE );
+                                PrimalChemicalPotentials( pm.F, pm.X, pm.XF, pm.XFA );
+                            }
                         }
                         else
                         {
@@ -3846,7 +3864,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         }
                         pm.X[i] = Xi;
                     }
-                    if( kAdMode == 5 && !secCols.empty() )
+                    if( ( kAdMode == 5 || kAdMode == 6 ) && !secCols.empty() )
                         fprintf( stderr, "SECCHECK maxrel=%.3e ncols=%zu\n", secMaxRel, secCols.size() );
                     if( adOk && kAdMode == 2 )
                         fprintf( stderr, "ADCHECK maxrel=%.3e col=%ld row=%ld fd=%.9e ad=%.9e h=%.3e Xcol=%.6e Xrow=%.6e cmax=%.3e\n",
