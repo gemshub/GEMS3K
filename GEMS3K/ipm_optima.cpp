@@ -108,6 +108,7 @@ struct NativeHelperScope {
 extern thread_local bool g_aqueousAbsent;     // defined in ipm_chemical2.cpp; set when the aqueous phase has no water
 extern thread_local long int g_lvlFullCalls;  // defined in node.cpp
 extern thread_local bool g_optimaFixAccept;       // defined in node.cpp
+extern thread_local bool g_hydDissolveDone;   // defined in node.cpp
 // Set by the caller when PotentialSpaceFinish() starts from a call Optima reported OK. From
 // such a start the finish may only improve: it must not raise G, worsen the mass balance or
 // drop a present phase.
@@ -5745,6 +5746,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             // there and put back ones that were removed by mistake.
             {
                 const int kMaxPhaseSelectLoops = 5;
+                // pa_OptimaWaterCap: when the water is outweighed by its solutes, put the water back once per call
+                // before other phases are removed.
+                const bool waterCap = pa_p->OptimaWaterCap > 0;
+                bool psWaterDone = false;
                 // Same threshold as the final check, so this loop never chases a violation
                 // that check would not report.
                 // a cancelled call starts no phase-selection solve
@@ -5773,6 +5778,69 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                 psViol, psAbsent, &psRanked, &psCensus, "phasesel" );
                     if( psRanked.empty() )
                         break;                       // assemblage is self-consistent
+
+                    // pa_OptimaWaterCap: the water is outweighed by its solutes (or gone) while the assemblage is
+                    // not consistent. The water is put back once per call, up to the amount the bulk H and O can form,
+                    // before any other phase is removed. Not in the quick first try.
+                    {
+                        double ws = 0.;
+                        if( waterCap && !psWaterDone && !g_optimaFixAccept && pm.LO >= 0 && pm.LO < L
+                            && DetectSolventCollapseAndReseed( state.x.data(), problem.xupper[pm.LO], ws )
+                            && ws > 10. * state.x[pm.LO] )
+                        {
+                            native_trace_decide( "pswater loop=%ld water=%.3e seed=%.3e", (long)psLoop, state.x[pm.LO], ws );
+                            state.x[pm.LO] = ws;
+                            psWaterDone = true;
+                            // During this solve, a solid that holds H and O may not hold more than half of the
+                            // water seed. The limits are removed for a second, free solve.
+                            std::vector<std::pair<long int,double>> pwCapped;
+                            {
+                                const long int xH = ic_index_by_name( pm, "H" );
+                                const long int xO = ic_index_by_name( pm, "O" );
+                                long int j0 = 0;
+                                for( long int k = 0; k < pm.FI && xH >= 0 && xO >= 0; k++ )
+                                {
+                                    const long int j1 = j0 + pm.L1[k];
+                                    const char pc = pm.PHC[k];
+                                    if( pc != PH_AQUEL && pc != PH_GASMIX && pc != PH_FLUID && pc != PH_PLASMA )
+                                        for( long int j = j0; j < j1 && j < L; j++ )
+                                        {
+                                            const double nW = std::min( pm.A[j*N + xH] / 2., pm.A[j*N + xO] );
+                                            if( nW < 1. ) continue;
+                                            const double cap = std::max( 0.5 * ws / nW, problem.xlower[j] );
+                                            if( cap >= problem.xupper[j] ) continue;
+                                            pwCapped.emplace_back( j, problem.xupper[j] );
+                                            problem.xupper[j] = cap;
+                                            state.x[j] = std::min( state.x[j], cap );
+                                        }
+                                    j0 = j1;
+                                }
+                            }
+                            Optima::Solver solverPW;
+                            solverPW.setOptions( options );
+                            stallWatch->reset();
+                            Optima::State pwState = state;
+                            Optima::Result pwResult = timed_solve( solverPW, problem, pwState );
+                            applyStall( pwResult );
+                            optimaIterTotal += pwResult.iterations;
+                            if( !pwCapped.empty() )
+                            {
+                                native_trace_decide( "pswatercap capped=%ld it=%ld ok=%d", (long)pwCapped.size(),
+                                                     (long)pwResult.iterations, pwResult.succeeded ? 1 : 0 );
+                                for( const auto& c : pwCapped )
+                                    problem.xupper[c.first] = c.second;
+                                Optima::Solver solverPF;
+                                solverPF.setOptions( options );
+                                stallWatch->reset();
+                                pwResult = timed_solve( solverPF, problem, pwState );
+                                applyStall( pwResult );
+                                optimaIterTotal += pwResult.iterations;
+                            }
+                            state = pwState;
+                            result = pwResult;
+                            continue;
+                        }
+                    }
 
                     // Walk the ranking rather than stopping at its head: an unactionable
                     // violation (the solvent phase, or a phSelState this tier may not touch)
@@ -6066,6 +6134,74 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             }
             else if( !ok )
                 finishFirstFailed = true;
+            // pa_OptimaHydDissolve: the water phase is absent but would form, and hydrated solids are present.
+            // Once per call, the smallest hydrate gives its water to the water phase and is held out for one solve.
+            // If that solve converges, its bounds are given back and a free solve follows.
+            const bool hydDissolve = pa_p->OptimaHydDissolve > 0;
+            long int aqIdx = -1;
+            for( long int k = 0; k < pm.FIs; k++ ) if( pm.PHC[k] == PH_AQUEL ) { aqIdx = k; break; }
+            if( hydDissolve && !g_hydDissolveDone && ok && ffAbsent && ffWorst >= 0 && ffWorst == aqIdx && pm.LO >= 0 && pm.LO < L )
+            {
+                const long int xH = ic_index_by_name( pm, "H" );
+                const long int xO = ic_index_by_name( pm, "O" );
+                long int hj = -1; double hW = 0., hX = 1e300;
+                long int j0 = 0;
+                for( long int k = 0; k < pm.FI && xH >= 0 && xO >= 0; k++ )
+                {
+                    const long int j1 = j0 + pm.L1[k];
+                    const char pc = pm.PHC[k];
+                    if( pc != PH_AQUEL && pc != PH_GASMIX && pc != PH_FLUID && pc != PH_PLASMA )
+                        for( long int j = j0; j < j1 && j < L; j++ )
+                        {
+                            const double nW = std::min( pm.A[j*N + xH] / 2., pm.A[j*N + xO] );
+                            // A hydrate with at least 4 water and at least 1 % of the water the bulk can form
+                            if( nW < 4. || pm.X[j] <= presenceThreshold ) continue;
+                            if( nW * pm.X[j] < 0.01 * std::min( pm.B[xH] / 2., pm.B[xO] ) ) continue;
+                            if( pm.X[j] < hX ) { hX = pm.X[j]; hj = j; hW = nW; }
+                        }
+                    j0 = j1;
+                }
+                if( hj >= 0 )
+                {
+                    g_hydDissolveDone = true;
+                    for( long int j = 0; j < L; j++ ) state.x[j] = pm.X[j];
+                    for( long int i = 0; i < N; i++ ) state.ye[i] = -pm.U[i];
+                    const double lo0 = problem.xlower[hj], hi0 = problem.xupper[hj];
+                    const double fixAt = std::max( lo0, dcFloor );
+                    state.x[pm.LO] += hW * hX;
+                    state.x[hj] = fixAt;
+                    problem.xlower[hj] = fixAt;
+                    problem.xupper[hj] = fixAt;
+                    Optima::Solver solverHD;
+                    solverHD.setOptions( options );
+                    stallWatch->reset();
+                    Optima::State hdState = state;
+                    Optima::Result hdResult = timed_solve( solverHD, problem, hdState );
+                    applyStall( hdResult );
+                    optimaIterTotal += hdResult.iterations;
+                    const long int itHeld = hdResult.iterations;
+                    const bool okHeld = hdResult.succeeded;
+                    problem.xlower[hj] = lo0;
+                    problem.xupper[hj] = hi0;
+                    if( okHeld )   // a failed held solve gives no point for the free solve
+                    {
+                        Optima::Solver solverHF;
+                        solverHF.setOptions( options );
+                        stallWatch->reset();
+                        hdResult = timed_solve( solverHF, problem, hdState );
+                        applyStall( hdResult );
+                        optimaIterTotal += hdResult.iterations;
+                    }
+                    native_trace_decide( "hyddissolve species=%ld nW=%.3g amount=%.3e held_it=%ld held_ok=%d free_it=%ld free_ok=%d",
+                                         hj, hW, hX, itHeld, okHeld ? 1 : 0, (long)hdResult.iterations, hdResult.succeeded ? 1 : 0 );
+                    if( hdResult.succeeded )
+                    {
+                        state = hdState;
+                        result = hdResult;
+                        finishFirstFailed = false;
+                    }
+                }
+            }
         }
 
         // ---- Last resort: the stall watch's own safety net ----------------------

@@ -242,6 +242,8 @@ thread_local bool g_optimaCgSeedArmed = false;
 thread_local bool g_optimaTargetWarned = false;   // the unusual-target warning is shown once per GEM_run()
 thread_local long int g_optimaIterBudget = -1;     // Optima iterations left for this call; -1 = no limit
 thread_local bool g_optimaFixAccept = false;     // Optima takes the full step, clipped to the bounds
+// pa_OptimaHydDissolve: the hydrate step ran in this call
+thread_local bool g_hydDissolveDone = false;
 thread_local OptimaQuickTryWatch g_optimaQuickTry;   // the quick first try's frozen and divergence checks
 extern thread_local bool g_aqueousAbsent;
 extern thread_local bool g_ipmLevelUsed;   // pa_IpmLevelStart (ipm_main.cpp)
@@ -285,6 +287,7 @@ void TMultiBase::BeginCalculation()
     g_optimaTargetWarned = false;
     g_optimaPreSolveEmpty = false;
     g_lvlFullCalls = 0;
+    g_hydDissolveDone = false;
 }
 
 // Warn once when the system holds more than 1e6 mol of elements, more than the solvers are tested for.
