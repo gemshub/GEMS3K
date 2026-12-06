@@ -31,9 +31,11 @@
 
 #include <string>
 #include <vector>
+#include <array>
 //#include <spdlog/spdlog.h>
 #include "m_const_base.h"
 #include "v_detail.h"
+#include "s_dual.h"
 
 // re-declaration of enums below required for GEMS3K
 // dc_class_codes for fluids will be replaced by tp_codes
@@ -264,6 +266,25 @@ class TSolMod
 		virtual long int MixMod()
 		{
 			return 0;
+        }
+
+        /// Exact directional derivatives of the activity terms in molality space, for aqueous models.
+        /// D holds nDir directions, D[k*NComp+b] = dm_b for direction k (the solvent entry is not read).
+        /// Out[a*nDir+k] is the change of lnGamma_a along direction k; for the solvent it is ln a(solvent).
+        /// Returns 0 on success; a model without this function returns -1.
+        virtual long int MolalityDirectionalDerivatives( const std::vector<double>& /*D*/, long int /*nDir*/,
+                                                         std::vector<double>& /*Out*/ )
+        {
+            return -1;
+        }
+
+        /// Secants of the activity terms in molality space: Out[a*nDir+k] = (f_a(m + h_k D_k) - f_a(m)) / h_k,
+        /// with f = lnGamma, and ln a(solvent) for the solvent. D as in MolalityDirectionalDerivatives().
+        /// Returns 0 on success; a model without this function returns -1.
+        virtual long int MolalitySecants( const std::vector<double>& /*D*/, const std::vector<double>& /*h*/,
+                                          long int /*nDir*/, std::vector<double>& /*Out*/ )
+        {
+            return -1;
         }
 
         virtual long int ExcessProp( double* /*Zex*/ )
@@ -1485,6 +1506,63 @@ private:
     struct EcalcMemo { double z, z1, Et, Etp; };
     std::vector<EcalcMemo> ecalcMemo_;
     double ecalcI_ = -1., ecalcDH_ = 0.;
+    /// Ecalc() results for one derivative evaluation (the ionic strength does not change in it)
+    struct EcalcMemoD { double z, z1; gems3k::Dual8 Et, Etp; };
+    std::vector<EcalcMemoD> ecalcMemoD_;
+
+    /// Nonzero interaction parameters, rebuilt after each PTcalc(). The loops visit them in table order,
+    /// so a sum skips only zero terms and gives the same result.
+    struct SparseTables
+    {
+        std::vector<int> pairs;      ///< c*Na+a where Bet0, Bet1, Bet2 or Cphi is nonzero
+        std::vector<int> pairsB12;   ///< c*Na+a where Bet1 or Bet2 is nonzero
+        std::vector<std::vector<int>> anOfCat;   ///< [c]: anions a of the nonzero pairs
+        std::vector<std::vector<int>> catOfAn;   ///< [a]: cations c of the nonzero pairs
+        std::vector<std::vector<int>> psiA;      ///< [c*Nc+c1]: a with Psi[c][c1][a] != 0
+        std::vector<std::vector<int>> psi1C;     ///< [a*Na+a1]: c with Psi1[a][a1][c] != 0
+        std::vector<std::vector<std::pair<int,int>>> psiCC;    ///< [a]: (c<c1) with Psi[c][c1][a] != 0
+        std::vector<std::vector<std::pair<int,int>>> psi1AA;   ///< [c]: (a<a1) with Psi1[a][a1][c] != 0
+        std::vector<std::array<int,3>> zeta;                  ///< (n,c,a) with Zeta != 0
+        std::vector<std::vector<std::pair<int,int>>> zetaNA;   ///< [c]: (n,a) with Zeta[n][c][a] != 0
+        std::vector<std::vector<std::pair<int,int>>> zetaNC;   ///< [a]: (n,c) with Zeta[n][c][a] != 0
+        std::vector<std::vector<std::pair<int,int>>> zetaCA;   ///< [n]: (c,a) with Zeta[n][c][a] != 0
+        std::vector<std::array<int,3>> etaU;                  ///< (c<c1,n) with Eta != 0
+        std::vector<std::vector<std::pair<int,int>>> etaMC;    ///< [c]: (c1,n) with Eta[c][c1][n] != 0, all c1
+        std::vector<std::vector<std::pair<int,int>>> etaN;     ///< [n]: (c<c1) with Eta[c][c1][n] != 0
+        std::vector<std::array<int,3>> eta1U;                 ///< (a<a1,n) with Eta1 != 0
+        std::vector<std::vector<std::pair<int,int>>> eta1XA;   ///< [a]: (a1,n) with Eta1[a][a1][n] != 0, all a1
+        std::vector<std::vector<std::pair<int,int>>> eta1N;    ///< [n]: (a<a1) with Eta1[a][a1][n] != 0
+    } sp_;
+    void buildSparsity();
+
+    /// Composition-dependent work data of the activity calculation, for one number type R
+    template<class R> struct State
+    {
+        R* mc; R* ma; R* mn;          ///< molalities of cations, anions and neutral species
+        R& I; R& Is; R& Ffac; R& Zfac; R& pairSumC;
+        std::vector<R>& pairB; std::vector<R>& pairC;
+    };
+    /// The work data of the double calculation, which the class members hold
+    State<double> dState()
+    {
+        return State<double>{ pmc, pma, pmn, I, Is, Ffac, Zfac, pairSumC_, pairB_, pairC_ };
+    }
+
+    // Activity calculation as templates on the number type (double or gems3k::Dual8)
+    template<class R> void EcalcT( State<R>& s, double z, double z1, const R& I1, double DH_term, R& Etheta, R& Ethetap );
+    template<class R> void EcalcRawT( double z, double z1, const R& I1, double DH_term, R& Etheta, R& Ethetap );
+    template<class R> R Z_TermT( State<R>& s );
+    template<class R> R IonicStrT( State<R>& s );
+    template<class R> R get_gT( const R& x_alp );
+    template<class R> R get_gpT( const R& x_alp );
+    template<class R> void fillPairTermsT( State<R>& s );
+    template<class R> R F_FactorT( State<R>& s, double DH_term );
+    template<class R> R lnGammaNT( State<R>& s, long int N );
+    template<class R> R lnGammaMT( State<R>& s, long int M, double DH_term );
+    template<class R> R lnGammaXT( State<R>& s, long int X, double DH_term );
+    template<class R> R lnActivityH2OT( State<R>& s, double DH_term );
+    /// Fills lnG for all species; the solvent entry is ln a(H2O)
+    template<class R> void calcGammaT( State<R>& s, R* lnG );
 
     // Input parameter arrays
             //for Gex and activity coefficient calculation
@@ -1621,6 +1699,12 @@ public:
 
 
     long int MixMod();
+
+    /// Exact directional derivatives of lnGamma (and ln a(H2O)) in molality space
+    long int MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
+    /// Secants of lnGamma (and ln a(H2O)) in molality space, from plain evaluations of the model
+    long int MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                              std::vector<double>& Out );
 
     /// Calculates activity coefficients
 	long int Pitzer_calc_Gamma();

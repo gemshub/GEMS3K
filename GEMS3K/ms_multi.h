@@ -1430,6 +1430,17 @@ public:
     double NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest );
     /// Per phase: 1 if another phase has the same end-members (a miscibility gap needs two copies).
     std::vector<char> PhaseHessianTwins() const;
+    /// Exact columns dF_r/dX_i of the chemical potentials inside the aqueous phase, from the
+    /// activity model's own derivatives (Pitzer only), for the species i in cols (system indexes).
+    /// B[r*cols.size()+c] is the column for cols[c], rows r over the phase species [jb, je).
+    /// Returns false where this does not apply; the caller then uses finite differences.
+    bool AqueousExactColumns( const std::vector<long int>& cols, std::vector<double>& B, long int& jb, long int& je );
+    /// The finite-difference secant columns of solutes cols with steps h, from the activity model alone:
+    /// the same quantity as the finite-difference loop, without recomputing the other phases.
+    bool AqueousSecantColumns( const std::vector<long int>& cols, const std::vector<double>& h,
+                               std::vector<double>& B, long int& jb, long int& je );
+    /// True when the aqueous phase can give exact columns; sets its species range [jb, je)
+    bool AqueousExactColumnsApply( long int& jb, long int& je );
     /// pa_IpmTwinSplit: true when a warm GEMS3K IPM answer has two present copies of one solid solution at
     /// one composition (within 1e-3 in each mole fraction) and the tangent-plane search finds a composition of
     /// that phase lower than the answer by more than pa_IpmTwinSplit (RT per mole). Then the copies should
