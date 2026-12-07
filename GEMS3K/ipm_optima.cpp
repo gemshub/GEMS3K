@@ -3102,7 +3102,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     const long int N = pm.N, L = pm.L;
                     std::vector<double> yd, nv;
                     auto aFn = [this,N]( long int i, long int j ) { return pm.A[ i + j*N ]; };
-                    long int nVert = 0, nCapped = 0;
+                    long int nVert = 0, nCapped = 0, nTied = 0;
                     if( LPGibbsDual( yd ) && TwoPhaseSimplexMinSum( N, L, aFn, pm.B, nv, pm.G0 ) && (long int)nv.size() == L )
                     {
                         long int j0 = 0;
@@ -3120,6 +3120,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                     double z = 0.;
                                     for( long int i = 0; i < N; i++ ) z += yd[(size_t)i] * pm.A[ i + j*N ];
                                     v = nPh * std::exp( -std::min( std::max( pm.G0[j] - z, 0. ), 700. ) );
+                                    // pa_OptimaColdTieSeed: a member whose price ties the vertex dual is a degenerate choice of the
+                                    // linear problem, not a major species; it starts at this fraction of its phase amount
+                                    if( pa_p->OptimaColdTieSeed > 0. && std::fabs( pm.G0[j] - z ) <= 1e-6 * ( 1. + std::fabs( pm.G0[j] ) )
+                                        && v > pa_p->OptimaColdTieSeed * nPh )
+                                    { v = pa_p->OptimaColdTieSeed * nPh; nTied++; }
                                     const double cap = PhaseInsertionCeiling( j );
                                     if( cap >= 0. && v > cap ) { v = cap; nCapped++; }
                                 }
@@ -3205,7 +3210,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                 }
                         }
                     }
-                    native_trace_decide( "coldlvl used=%d vertex=%ld capped=%ld", g_coldLvlUsed, nVert, nCapped );
+                    native_trace_decide( "coldlvl used=%d vertex=%ld capped=%ld tied=%ld", g_coldLvlUsed, nVert, nCapped, nTied );
                     ipm_logger->debug( "Optima cold start from the linear-Gibbs solution: {} vertex species, {} amounts capped", nVert, nCapped );
                 }
                 if( HasAqueousPhase() && pm.LO >= 0 && pm.LO < pm.L )
@@ -6578,6 +6583,34 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 for( long int j = 0; j < L; j++ ) state.x[j] = pm.X[j];
                 for( long int i = 0; i < N; i++ ) state.ye[i] = -pm.U[i];
                 result.succeeded = true;
+                // pa_OptimaFinishPolish: the finish can leave a small mass-balance error that is then
+                // repaired without a new solve. A short Optima solve from the finished point converges
+                // the amounts; its answer is kept only if it converges.
+                if( pa_p->OptimaFinishPolish > 0 && !CalculationCancelled() )
+                {
+                    const long int savedWindow = stallWatch->window;
+                    const long int budgetSaved = g_optimaIterBudget;
+                    stallWatch->window = 0;
+                    stallWatch->reset();
+                    stallWatch->timedOut = false;   // set by the solve that the finish repaired
+                    if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = 100;   // its own allowance, also after a used-up budget
+                    Optima::Solver solverFP;
+                    Optima::Options fpOptions = options;
+                    fpOptions.maxiters = 100;
+                    solverFP.setOptions( fpOptions );
+                    Optima::State  fpState  = state;
+                    Optima::Result fpResult = timed_solve( solverFP, problem, fpState );
+                    optimaIterTotal += fpResult.iterations;
+                    const bool fpOk = fpResult.succeeded && !stallWatch->timedOut;
+                    native_trace_decide( "finpolish ok=%d it=%ld", fpOk ? 1 : 0, (long int)fpResult.iterations );
+                    stallWatch->window = savedWindow;
+                    stallWatch->timedOut = false;
+                    g_optimaIterBudget = budgetSaved;
+                    if( fpOk ) state = fpState;
+                    // the solve evaluated other points: put the kept answer back in either case
+                    for( long int j = 0; j < L; j++ ) { pm.X[j] = pm.Y[j] = state.x[j]; }
+                    for( long int i = 0; i < N; i++ ) pm.U[i] = -state.ye[i];
+                }
             }
         }
 
