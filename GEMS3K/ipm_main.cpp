@@ -1853,8 +1853,12 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     const bool alone = PhaseModelAlone( k );
     // An ideal mixture has no activity terms, so a trial composition needs no model call at all.
     const bool ideal = !alone && pm.sMod[k][SGM_MODE] == SM_IDEAL;
+    std::vector<double> lw( (size_t)n );
+    // A phase evaluated alone, or an ideal one, writes only its own slices of Wx and lnGam, and each trial writes all
+    // of them: the full state is put back once at the end. The other trials change more and start from the base state.
     auto evalY = [&]( const std::vector<double>& y, std::vector<double>& ynew ) -> double {
-        restoreBase();
+        if( !alone && !ideal )
+            restoreBase();
         if( ideal )
             for( long int a = 0; a < n; a++ ) pm.lnGam[p0+a] = 0.;
         else if( alone )
@@ -1871,7 +1875,6 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
             CalculateActivityCoefficients( LINK_UX_MODE );
         }
         double mx = -1e300;
-        std::vector<double> lw( (size_t)n );
         for( long int a = 0; a < n; a++ ) { lw[(size_t)a] = c0[(size_t)a] - pm.lnGam[p0+a]; mx = std::max( mx, lw[(size_t)a] ); }
         double s = 0.;
         for( double v : lw ) s += exp( v - mx );
@@ -1930,7 +1933,10 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
                     starts.push_back( v );
                 }
         std::vector<double> tmp;
-        auto follow = [&]( std::vector<double> y, double tol, int maxit ) {
+        std::vector<double> yf;
+        auto follow = [&]( const std::vector<double>& y0, double tol, int maxit ) {
+            yf = y0;
+            std::vector<double>& y = yf;
             for( int it = 0; it < maxit; it++ )
             {
                 evalY( y, tmp );
