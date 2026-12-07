@@ -142,10 +142,10 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     double PhaseHessianFloor = 0.01;
 
     /// pa_OptimaStallWindow: an Optima solve is given up when its best error has not fallen
-    /// (relative 1e-8) over this many iterations. 0 = off. Default 200. Values below 100 are
+    /// (relative 1e-8) over this many iterations. 0 = off. Default 100. Values below 100 are
     /// not recommended.
     /// In plain words: stops a solve that has stopped making progress, so a retry can start sooner.
-    long int OptimaStallWindow = 200;
+    long int OptimaStallWindow = 100;
 
     /// pa_OptimaMaxSeconds: time limit in seconds for one Optima solve with its retries.
     /// 0 = off (default). A limit makes results depend on the machine, so set it per project only.
@@ -461,9 +461,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaTailStopWarm: the same, on a warm call. 0 = off, default 10.
     long int OptimaTailStopWarm = 10;
     /// pa_OptimaTailDryOnly: where the tail stop acts. 0 = in every solve, 1 = only after pa_OptimaDryOut took
-    /// the water phase out, 2 (default) = there, and in a warm call whose left-over error sits only on members of
-    /// nearly vanished solid solutions.
-    long int OptimaTailDryOnly = 2;
+    /// the water phase out, 2 = there, and in a warm call whose left-over error sits only on members of
+    /// nearly vanished solid solutions, 3 (default) = as 2, and also in a cold call without pH, Eh or O2 targets.
+    long int OptimaTailDryOnly = 3;
     /// pa_OptimaWaterKeep: 1 = a converged answer is kept when the retry with water put back fails;
     /// 2 = also, a dry answer that passed the tail-stop check is not retried with water (default); 0 = off.
     long int OptimaWaterKeep = 2;

@@ -4343,9 +4343,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // pa_OptimaTailStop / pa_OptimaTailStopWarm: flat steps needed (a warm call starts next to an answer)
         const long int kTailN = pm.pNP == 1 ? pa_p->OptimaTailStopWarm : pa_p->OptimaTailStop;
         // pa_OptimaTailDryOnly: 0 = every solve, 1 = only the dry solve, 2 = also a warm call whose left-over
-        // error sits only on members of nearly vanished non-aqueous solution phases
+        // error sits only on members of nearly vanished non-aqueous solution phases, 3 = that also in a cold call
         const long int kTailMode = pa_p->OptimaTailDryOnly;
         const bool kTailWarm = pm.pNP != 0;
+        // mode 3 in a cold call only without control conditions: the hold and the stop-point check need R == 0
+        const bool kTailCold = kTailMode == 3 && R == 0;
         const double kVanished = 1e7 * pa_p->LogBarrierTau;   // the nearly-vanished amount of pa_OptimaFloorCurvature 3
         std::vector<long int> solidPhaseOf( (size_t)L, -1 );
         for( long int k = 0; k < pm.FIs; k++ )
@@ -4361,7 +4363,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                  kEarlyTrendMinRate,
                  earlyTrend, earlyTrendArmed, earlyTrendProbeN, earlyTrendSeen,
                  earlyCapN, earlyCap, earlyCapArmed, earlyStopDwRel,
-                 aqPhaseIdxTrend, phDec, phMax, phLast, ffFrozenN, ffDivR, ffRisesN, ffCollapseR, frozenCutN, kTailTol, kTailN, kTailMode, kTailWarm, kVanished, solidPhaseOf]
+                 aqPhaseIdxTrend, phDec, phMax, phLast, ffFrozenN, ffDivR, ffRisesN, ffCollapseR, frozenCutN, kTailTol, kTailN, kTailMode, kTailWarm, kTailCold, kVanished, solidPhaseOf]
                 ( Optima::ConvergenceCheckArgs const& args ) -> bool
                 {
                     // pa_OptimaFastCollapse: the quick first try stops at once when its energy has grown to more
@@ -4621,15 +4623,44 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             }
                         }
                     }
+                    // Does all the error left sit on species holding a negligible amount (and, if vanishedOnly,
+                    // only on members of nearly vanished solid solutions)? Collects those phases. An error counts
+                    // above the tolerance and above relCut times the largest error.
+                    auto tailCarriers = [&]( bool vanishedOnly, double relCut, std::vector<long int>& carrierPhases,
+                                             long int& nCarry, double& xCarryMax, double& xSum ) -> bool
+                    {
+                        const auto exv = args.E.ex();
+                        const auto xv = args.u.x;
+                        const long int n = std::min( (long int)exv.size(), (long int)xv.size() );
+                        xSum = 0.; nCarry = 0; xCarryMax = 0.; carrierPhases.clear();
+                        double exMax = 0.;
+                        for( long int j = 0; j < n; j++ ) { xSum += std::max( (double)xv[j], 0. ); exMax = std::max( exMax, std::fabs( (double)exv[j] ) ); }
+                        const double cut = std::max( kTailTol, relCut * exMax );
+                        for( long int j = 0; j < n; j++ )
+                            if( std::fabs( (double)exv[j] ) > cut )
+                            {
+                                nCarry++; xCarryMax = std::max( xCarryMax, (double)xv[j] );
+                                if( xv[j] > 1e-9 * xSum ) return false;
+                                if( vanishedOnly )
+                                {
+                                    const long int kp = j < (long int)solidPhaseOf.size() ? solidPhaseOf[(size_t)j] : -1;
+                                    if( kp < 0 || !( (*phLast)[(size_t)kp] >= 0. && (*phLast)[(size_t)kp] < kVanished ) )
+                                        return false;
+                                    if( std::find( carrierPhases.begin(), carrierPhases.end(), kp ) == carrierPhases.end() )
+                                        carrierPhases.push_back( kp );
+                                }
+                            }
+                        return nCarry > 0;
+                    };
                     // pa_OptimaTailStop: the energy has not moved for M steps and all the error left
                     // sits on species holding a negligible amount; stop and let the finish and the answer
                     // check decide.
                     {
                         const long int kTail = kTailN;
                         // pa_OptimaTailDryOnly: where the tail stop acts (see above)
-                        const bool vanishedOnly = kTailMode == 2 && !stallWatch->dryDone && !stallWatch->vanishedOff;
+                        const bool vanishedOnly = ( kTailMode == 2 || kTailMode == 3 ) && !stallWatch->dryDone && !stallWatch->vanishedOff;
                         if( kTail > 0 && stallWatch->window > 0 && !g_optimaFixAccept
-                            && ( kTailMode == 0 || stallWatch->dryDone || ( vanishedOnly && kTailWarm ) ) )
+                            && ( kTailMode == 0 || stallWatch->dryDone || ( vanishedOnly && ( kTailWarm || kTailCold ) ) ) )
                         {
                             const double fNow = args.F.result().f.f;
                             const double eNow = args.E.errorx();
@@ -4647,29 +4678,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             stallWatch->tailErrPrev = eNow;
                             if( stallWatch->tailRun >= kTail )
                             {
-                                const auto exv = args.E.ex();
-                                const auto xv = args.u.x;
-                                const long int n = std::min( (long int)exv.size(), (long int)xv.size() );
-                                double xSum = 0.;
-                                for( long int j = 0; j < n; j++ ) xSum += std::max( (double)xv[j], 0. );
-                                const double tol = kTailTol;
-                                bool onlyTrace = true; long int nCarry = 0; double xCarryMax = 0.;
+                                long int nCarry = 0; double xCarryMax = 0., xSum = 0.;
                                 std::vector<long int> carrierPhases;
-                                for( long int j = 0; j < n; j++ )
-                                    if( std::fabs( (double)exv[j] ) > tol )
-                                    {
-                                        nCarry++; xCarryMax = std::max( xCarryMax, (double)xv[j] );
-                                        if( xv[j] > 1e-9 * xSum ) { onlyTrace = false; break; }
-                                        if( vanishedOnly )
-                                        {
-                                            const long int kp = j < (long int)solidPhaseOf.size() ? solidPhaseOf[(size_t)j] : -1;
-                                            if( kp < 0 || !( (*phLast)[(size_t)kp] >= 0. && (*phLast)[(size_t)kp] < kVanished ) )
-                                            { onlyTrace = false; break; }
-                                            if( std::find( carrierPhases.begin(), carrierPhases.end(), kp ) == carrierPhases.end() )
-                                                carrierPhases.push_back( kp );
-                                        }
-                                    }
-                                if( onlyTrace && nCarry > 0 )
+                                if( tailCarriers( vanishedOnly, 0., carrierPhases, nCarry, xCarryMax, xSum ) )
                                 {
                                     char rr[96] = "";
                                     if( vanishedOnly ) std::snprintf( rr, sizeof rr, " scope=vanished ratio=%.3f..%.3f", stallWatch->tailRatioMin, stallWatch->tailRatioMax );
@@ -4716,6 +4727,23 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                           && stallWatch->bestComp < stallWatch->refComp * ( 1. - kStallRelProgress ) );
                     if( !firstWindow && !dropped )
                     {
+                        // pa_OptimaTailDryOnly 3: a window that ends with the error (all above 1 % of the largest) on trace
+                        // members of nearly vanished solid solutions is the slow tail of those phases, not a dead end: it goes to the
+                        // tail hold and the stop-point check instead of the retries. DECIDE tailstop why=window.
+                        if( kTailMode == 3 && ( kTailWarm || kTailCold ) && kTailN > 0 && !g_optimaFixAccept
+                            && !stallWatch->dryDone && !stallWatch->vanishedOff )
+                        {
+                            long int nCarry = 0; double xCarryMax = 0., xSum = 0.;
+                            std::vector<long int> carrierPhases;
+                            if( tailCarriers( true, 1e-2, carrierPhases, nCarry, xCarryMax, xSum ) )
+                            {
+                                native_trace_decide( "tailstop it=%ld flat=%ld carriers=%ld xmax=%.3e xsum=%.3e err=%.3e scope=vanished why=window",
+                                                     (long)args.result.iterations, stallWatch->tailRun, nCarry,
+                                                     xCarryMax, xSum, args.E.errorx() );
+                                stallWatch->tailStop = true;
+                                stallWatch->tailPhases = carrierPhases;
+                            }
+                        }
                         stallWatch->stalled = true;
                         return true;   // stop now; folded back to a failure below
                     }
@@ -5073,7 +5101,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                at, result.succeeded ? 1 : 0 );
             dryJ0 = j0; dryJ1 = j1;
         }
-        // pa_OptimaTailDryOnly 2: a warm call stopped on the slow tail of nearly vanished solid solutions is solved on
+        // pa_OptimaTailDryOnly 2 (3: also a cold call): a call stopped on the slow tail of nearly vanished solid solutions is solved on
         // from the stop point with those phases held at the floor, up to three times (each round may find another such
         // phase); the answer is then checked like any other. If a round fails, or a held phase wants to form, the call goes on from the first stop
         // point with no phase held, as if there had been no stop. DECIDE tailpin.
