@@ -4129,9 +4129,10 @@ FORCED_AIA:
 //
 /// Warns once per loaded system about two solid solutions that are copies of one another (same end-member formulas and
 /// standard energies, whatever their mixing parameters). Changes nothing.
-void TMultiBase::CopyDefinitionWarning()
+void TMultiBase::CopyDefinitionWarning( const double* g0 )
 {
-    if( copyDefChecked || pm.FIs < 2 || !pm.A || !pm.G0 ) return;
+    const double* G = g0 ? g0 : pm.G0;
+    if( ( copyDefChecked && !g0 ) || pm.FIs < 2 || !pm.A || !G ) return;
     copyDefChecked = true;
     const long int N = pm.N, FIs = pm.FIs;
     std::vector<long int> st( (size_t)FIs + 1, 0 );
@@ -4139,7 +4140,7 @@ void TMultiBase::CopyDefinitionWarning()
     auto key = [&]( long int k ) {
         std::vector<std::vector<double>> v;
         for( long int j = st[(size_t)k]; j < st[(size_t)k+1]; j++ )
-        {   std::vector<double> f( pm.A + j*N, pm.A + (j+1)*N ); f.push_back( pm.G0[j] ); v.push_back( f ); }
+        {   std::vector<double> f( pm.A + j*N, pm.A + (j+1)*N ); f.push_back( G[j] ); v.push_back( f ); }
         std::sort( v.begin(), v.end() ); return v; };
     auto solid = [&]( long int k ) { return pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS; };
     std::string pairs; long int n = 0;

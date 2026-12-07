@@ -1577,6 +1577,8 @@ protected:
     /// Test to reload thermodynamic data from grid
     void CheckMtparam();
     virtual void init_into_gems3k();
+    /// Warns when two solid solutions of the loaded system are copies of one another.
+    void warn_copy_definitions_at_load();
     /// Warns about single-species phases whose species is coded as a dissolved species.
     void WarnSolidsCodedAqueous();
 

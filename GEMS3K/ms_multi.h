@@ -1655,7 +1655,8 @@ public:
     long int OptimaTwinLabel( bool nativeCall = false );
     /// Warns once per loaded system about two solid solutions that are copies of one another (same end-member formulas and
     /// standard energies): keep both only to model a miscibility gap. Changes nothing.
-    void CopyDefinitionWarning();
+    /// g0: the standard energies to compare; nullptr uses the solver's own values. A call with g0 always checks.
+    void CopyDefinitionWarning( const double* g0 = nullptr );
     std::vector<char> phfTwin;
     std::vector<long int> phfFired;
 
