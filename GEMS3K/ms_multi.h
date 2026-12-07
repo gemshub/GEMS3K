@@ -2219,6 +2219,8 @@ struct ConcLeanScope {
 /// identical. Zero cost when GEMS3K_NATIVE_TRACE_FILE is unset.
 /// In plain words: notes in the trace which optional mechanisms actually fired.
 void native_trace_decide( const char* fmt, ... );
+/// Separator-safe form of a species or phase name for a trace payload (defined in ipm_main.cpp).
+std::string trace_safe_name( std::string s );
 /// True the first time a note is asked for in this thread for this system (first 20 characters of
 /// the system key) and this key; later calls give false, so the caller logs it at debug level.
 /// In plain words: lets a note about a system appear once, not at every step of a process.
