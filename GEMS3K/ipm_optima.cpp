@@ -6339,6 +6339,35 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         };
 
 
+        // pa_OptimaFinishPolish: a finish can leave a small mass-balance error that is then repaired without a new
+        // solve. A short Optima solve from the finished point converges the amounts; its answer is kept only if it
+        // converges. Used where the finish answer is taken as the answer (pa_OptimaFinishFirst and pa_OptimaFinish).
+        auto runFinishPolish = [&]( const char* site )
+        {
+            if( !( pa_p->OptimaFinishPolish > 0 ) || CalculationCancelled() ) return;
+            const long int savedWindow = stallWatch->window;
+            const long int budgetSaved = g_optimaIterBudget;
+            stallWatch->window = 0;
+            stallWatch->reset();
+            stallWatch->timedOut = false;   // set by the solve that the finish repaired
+            if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = 100;   // its own allowance, also after a used-up budget
+            Optima::Solver solverFP;
+            Optima::Options fpOptions = options;
+            fpOptions.maxiters = 100;
+            solverFP.setOptions( fpOptions );
+            Optima::State  fpState  = state;
+            Optima::Result fpResult = timed_solve( solverFP, problem, fpState );
+            optimaIterTotal += fpResult.iterations;
+            const bool fpOk = fpResult.succeeded && !stallWatch->timedOut;
+            native_trace_decide( "finpolish ok=%d it=%ld site=%s", fpOk ? 1 : 0, (long int)fpResult.iterations, site );
+            stallWatch->window = savedWindow;
+            stallWatch->timedOut = false;
+            g_optimaIterBudget = budgetSaved;
+            if( fpOk ) state = fpState;
+            // the solve evaluated other points: put the kept answer back in either case
+            for( long int j = 0; j < L; j++ ) { pm.X[j] = pm.Y[j] = state.x[j]; }
+            for( long int i = 0; i < N; i++ ) pm.U[i] = -state.ye[i];
+        };
         // pa_OptimaFinishFirst: a stalled failed solve first tries the Newton finish on its own end point.
         // The finish keeps its phase set, so its answer is taken only if no phase then wants to form;
         // otherwise the re-solves below run as before.
@@ -6367,6 +6396,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 for( long int j = 0; j < L; j++ ) state.x[j] = pm.X[j];
                 for( long int i = 0; i < N; i++ ) state.ye[i] = -pm.U[i];
                 result.succeeded = true;
+                runFinishPolish( "first" );
             }
             else if( !ok )
                 finishFirstFailed = true;
@@ -6753,34 +6783,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 for( long int j = 0; j < L; j++ ) state.x[j] = pm.X[j];
                 for( long int i = 0; i < N; i++ ) state.ye[i] = -pm.U[i];
                 result.succeeded = true;
-                // pa_OptimaFinishPolish: the finish can leave a small mass-balance error that is then
-                // repaired without a new solve. A short Optima solve from the finished point converges
-                // the amounts; its answer is kept only if it converges.
-                if( pa_p->OptimaFinishPolish > 0 && !CalculationCancelled() )
-                {
-                    const long int savedWindow = stallWatch->window;
-                    const long int budgetSaved = g_optimaIterBudget;
-                    stallWatch->window = 0;
-                    stallWatch->reset();
-                    stallWatch->timedOut = false;   // set by the solve that the finish repaired
-                    if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = 100;   // its own allowance, also after a used-up budget
-                    Optima::Solver solverFP;
-                    Optima::Options fpOptions = options;
-                    fpOptions.maxiters = 100;
-                    solverFP.setOptions( fpOptions );
-                    Optima::State  fpState  = state;
-                    Optima::Result fpResult = timed_solve( solverFP, problem, fpState );
-                    optimaIterTotal += fpResult.iterations;
-                    const bool fpOk = fpResult.succeeded && !stallWatch->timedOut;
-                    native_trace_decide( "finpolish ok=%d it=%ld", fpOk ? 1 : 0, (long int)fpResult.iterations );
-                    stallWatch->window = savedWindow;
-                    stallWatch->timedOut = false;
-                    g_optimaIterBudget = budgetSaved;
-                    if( fpOk ) state = fpState;
-                    // the solve evaluated other points: put the kept answer back in either case
-                    for( long int j = 0; j < L; j++ ) { pm.X[j] = pm.Y[j] = state.x[j]; }
-                    for( long int i = 0; i < N; i++ ) pm.U[i] = -state.ye[i];
-                }
+                runFinishPolish( "finish" );
             }
         }
 
