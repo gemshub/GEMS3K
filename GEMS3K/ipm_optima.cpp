@@ -71,6 +71,8 @@ static Optima::Result timed_solve( S& solver, A&&... args )
     return solver.solve( std::forward<A>( args )... );
 }
 
+thread_local long int g_capPostponed = 0;   // pa_OptimaEarlyCapWait: steps the early cap waited on a falling error in this solve
+thread_local std::vector<double> g_errHist;   // Optima error per step of the current solve (pa_OptimaEarlyCapWait)
 extern thread_local bool g_ipmNoProgFired;   // pa_IpmNoProgress (ipm_main.cpp)
 extern thread_local bool g_optimaCgSeedArmed;   // defined in node.cpp (needed without USE_OPTIMA_SOLVER)
 extern thread_local bool g_optimaTargetWarned;  // defined in node.cpp
@@ -2201,7 +2203,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
         }
     };
     auto preWatch = std::make_shared<PreStallWatch>();
-    preWatch->window     = pa_p->OptimaStallWindow;
+    preWatch->window = optima_stall_window( pa_p, pm.pNP != 0 );
     preWatch->maxSeconds = pa_p->OptimaMaxSeconds;
     preWatch->started    = g_optimaCallStart;
     preWatch->reset();
@@ -4227,7 +4229,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             }
         };
         auto stallWatch = std::make_shared<StallWatch>();
-        stallWatch->window = pa_p->OptimaStallWindow;
+        stallWatch->window = optima_stall_window( pa_p, pm.pNP != 0 );
         stallWatch->maxSeconds = pa_p->OptimaMaxSeconds;
         stallWatch->started = g_optimaCallStart;
         if( pa_p->OptimaDryOut > 0 && HasAqueousPhase() )   // pa_OptimaDryOut
@@ -4300,6 +4302,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // settled. Same gate and threshold as the trend form - the early look's verdict is a
         // stability index computed from the dual, so it is worth what the dual is worth.
         const long int earlyCapN = earlyStabilityAt > 0 ? earlyStabilityAt : 0;
+        // pa_OptimaEarlyCapWait: cold calls only; the warm cap is a short early look and must stay short
+        const long int earlyCapWait = ( pm.pNP == 0 ) ? pa_p->OptimaEarlyCapWait : 0;
+        g_capPostponed = 0;
         auto earlyCap      = std::make_shared<bool>( false );
         // Armed immediately before the primary solve, not here: the compaction probe and the
         // cheap-Hessian attempt copy `options` (and this hook), and a cap firing inside either
@@ -4362,7 +4367,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 [stallWatch, earlyTrendN, kEarlyTrendDropRatio, kEarlyTrendDualSettled,
                  kEarlyTrendMinRate,
                  earlyTrend, earlyTrendArmed, earlyTrendProbeN, earlyTrendSeen,
-                 earlyCapN, earlyCap, earlyCapArmed, earlyStopDwRel,
+                 earlyCapN, earlyCapWait, earlyCap, earlyCapArmed, earlyStopDwRel,
                  aqPhaseIdxTrend, phDec, phMax, phLast, ffFrozenN, ffDivR, ffRisesN, ffCollapseR, frozenCutN, kTailTol, kTailN, kTailMode, kTailWarm, kTailCold, kVanished, solidPhaseOf]
                 ( Optima::ConvergenceCheckArgs const& args ) -> bool
                 {
@@ -4528,7 +4533,23 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     // runs. args.result.iterations is current here (Optima checks convergence
                     // before its budget test). A `>=` latch, so a hook not called at exactly
                     // iteration N cannot turn the field off.
-                    if( *earlyCapArmed
+                    // pa_OptimaEarlyCapWait: flat energy with a falling error is a solve near its end, not a dead end.
+                    // While the error is still falling (below 0.95 of its value 20 steps back) the cap waits, up to
+                    // pa_OptimaEarlyCapWait steps past N, and asks again on the next step.
+                    bool capWait = false;
+                    {
+                        const long int itNow = (long int)args.result.iterations;
+                        if( itNow + 1 < (long int)g_errHist.size() ) { g_errHist.clear(); g_capPostponed = 0; }   // a new solve
+                        if( itNow >= (long int)g_errHist.size() ) g_errHist.resize( itNow + 1, -1. );
+                        g_errHist[itNow] = args.E.error();
+                        if( earlyCapWait > 0 && *earlyCapArmed && itNow >= earlyCapN && itNow < earlyCapN + earlyCapWait
+                            && itNow >= 20 && g_errHist[itNow - 20] > 0. && g_errHist[itNow] < 0.95 * g_errHist[itNow - 20] )
+                        {
+                            capWait = true;
+                            g_capPostponed = itNow - earlyCapN + 1;
+                        }
+                    }
+                    if( !capWait && *earlyCapArmed
                         && (long int)args.result.iterations >= earlyCapN )
                     {
                         *earlyCapArmed = false;   // asked and answered, either way
@@ -5033,9 +5054,13 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         *earlyCapArmed   = false;
         // DECIDE record of which early-stop form fired, when, and at what dual movement.
         if( earlyCapHit )
-            native_trace_decide( "earlystop form=%s fired=1 at=%ld dwrel=%.6e",
+            native_trace_decide( "earlystop form=%s fired=1 at=%ld dwrel=%.6e waited=%ld",  // waited: pa_OptimaEarlyCapWait
                                  ( *earlyCap ? "cap" : "trend" ),
-                                 (long int)result.iterations, *earlyStopDwRel );
+                                 (long int)result.iterations, *earlyStopDwRel, g_capPostponed );
+        else if( g_capPostponed > 0 )
+            // pa_OptimaEarlyCapWait: the cap waited on a falling error and the solve ended without it.
+            native_trace_decide( "earlycapwait at=%ld waited=%ld succeeded=%d",
+                                 earlyCapN, g_capPostponed, (int)result.succeeded );
         else if( earlyCapN > 0 && *earlyStopDwRel >= 0. )
             // The cap reached N and the dual gate refused. Traced, so "did not fire" can be
             // told apart from "never reached".

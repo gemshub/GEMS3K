@@ -270,7 +270,9 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaTpdReseed", 0 , 0, 0, "# pa_OptimaTpdReseed: Optima solver: a solid solution that holds almost nothing but would lower G at another composition is put there and solved once; the lower G is kept; 0 = off { 1 }" },
     { "pa_OptimaExactActivity", 0 , 0, 0, "# pa_OptimaExactActivity: Optima solver: aqueous Hessian columns from the activity model's exact derivatives (Pitzer). 1 = exact where the finite-difference step is small, the model's secant near the floor; 2 = exact everywhere; 0 = finite differences (default 1)" },
     { "pa_OptimaHydDissolve", 0 , 0, 0, "# pa_OptimaHydDissolve: Optima solver: when the water phase is absent but would form, the smallest hydrated solid gives its water to it for one solve; 0 = off { 1 }" },
-    { "pa_OptimaWaterCap", 0 , 0, 0, "# pa_OptimaWaterCap: Optima solver: water outweighed by its solutes is put back once in the phase-selection loop, with no solid holding more than half of it for that solve; 0 = off { 1 }" }
+    { "pa_OptimaWaterCap", 0 , 0, 0, "# pa_OptimaWaterCap: Optima solver: water outweighed by its solutes is put back once in the phase-selection loop, with no solid holding more than half of it for that solve; 0 = off { 1 }" },
+    { "pa_OptimaStallWindowWarm", 0 , 0, 0, "# pa_OptimaStallWindowWarm: Optima solver: a warm call waits at least this many steps before the stall window fires; 0 = as a cold call { 200 }" },
+    { "pa_OptimaEarlyCapWait", 0 , 0, 0, "# pa_OptimaEarlyCapWait: Optima solver: in a cold call the early cap waits up to this many steps while the error still falls; 0 = off { 100 }" }
 };
 
 
@@ -289,7 +291,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 184, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 186, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -666,6 +668,10 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaHydDissolve, pa_p->OptimaHydDissolve, _comment, false  );
     if( pa_p->OptimaWaterCap != pa_p_.OptimaWaterCap )
         prar.writeField(f_pa_OptimaWaterCap, pa_p->OptimaWaterCap, _comment, false  );
+    if( pa_p->OptimaStallWindowWarm != pa_p_.OptimaStallWindowWarm )
+        prar.writeField(f_pa_OptimaStallWindowWarm, pa_p->OptimaStallWindowWarm, _comment, false  );
+    if( pa_p->OptimaEarlyCapWait != pa_p_.OptimaEarlyCapWait )
+        prar.writeField(f_pa_OptimaEarlyCapWait, pa_p->OptimaEarlyCapWait, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1071,7 +1077,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 184, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 186, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1696,6 +1702,10 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaHydDissolve: rddar.readArray("pa_OptimaHydDissolve" , &pa_p->OptimaHydDissolve, 1);
             break;
         case f_pa_OptimaWaterCap: rddar.readArray("pa_OptimaWaterCap" , &pa_p->OptimaWaterCap, 1);
+            break;
+        case f_pa_OptimaStallWindowWarm: rddar.readArray("pa_OptimaStallWindowWarm" , &pa_p->OptimaStallWindowWarm, 1);
+            break;
+        case f_pa_OptimaEarlyCapWait: rddar.readArray("pa_OptimaEarlyCapWait" , &pa_p->OptimaEarlyCapWait, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

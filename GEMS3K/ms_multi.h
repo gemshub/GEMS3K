@@ -605,6 +605,12 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaWaterCap: Optima solver: in the phase-selection loop, water outweighed by its solutes is put back once per call.
     /// During that solve no solid can hold more than half of that water; a free solve follows. 0 = off.
     long int OptimaWaterCap = 1;
+    /// pa_OptimaStallWindowWarm: Optima solver: a warm call waits at least this many steps before the stall window fires.
+    /// A warm call starts near its answer, so a slow stretch there is often about to succeed. 0 = as a cold call, default 200.
+    long int OptimaStallWindowWarm = 200;
+    /// pa_OptimaEarlyCapWait: Optima solver: in a cold call, the early cap (pa_OptimaEarlyStabilityAt) does not stop a solve
+    /// whose error is still falling; it waits up to this many steps and asks again each step. 0 = off, default 100.
+    long int OptimaEarlyCapWait = 100;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -643,6 +649,14 @@ extern thread_local OptimaQuickTryWatch g_optimaQuickTry;   // defined in node.c
 /// not computed yet". Deliberately absurd (+7.777777e6) so it cannot pass for a result.
 /// packDataBr() checks for it, so an answer that was never priced is reported.
 constexpr double kTotalGibbsEnergyUnset = 7777777.;
+
+/// Optima stall window in steps: a warm call waits at least pa_OptimaStallWindowWarm; 0 or less keeps the guard off.
+inline long int optima_stall_window( const BASE_PARAM* pa, bool warm )
+{
+    const long int w = pa->OptimaStallWindow;
+    if( w <= 0 || !warm ) return w;
+    return std::max( w, pa->OptimaStallWindowWarm );
+}
 
 /// Resolves pa_OptimaDimReduce to the pass count the solver attempts: > 0 that count,
 /// otherwise off. The pre-solve runs on a cold Optima leg (pm.pNP == 0) and on a HOP leg.
@@ -2259,7 +2273,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaDryOut, f_pa_OptimaTailStop, f_pa_OptimaTailStopWarm, f_pa_OptimaTailDryOnly, f_pa_OptimaWaterKeep,
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
-    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap
+    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait
 
 } MULTI_DYNAMIC_FIELDS;
 
