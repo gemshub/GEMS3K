@@ -127,7 +127,12 @@ TNode::TNode( const TNode& otherNode )
             if( c.name == "pH" ) multi_ptr()->SetControlCondition_pH( c.target, c.tolerance );
             else if( c.name == "Eh" ) multi_ptr()->SetControlCondition_Eh( c.target, c.tolerance );
             else if( !multi_ptr()->SetControlCondition_logO2( c.target, c.tolerance ) )
-                continue;   // no O2 species in the copy: the condition is not carried over
+            {
+                // no usable O2 species in the copy: the condition is not carried over, and the caller is told
+                node_logger->warn( "Node copy: the logO2 target ({}) is not carried over, because the copy has no usable O2 gas species",
+                                   c.target );
+                continue;
+            }
             const EqControlCondition& fresh = multi_ptr()->GetControlConditions().front();
             c.defaultToleranceFn = fresh.defaultToleranceFn;
             c.fixedGradientFn = fresh.fixedGradientFn;

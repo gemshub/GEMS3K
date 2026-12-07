@@ -6477,6 +6477,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     g_hydDissolveDone = true;
                     // the trial seed is built apart: `state` changes only if the free solve succeeds
                     Optima::State hdState = state;
+                    const bool hdKeptStalled = stallWatch->stalled;
                     for( long int j = 0; j < L; j++ ) hdState.x[j] = pm.X[j];
                     for( long int i = 0; i < N; i++ ) hdState.ye[i] = -pm.U[i];
                     const double lo0 = problem.xlower[hj], hi0 = problem.xupper[hj];
@@ -6516,6 +6517,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         result = hdResult;
                         finishFirstFailed = false;
                     }
+                    else
+                        stallWatch->stalled = hdKeptStalled;   // the incumbent keeps its own stall state
                 }
             }
         }
@@ -8280,7 +8283,7 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         DLLs = snap( pm.DLL, pm.L ), FitVars = snap( pm.FitVar, 5 ), BFs = snap( pm.BF, pm.FIs * pm.N ), BFCs = snap( pm.BFC, pm.N );
     const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
     // a rejected trial also gives back the mass-balance residuals and the sensitivity of the kept answer
-    const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb;
+    const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb, Falp0 = snap( pm.Falp, pm.FI );
     const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
     const double FXs = pm.FX, scf0 = prev_scfact;
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
@@ -8325,6 +8328,7 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         if( pm.BFC && !BFCs.empty() ) std::copy( BFCs.begin(), BFCs.end(), pm.BFC );
         zeroed_floor_amount = zeroed0; phase_floor_parked = parked0; prev_scfact = scf0;
         if( pm.C && !Cs0.empty() ) std::copy( Cs0.begin(), Cs0.end(), pm.C );
+        if( pm.Falp && !Falp0.empty() ) std::copy( Falp0.begin(), Falp0.end(), pm.Falp );
         optima_dndb = dndb0; optima_dndb_rows = dndbRows0; optima_dndb_cols = dndbCols0;
         pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
@@ -8414,7 +8418,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
         DLLs = snap( pm.DLL, pm.L ), FitVars = snap( pm.FitVar, 5 ), BFs = snap( pm.BF, pm.FIs * pm.N ), BFCs = snap( pm.BFC, pm.N );
     const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
     // a rejected trial also gives back the mass-balance residuals and the sensitivity of the kept answer
-    const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb;
+    const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb, Falp0 = snap( pm.Falp, pm.FI );
     const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
     const double FXs = pm.FX, scf0 = prev_scfact;
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
@@ -8463,6 +8467,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
         if( pm.BFC && !BFCs.empty() ) std::copy( BFCs.begin(), BFCs.end(), pm.BFC );
         zeroed_floor_amount = zeroed0; phase_floor_parked = parked0; prev_scfact = scf0;
         if( pm.C && !Cs0.empty() ) std::copy( Cs0.begin(), Cs0.end(), pm.C );
+        if( pm.Falp && !Falp0.empty() ) std::copy( Falp0.begin(), Falp0.end(), pm.Falp );
         optima_dndb = dndb0; optima_dndb_rows = dndbRows0; optima_dndb_cols = dndbCols0;
         pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
