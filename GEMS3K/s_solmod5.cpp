@@ -383,6 +383,58 @@ long int TSIT::IdealProp( double *Zid )
 
 
 /// calculates true ionic strength
+/// The same equations as MixMod(), written on the molalities only; ln a(H2O) = ln x(H2O) = -ln(1 + Mw * sum m).
+template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
+{
+    const long int w = NComp - 1;
+    const double lg_to_ln = 2.302585093;
+    R is( 0. ), mt( 0. );
+    for( long int j = 0; j < w; j++ )
+    {
+        is += 0.5 * z[j] * z[j] * mm[j];
+        mt += mm[j];
+    }
+    for( long int j = 0; j < NComp; j++ )
+        out[j] = R( 0. );
+    out[w] = - log( 1. + 0.0180153 * mt );
+    if( is < 1e-6 )
+        return;   // MixMod() gives zero there
+    const R sqI = sqrt( is );
+    const R lgI = log( is ) / lg_to_ln;
+    std::vector<R> sumSIT( (size_t)NComp, R( 0. ) );
+    for( long int ip = 0; ip < NPar; ip++ )
+    {
+        const long int i1 = aIPx[ip*MaxOrd];
+        const long int i2 = aIPx[ip*MaxOrd+1];
+        if( i1 == i2 )
+            continue;
+        const R eps = E0[i1][i2] + E1[i1][i2] * lgI;
+        sumSIT[(size_t)i1] += eps * mm[i2];
+        sumSIT[(size_t)i2] += eps * mm[i1];
+    }
+    for( long int j = 0; j < w; j++ )
+    {
+        R lgGam = sumSIT[(size_t)j];
+        if( noZero( z[j] ) )
+            lgGam += ( - A * z[j] * z[j] * sqI ) / ( 1. + 1.5 * sqI );
+        out[j] = lgGam * lg_to_ln;
+    }
+}
+
+long int TSIT::MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    return gems3k::molality_directional_derivatives( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                                     m, NComp, D, nDir, Out );
+}
+
+long int TSIT::MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                std::vector<double>& Out )
+{
+    return gems3k::molality_secants( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                     m, NComp, D, h, nDir, Out );
+}
+
+
 double TSIT::IonicStrength()
 {
     double Is = 0.;

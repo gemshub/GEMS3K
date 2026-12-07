@@ -485,6 +485,66 @@ long int THelgeson::IdealProp( double *Zid )
 }
 
 
+/// The same equations as MixMod(), written on the molalities only: x(H2O) = 1 / (1 + Mw * sum m).
+template<class R> void THelgeson::lnGammaFromMolalitiesT( const R* mm, R* out ) const
+{
+    const long int w = NComp - 1;
+    const double lg_to_ln = 2.302585093;
+    const double Nw = 1000./18.01528;
+    R is( 0. ), mt( 0. );
+    for( long int j = 0; j < w; j++ )
+    {
+        is += 0.5 * z[j] * z[j] * mm[j];
+        mt += mm[j];
+    }
+    const R xw = 1. / ( 1. + 0.0180153 * mt );
+    R Lgam = log( xw ) / lg_to_ln;
+    if( Lgam < -0.7 )
+        Lgam = R( -0.7 );   // the truncation of MixMod(): no slope
+    const R sqI = sqrt( is );
+    for( long int j = 0; j < w; j++ )
+    {
+        R lgGam( 0. );
+        if( noZero( z[j] ) )
+            lgGam = ( - A * z[j] * z[j] * sqI ) / ( 1. + B * ao * sqI ) + bgam * is;
+        else if( flagNeut == 1 )
+            lgGam = bgam * is;
+        out[j] = ( lgGam + Lgam ) * lg_to_ln;
+    }
+    // the solvent entry is ln a(H2O)
+    if( flagH2O == 1 )
+    {
+        const R Lam = 1. + ( ao * B ) * sqI;
+        const R sig = 3. / ( pow( ao, 3. ) * pow( B, 3. ) * pow( is, 1.5 ) ) * ( Lam - 1. / Lam - 2. * log( Lam ) );
+        R Phit( 0. );
+        for( long int k = 0; k < w; k++ )
+        {
+            R t = ( z[k] * z[k] * A * sqI * sig ) / 3. + Lgam / ( 0.0180153 * mt );
+            if( !( approximatelyZero( z[k] ) && flagNeut == 0 ) )
+                t -= bgam * is / 2.;
+            Phit -= log( 10. ) * mm[k] * t;
+        }
+        out[w] = - Phit / Nw;
+    }
+    else
+        out[w] = log( xw );
+}
+
+long int THelgeson::MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir,
+                                                    std::vector<double>& Out )
+{
+    return gems3k::molality_directional_derivatives( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                                     m, NComp, D, nDir, Out );
+}
+
+long int THelgeson::MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                     std::vector<double>& Out )
+{
+    return gems3k::molality_secants( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                     m, NComp, D, h, nDir, Out );
+}
+
+
 /// calculates true ionic strength
 long int THelgeson::IonicStrength()
 {
@@ -1071,6 +1131,59 @@ long int TDavies::IdealProp( double *Zid )
 	Zid[5] = Aid;
 	Zid[6] = Uid;
 	return 0;
+}
+
+
+/// The same equations as MixMod(), written on the molalities only: x(H2O) = 1 / (1 + Mw * sum m).
+template<class R> void TDavies::lnGammaFromMolalitiesT( const R* mm, R* out ) const
+{
+    const long int w = NComp - 1;
+    const double lg_to_ln = 2.302585093;
+    const double Nw = 1000./18.01528;
+    R is( 0. ), mt( 0. ), zt( 0. );
+    for( long int j = 0; j < w; j++ )
+    {
+        is += 0.5 * z[j] * z[j] * mm[j];
+        mt += mm[j];
+        zt += z[j] * z[j] * mm[j];
+    }
+    const R lnxw = - log( 1. + 0.0180153 * mt );
+    R Lgam = lnxw / lg_to_ln;
+    if( Lgam < -0.7 )
+        Lgam = R( -0.7 );   // the truncation of MixMod(): no slope
+    const R sqI = sqrt( is );
+    for( long int j = 0; j < w; j++ )
+    {
+        R lgGam( 0. );
+        if( noZero( z[j] ) )
+            lgGam = ( - A * z[j] * z[j] ) * ( sqI / ( 1. + sqI ) - 0.3 * is );
+        out[j] = ( flagMol == 0 ? lgGam + Lgam : lgGam ) * lg_to_ln;
+    }
+    // the solvent entry is ln a(H2O)
+    if( flagH2O == 1 )
+    {
+        const R sig = 3. / sqI * ( 1. + sqI - 1. / ( 1. + sqI ) - 2. * log( 1. + sqI ) );
+        const R zz = zt / mt;
+        R lgaw = ( 1. / Nw ) * ( - mt / log( 10. ) + 2. / 3. * A * sqI * sig - 2. * ( -0.3 / zz ) * A * is * is );
+        if( flagMol == 0 )
+            lgaw += mt / Nw / log( 10. ) + lnxw / log( 10. );
+        out[w] = lgaw * lg_to_ln;
+    }
+    else
+        out[w] = lnxw;
+}
+
+long int TDavies::MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    return gems3k::molality_directional_derivatives( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                                     m, NComp, D, nDir, Out );
+}
+
+long int TDavies::MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                   std::vector<double>& Out )
+{
+    return gems3k::molality_secants( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                     m, NComp, D, h, nDir, Out );
 }
 
 

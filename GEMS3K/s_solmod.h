@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 #include <array>
+#include <algorithm>
 //#include <spdlog/spdlog.h>
 #include "m_const_base.h"
 #include "v_detail.h"
@@ -139,6 +140,90 @@ struct SolutionData {
 };
 
 
+namespace gems3k {
+
+/// Exact directional derivatives in molality space for a model whose activity terms are written as a template
+/// f( const R* m, R* out ) on the number type. m[0..n-2] are the solute molalities; D as in
+/// TSolMod::MolalityDirectionalDerivatives().
+template<class F> long int molality_directional_derivatives( F f, const double* m, long int n, const std::vector<double>& D,
+                                                             long int nDir, std::vector<double>& Out )
+{
+    const long int nd = Dual8::size();
+    if( nDir < 0 || (long int)D.size() < nDir*n || n < 2 )
+        return -1;
+    Out.assign( (size_t)( n*nDir ), 0. );
+    std::vector<Dual8> mm( (size_t)n ), lnG( (size_t)n );
+    // Each pass gives up to nd directions
+    for( long int k0 = 0; k0 < nDir; k0 += nd )
+    {
+        const long int kn = std::min( nd, nDir - k0 );
+        mm[(size_t)( n - 1 )] = Dual8( m[n-1] );   // the solvent entry is not a direction
+        for( long int j = 0; j < n - 1; j++ )
+        {
+            mm[(size_t)j] = Dual8( m[j] );
+            for( long int k = 0; k < kn; k++ )
+                mm[(size_t)j].d[(size_t)k] = D[(size_t)( ( k0 + k )*n + j )];
+        }
+        f( mm.data(), lnG.data() );
+        for( long int a = 0; a < n; a++ )
+            for( long int k = 0; k < kn; k++ )
+                Out[(size_t)( a*nDir + k0 + k )] = lnG[(size_t)a].d[(size_t)k];
+    }
+    return 0;
+}
+
+/// Secants in molality space from plain evaluations of the same template: (f(m + h_k D_k) - f(m)) / h_k
+template<class F> long int molality_secants( F f, const double* m, long int n, const std::vector<double>& D,
+                                             const std::vector<double>& h, long int nDir, std::vector<double>& Out )
+{
+    if( nDir < 0 || (long int)D.size() < nDir*n || (long int)h.size() < nDir || n < 2 )
+        return -1;
+    Out.assign( (size_t)( n*nDir ), 0. );
+    std::vector<double> m0( m, m + n ), m1( (size_t)n ), f0( (size_t)n ), f1( (size_t)n );
+    f( m0.data(), f0.data() );
+    for( long int k = 0; k < nDir; k++ )
+    {
+        const double hk = h[(size_t)k];
+        if( !( hk > 0. ) )
+            return -1;
+        for( long int j = 0; j < n - 1; j++ )
+            m1[(size_t)j] = m0[(size_t)j] + hk * D[(size_t)( k*n + j )];
+        m1[(size_t)( n - 1 )] = m0[(size_t)( n - 1 )];
+        f( m1.data(), f1.data() );
+        for( long int a = 0; a < n; a++ )
+            Out[(size_t)( a*nDir + k )] = ( f1[(size_t)a] - f0[(size_t)a] ) / hk;
+    }
+    return 0;
+}
+
+/// Exact directional derivatives in mole-fraction space for a model written as a template f( const R* x, R* lnG )
+template<class F> long int mole_fraction_directional_derivatives( F f, const double* x, long int n, const std::vector<double>& D,
+                                                                  long int nDir, std::vector<double>& Out )
+{
+    const long int nd = Dual8::size();
+    if( nDir < 0 || (long int)D.size() < nDir*n || n < 1 )
+        return -1;
+    Out.assign( (size_t)( n*nDir ), 0. );
+    std::vector<Dual8> xx( (size_t)n ), lnG( (size_t)n );
+    for( long int k0 = 0; k0 < nDir; k0 += nd )
+    {
+        const long int kn = std::min( nd, nDir - k0 );
+        for( long int j = 0; j < n; j++ )
+        {
+            xx[(size_t)j] = Dual8( x[j] );
+            for( long int k = 0; k < kn; k++ )
+                xx[(size_t)j].d[(size_t)k] = D[(size_t)( ( k0 + k )*n + j )];
+        }
+        f( xx.data(), lnG.data() );
+        for( long int a = 0; a < n; a++ )
+            for( long int k = 0; k < kn; k++ )
+                Out[(size_t)( a*nDir + k0 + k )] = lnG[(size_t)a].d[(size_t)k];
+    }
+    return 0;
+}
+
+}  // namespace gems3k
+
 class TSolMod
 {
 	protected:
@@ -206,6 +291,33 @@ class TSolMod
         double **y;       ///< table of moiety site fractions [NSub][NMoi]
         double ***mn;     ///< array of end member moiety-site multiplicity numbers [NComp][NSub][NMoi]
         double *mns;      ///< array of total site multiplicities [NSub]
+        /// The configurational terms of IdealMixing() from the mole fractions alone, for a number type R
+        template<class R> void IdealMixingT( const R* xx, R* conf ) const
+        {
+            for( long int j = 0; j < NComp; j++ )
+                conf[j] = R( 0. );
+            if( !NSub || !NMoi )
+                return;
+            std::vector<R> ys( (size_t)( NSub*NMoi ), R( 0. ) );
+            for( long int s = 0; s < NSub; s++ )
+                for( long int m = 0; m < NMoi; m++ )
+                {
+                    R sum( 0. );
+                    for( long int j = 0; j < NComp; j++ )
+                        sum += mn[j][s][m] * xx[j];
+                    ys[(size_t)( s*NMoi + m )] = sum / mns[s];
+                }
+            for( long int j = 0; j < NComp; j++ )
+            {
+                R lnacon( 0. );
+                for( long int s = 0; s < NSub; s++ )
+                    for( long int m = 0; m < NMoi; m++ )
+                        if( noZero( mn[j][s][m] ) && ys[(size_t)( s*NMoi + m )] > 1e-32 )
+                            lnacon += mn[j][s][m] * log( ys[(size_t)( s*NMoi + m )] / mn[j][s][m] * mns[s] );
+                if( xx[j] > 1e-32 )
+                    conf[j] = lnacon - log( xx[j] );
+            }
+        }
    double **fjs;     ///< array of site activity coefficients [NComp][NSub]
    double *aSitFj; ///< new: pointer to return table of site activity coefficients NComp x NSub
 
@@ -278,6 +390,15 @@ class TSolMod
             return -1;
         }
 
+        /// Exact directional derivatives of lnGamma in mole-fraction space, for solid and liquid solutions.
+        /// D[k*NComp+l] = dx_l for direction k; Out[a*nDir+k] is the change of lnGamma_a along direction k.
+        /// Returns 0 on success; a model without this function returns -1.
+        virtual long int MoleFractionDirectionalDerivatives( const std::vector<double>& /*D*/, long int /*nDir*/,
+                                                             std::vector<double>& /*Out*/ )
+        {
+            return -1;
+        }
+
         /// Secants of the activity terms in molality space: Out[a*nDir+k] = (f_a(m + h_k D_k) - f_a(m)) / h_k,
         /// with f = lnGamma, and ln a(solvent) for the solvent. D as in MolalityDirectionalDerivatives().
         /// Returns 0 on success; a model without this function returns -1.
@@ -334,8 +455,13 @@ class TSolMod
 class TIdeal: public TSolMod
 {
             private:
+        /// lnGamma from the mole fractions alone, for a number type R (double or gems3k::Dual8)
+        template<class R> void lnGammaFromMoleFractionsT( const R* xx, R* out ) const;
 
             public:
+
+        /// Exact directional derivatives of lnGamma in mole-fraction space
+        long int MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
 
                     /// Constructor
                     TIdeal( SolutionData *sd );
@@ -993,6 +1119,8 @@ class TSTPcalc: public TSolMod
 class TVanLaar: public TSolMod
 {
 	private:
+        /// lnGamma from the mole fractions alone, for a number type R (double or gems3k::Dual8)
+        template<class R> void lnGammaFromMoleFractionsT( const R* xx, R* out ) const;
 		double *Wu;
 		double *Ws;
 		double *Wv;
@@ -1004,6 +1132,9 @@ class TVanLaar: public TSolMod
 		void free_internal();
 
 	public:
+
+        /// Exact directional derivatives of lnGamma in mole-fraction space
+        long int MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
 
         /// Constructor
                 TVanLaar( SolutionData *sd );
@@ -1034,6 +1165,8 @@ class TVanLaar: public TSolMod
 class TRegular: public TSolMod
 {
 	private:
+        /// lnGamma from the mole fractions alone, for a number type R (double or gems3k::Dual8)
+        template<class R> void lnGammaFromMoleFractionsT( const R* xx, R* out ) const;
 		double *Wu;
 		double *Ws;
 		double *Wv;
@@ -1043,6 +1176,9 @@ class TRegular: public TSolMod
 		void free_internal();
 
 	public:
+
+        /// Exact directional derivatives of lnGamma in mole-fraction space
+        long int MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
 
         /// Constructor
                 TRegular( SolutionData *sd );
@@ -1073,6 +1209,8 @@ class TRegular: public TSolMod
 class TRedlichKister: public TSolMod
 {
 	private:
+        /// lnGamma from the mole fractions alone, for a number type R (double or gems3k::Dual8)
+        template<class R> void lnGammaFromMoleFractionsT( const R* xx, R* out ) const;
 		double (*Lu)[4];
 		double (*Ls)[4];
 		double (*Lcp)[4];
@@ -1083,6 +1221,9 @@ class TRedlichKister: public TSolMod
 		void free_internal();
 
 	public:
+
+        /// Exact directional derivatives of lnGamma in mole-fraction space
+        long int MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
 
         /// Constructor
                 TRedlichKister( SolutionData *sd );
@@ -1196,6 +1337,8 @@ class TWilson: public TSolMod
 class TBerman: public TSolMod
 {
         private:
+        /// lnGamma (configurational, reciprocal and excess parts) from the mole fractions alone, for a number type R
+        template<class R> void lnGammaFromMoleFractionsT( const R* xx, R* out ) const;
                 long int NrcR;   ///< max. possible number of reciprocal reactions (allocated)
                 long int Nrc;    ///< number of reciprocal reactions (actual)
                 long int *NmoS;  ///< number of different moieties (in end members) on each sublattice
@@ -1246,6 +1389,9 @@ class TBerman: public TSolMod
                 long int ReciprocalPart();   ///< Calculation of reciprocal contributions to activity coefficients
 
         public:
+
+        /// Exact directional derivatives of lnGamma in mole-fraction space
+        long int MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
 
                 /// Constructor
                 TBerman( SolutionData *sd, double *G0 );
@@ -1440,10 +1586,18 @@ class TSIT: public TSolMod
 
         // internal functions
 		double IonicStrength();
+        /// lnGamma of the solutes and ln a(H2O) from the molalities alone, for a number type R (double or gems3k::Dual8)
+        template<class R> void lnGammaFromMolalitiesT( const R* mm, R* out ) const;
 		void alloc_internal();
 		void free_internal();
 
 	public:
+
+        /// Exact directional derivatives of lnGamma (and ln a(H2O)) in molality space
+        long int MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
+        /// Secants of lnGamma (and ln a(H2O)) in molality space, from plain evaluations of the model
+        long int MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                  std::vector<double>& Out );
 
         /// Constructor
                 TSIT( SolutionData *sd, double *arM, double *arZ, double *dW, double *eW );
@@ -2002,8 +2156,16 @@ class THelgeson: public TSolMod
 		long int GShok2( double T, double P, double D, double beta,
 				double alpha, double daldT, double &g, double &dgdP,
 				double &dgdT, double &d2gdT2 );
+        /// lnGamma of the solutes and ln a(H2O) from the molalities alone, for a number type R (double or gems3k::Dual8)
+        template<class R> void lnGammaFromMolalitiesT( const R* mm, R* out ) const;
 
 	public:
+
+        /// Exact directional derivatives of lnGamma (and ln a(H2O)) in molality space
+        long int MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
+        /// Secants of lnGamma (and ln a(H2O)) in molality space, from plain evaluations of the model
+        long int MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                  std::vector<double>& Out );
 
         /// Constructor
                 THelgeson( SolutionData *sd, double *arM, double *arZ, double *dW, double *eW );
@@ -2061,8 +2223,16 @@ class TDavies: public TSolMod
 		void alloc_internal();
 		void free_internal();
 		long int IonicStrength();
+        /// lnGamma of the solutes and ln a(H2O) from the molalities alone, for a number type R (double or gems3k::Dual8)
+        template<class R> void lnGammaFromMolalitiesT( const R* mm, R* out ) const;
 
 	public:
+
+        /// Exact directional derivatives of lnGamma (and ln a(H2O)) in molality space
+        long int MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
+        /// Secants of lnGamma (and ln a(H2O)) in molality space, from plain evaluations of the model
+        long int MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                  std::vector<double>& Out );
 
         /// Constructor
                 TDavies( SolutionData *sd, double *arM, double *arZ, double *dW, double *eW );
@@ -2490,10 +2660,15 @@ class TSubregular: public TSolMod
 class TGuggenheim: public TSolMod
 {
 	private:
+        /// lnGamma from the mole fractions alone, for a number type R (double or gems3k::Dual8)
+        template<class R> void lnGammaFromMoleFractionsT( const R* xx, R* out ) const;
 
 		double a0, a1, a2;
 
 	public:
+
+        /// Exact directional derivatives of lnGamma in mole-fraction space
+        long int MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
 
         /// Constructor
                 TGuggenheim( SolutionData *sd );

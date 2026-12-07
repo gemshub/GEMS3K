@@ -853,7 +853,10 @@ bool TMultiBase::AqueousExactColumnsApply( long int& jb, long int& je )
 {
     if( !pm.LO || pm.FIs < 1 || pm.PHC[0] != PH_AQUEL || !phSolMod || !phSolMod[0] )
         return false;
-    if( pm.sMod[0][SPHAS_TYP] != SM_AQPITZ || pm.sMod[0][SGM_MODE] != SM_STNGAM )
+    // The aqueous models that have exact derivatives: Pitzer, SIT, and the Helgeson and Davies Debye-Hueckel models
+    const char aqModel = pm.sMod[0][SPHAS_TYP];
+    if( ( aqModel != SM_AQPITZ && aqModel != SM_AQSIT && aqModel != SM_AQDHH && aqModel != SM_AQDAV )
+        || pm.sMod[0][SGM_MODE] != SM_STNGAM )
         return false;
     if( !optima_disable_smoothing )
         return false;
@@ -917,6 +920,10 @@ bool TMultiBase::AqueousExactColumns( const std::vector<long int>& cols, std::ve
     }
     if( phSolMod[0]->MolalityDirectionalDerivatives( D, nc, G ) != 0 || (long int)G.size() != n*nc )
         return false;
+    // Every aqueous model except Pitzer adds the non-log term 1 - x_w to the solute potentials and
+    // t + 1 - 1/(1 - t) to the solvent's (PrimalChemicalPotentials())
+    const bool asym = pm.sMod[0][SPHAS_TYP] != SM_AQPITZ;
+    const double XFt = pm.XF[0], xw = pm.XFA[0] / XFt;
 
     const double thr = std::min( pm.DcMinM, pm.lowPosNum );
     B.assign( (size_t)( n*nc ), 0. );
@@ -933,6 +940,11 @@ bool TMultiBase::AqueousExactColumns( const std::vector<long int>& cols, std::ve
             {
                 if( ci == r ) d += 1. / pm.X[j];
                 if( ci == w ) d -= 1. / Xw;
+            }
+            if( asym )
+            {   // slope of the non-log term t = 1 - x_w: dx_w/dX_i = (delta_iw - x_w) / XF
+                const double dxw = ( ( ci == w ? 1. : 0. ) - xw ) / XFt;
+                d += ( r != w ) ? -dxw : ( -1. + 1. / ( xw * xw ) ) * dxw;
             }
             B[(size_t)( r*nc + c )] = d;
         }
@@ -959,6 +971,10 @@ bool TMultiBase::AqueousSecantColumns( const std::vector<long int>& cols, const 
     }
     if( phSolMod[0]->MolalitySecants( D, h, nc, G ) != 0 || (long int)G.size() != n*nc )
         return false;
+    // the non-log term of the models other than Pitzer, over the same step (see AqueousExactColumns())
+    const bool asym = pm.sMod[0][SPHAS_TYP] != SM_AQPITZ;
+    const double XFt = pm.XF[0], xw0 = pm.XFA[0] / XFt;
+    auto tW = []( double x ) { return ( 1. - x ) + 1. - 1. / x; };
     const double thr = std::min( pm.DcMinM, pm.lowPosNum );
     B.assign( (size_t)( n*nc ), 0. );
     for( long int r = 0; r < n; r++ )
@@ -969,10 +985,76 @@ bool TMultiBase::AqueousSecantColumns( const std::vector<long int>& cols, const 
         for( long int c = 0; c < nc; c++ )
         {
             double d = G[(size_t)( r*nc + c )];
+            if( asym )
+            {   // a solute step: x_w = X_w / (XF + h)
+                const double hc = h[(size_t)c], xw1 = pm.XFA[0] / ( XFt + hc );
+                d += ( r != w ) ? ( xw0 - xw1 ) / hc : ( tW( xw1 ) - tW( xw0 ) ) / hc;
+            }
             if( cols[(size_t)c] == j )
                 d += std::log1p( h[(size_t)c] / pm.X[j] ) / h[(size_t)c];
             B[(size_t)( r*nc + c )] = d;
         }
+    }
+    return true;
+}
+
+// A solid or liquid solution whose model gives exact derivatives in mole-fraction space; sets its species range [jb, je)
+bool TMultiBase::SolutionExactColumnsApply( long int k, long int& jb, long int& je )
+{
+    if( k < 0 || k >= pm.FIs || !phSolMod || !phSolMod[k] || !optima_disable_smoothing )
+        return false;
+    const char ph = pm.PHC[k];
+    if( ph != PH_SINCOND && ph != PH_SINDIS && ph != PH_LIQUID && ph != PH_SIMELT && ph != PH_HCARBL )
+        return false;
+    const char typ = pm.sMod[k][SPHAS_TYP];
+    // Berman phases keep the finite differences: their exact columns take a slower path on CASH systems
+    if( ( typ != SM_IDEAL && typ != SM_REDKIS && typ != SM_GUGGENM && typ != SM_REGULAR && typ != SM_VANLAAR )
+        || pm.sMod[k][SGM_MODE] != SM_STNGAM )
+        return false;
+    jb = 0;
+    for( long int kk = 0; kk < k; kk++ )
+        jb += pm.L1[kk];
+    je = jb + pm.L1[k];
+    if( pm.L1[k] < 2 || je > pm.L )
+        return false;
+    // The model and the potentials were computed for this phase (CalculateActivityCoefficients(), PrimalChemicalPotentials())
+    if( !( pm.XF[k] > pm.DSM ) )
+        return false;
+    for( long int j = jb; j < je; j++ )
+        if( pm.DCCW[j] != DC_SYMMETRIC )
+            return false;
+    return true;
+}
+
+// Columns of F over the amounts of a solution phase: F_j = G_j + ln X_j - ln X_F + lnGamma_j(x), x = X / X_F.
+// dF_j/dX_i = delta_ij / X_j - 1 / X_F + sum_l dlnGamma_j/dx_l (delta_li - x_l) / X_F.
+bool TMultiBase::SolutionExactColumns( long int k, const std::vector<long int>& cols, std::vector<double>& B,
+                                       long int& jb, long int& je )
+{
+    if( !SolutionExactColumnsApply( k, jb, je ) )
+        return false;
+    const long int n = je - jb, nc = (long int)cols.size();
+    const double XF = pm.XF[k];
+    std::vector<double> D( (size_t)( nc*n ), 0. ), G;
+    for( long int c = 0; c < nc; c++ )
+    {
+        const long int ci = cols[(size_t)c] - jb;
+        if( ci < 0 || ci >= n )
+            return false;
+        for( long int l = 0; l < n; l++ )
+            D[(size_t)( c*n + l )] = ( ( l == ci ? 1. : 0. ) - pm.X[jb+l] / XF ) / XF;
+    }
+    if( phSolMod[k]->MoleFractionDirectionalDerivatives( D, nc, G ) != 0 || (long int)G.size() != n*nc )
+        return false;
+    const double thr = std::min( pm.DcMinM, pm.lowPosNum );
+    B.assign( (size_t)( n*nc ), 0. );
+    for( long int r = 0; r < n; r++ )
+    {
+        const long int j = jb + r;
+        if( pm.X[j] < thr )
+            continue;   // F[j] is not computed for this species: its row stays zero
+        for( long int c = 0; c < nc; c++ )
+            B[(size_t)( r*nc + c )] = G[(size_t)( r*nc + c )] + ( cols[(size_t)c] == j ? 1. / pm.X[j] : 0. ) - 1. / XF;
     }
     return true;
 }
@@ -3788,6 +3870,55 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             if( kAdMode == 1 || kAdMode == 6 ) g_exactActivity.secant += (long int)secCols.size();
                         }
                     }
+                    // Solid and liquid solutions with exact mole-fraction derivatives (same column rule as above)
+                    std::vector<long int> ssPhaseOf( (size_t)L, -1 ), ssColOf( (size_t)L, -1 );
+                    std::vector<std::vector<long int>> ssCols( (size_t)pm.FIs );
+                    std::vector<std::vector<double>> ssB( (size_t)pm.FIs );
+                    std::vector<long int> ssJb( (size_t)pm.FIs, 0 ), ssJe( (size_t)pm.FIs, 0 );
+                    bool ssAny = false;
+                    if( !skipFD && kAdMode > 0 && kAdMode != 5 )
+                    {
+                        std::vector<char> ssOk( (size_t)pm.FIs, 0 );
+                        for( long int k = 0, j0 = 0; k < pm.FIs; j0 += pm.L1[k], k++ )
+                        {
+                            long int jb = 0, je = 0;
+                            ssOk[(size_t)k] = SolutionExactColumnsApply( k, jb, je ) ? 1 : 0;
+                            for( long int j = j0; j < j0 + pm.L1[k] && j < L; j++ )
+                                ssPhaseOf[(size_t)j] = k;
+                        }
+                        for( Optima::Index bk = 0; bk < opts.ibasicvars.size(); bk++ )
+                        {
+                            const long int i = (long int)opts.ibasicvars[bk];
+                            if( i >= L || i >= pm.Ls ) continue;
+                            const long int k = ssPhaseOf[(size_t)i];
+                            if( k < 0 || !ssOk[(size_t)k] || ssColOf[(size_t)i] >= 0 ) continue;
+                            const double hRel = std::fabs( pm.X[i] ) * 1e-7;
+                            double hCol = std::max( hRel, dcFloor * 10. );
+                            if( kFloorCurvature == 2 )
+                                hCol = std::max( hCol, pm.XF[k] * 1e-7 );
+                            const bool relStep = hCol <= hRel * ( 1. + 1e-12 );
+                            if( pm.X[i] >= adThr && ( relStep || kAdMode == 3 ) )
+                            {
+                                ssColOf[(size_t)i] = (long int)ssCols[(size_t)k].size();
+                                ssCols[(size_t)k].push_back( i );
+                            }
+                        }
+                        for( long int k = 0; k < pm.FIs; k++ )
+                            if( !ssCols[(size_t)k].empty() )
+                            {
+                                if( SolutionExactColumns( k, ssCols[(size_t)k], ssB[(size_t)k], ssJb[(size_t)k], ssJe[(size_t)k] ) )
+                                {
+                                    ssAny = true;
+                                    if( kAdMode != 2 ) g_exactActivity.exact += (long int)ssCols[(size_t)k].size();
+                                }
+                                else
+                                {
+                                    for( long int i : ssCols[(size_t)k] ) ssColOf[(size_t)i] = -1;
+                                    ssCols[(size_t)k].clear();
+                                }
+                            }
+                    }
+                    double ssMaxRel = 0.; long int ssWorstCol = -1, ssWorstRow = -1; double ssWFd = 0., ssWAd = 0.;
                     double adMaxRel = 0.; long int adWorstCol = -1, adWorstRow = -1;
                     double adWFd = 0., adWAd = 0., adWH = 0., adWCmax = 0.;
                     std::vector<double> Fbase( L );
@@ -3832,6 +3963,16 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
                             for( long int r = 0; r < n; r++ )
                                 res.fxx(adJb+r,i) = adB[(size_t)( r*adNc + adC )];
+                            continue;
+                        }
+                        const long int ssK = ( ssAny && i < L && ssColOf[(size_t)i] >= 0 ) ? ssPhaseOf[(size_t)i] : -1;
+                        if( ssK >= 0 && ( useMode1 || kAdMode == 3 ) )
+                        {
+                            const long int n = ssJe[(size_t)ssK] - ssJb[(size_t)ssK], nc = (long int)ssCols[(size_t)ssK].size();
+                            const long int c = ssColOf[(size_t)i];
+                            for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
+                            for( long int r = 0; r < n; r++ )
+                                res.fxx(ssJb[(size_t)ssK]+r,i) = ssB[(size_t)ssK][(size_t)( r*nc + c )];
                             continue;
                         }
                         const long int secC = ( i < L ) ? secColOf[(size_t)i] : -1;
@@ -3890,6 +4031,21 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                     adWFd = fd; adWAd = adB[(size_t)( r*adNc + adC )]; adWH = h; adWCmax = cmax; }
                             }
                         }
+                        if( ssK >= 0 && kAdMode == 2 )
+                        {   // check mode: compare with the exact solution-phase column
+                            const long int jb = ssJb[(size_t)ssK], n = ssJe[(size_t)ssK] - jb, nc = (long int)ssCols[(size_t)ssK].size();
+                            const long int c = ssColOf[(size_t)i];
+                            double cmax = 0.;
+                            for( long int r = 0; r < n; r++ ) cmax = std::max( cmax, std::fabs( res.fxx(jb+r,i) ) );
+                            for( long int r = 0; r < n; r++ )
+                            {
+                                double fd = res.fxx(jb+r,i);
+                                if( jb + r == i && Xi > 0. ) fd += 1.0 / Xi - std::log1p( h / Xi ) / h;
+                                const double ex = ssB[(size_t)ssK][(size_t)( r*nc + c )];
+                                const double rel = std::fabs( fd - ex ) / std::max( cmax, 1e-300 );
+                                if( rel > ssMaxRel ) { ssMaxRel = rel; ssWorstCol = i; ssWorstRow = jb + r; ssWFd = fd; ssWAd = ex; }
+                            }
+                        }
                         // The difference over h gives ln(1 + h/X)/h for the ln X term, too small when h is
                         // not small next to X (near the floor); put the exact 1/X back (pa_OptimaFloorCurvature).
                         if( kFloorCurvature && i < pm.Ls && Xi > 0. )
@@ -3904,6 +4060,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     }
                     if( ( kAdMode == 5 || kAdMode == 6 ) && !secCols.empty() )
                         fprintf( stderr, "SECCHECK maxrel=%.3e ncols=%zu\n", secMaxRel, secCols.size() );
+                    if( ssAny && kAdMode == 2 )
+                        fprintf( stderr, "SSCHECK maxrel=%.3e col=%ld row=%ld fd=%.9e ex=%.9e\n", ssMaxRel, ssWorstCol, ssWorstRow, ssWFd, ssWAd );
                     if( adOk && kAdMode == 2 )
                         fprintf( stderr, "ADCHECK maxrel=%.3e col=%ld row=%ld fd=%.9e ad=%.9e h=%.3e Xcol=%.6e Xrow=%.6e cmax=%.3e\n",
                                  adMaxRel, adWorstCol, adWorstRow, adWFd, adWAd, adWH,

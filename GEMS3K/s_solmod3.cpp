@@ -3716,3 +3716,248 @@ double TMBWmod::Hmix() {
 //--------------------- End of s_solmod3.cpp ----------------------------------------
 
 
+// ---- Exact derivatives in mole-fraction space (MixMod()'s equations written as templates) ----
+
+template<class R> void TIdeal::lnGammaFromMoleFractionsT( const R* xx, R* out ) const
+{
+    IdealMixingT( xx, out );
+}
+
+long int TIdeal::MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    return gems3k::mole_fraction_directional_derivatives( [this]( const auto* xx, auto* out ) { lnGammaFromMoleFractionsT( xx, out ); },
+                                                          x, NComp, D, nDir, Out );
+}
+
+template<class R> void TGuggenheim::lnGammaFromMoleFractionsT( const R* xx, R* out ) const
+{
+    const R X1 = xx[0], X2 = xx[1];
+    out[0] = X2*X2*( a0 + a1*(3.*X1-X2) + a2*(X1-X2)*(5.*X1-X2) );
+    out[1] = X1*X1*( a0 - a1*(3.*X2-X1) + a2*(X2-X1)*(5.*X2-X1) );
+}
+
+long int TGuggenheim::MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    if( NPcoef < 3 || NPar < 1 || NComp != 2 || !x )
+        return -1;
+    return gems3k::mole_fraction_directional_derivatives( [this]( const auto* xx, auto* out ) { lnGammaFromMoleFractionsT( xx, out ); },
+                                                          x, NComp, D, nDir, Out );
+}
+
+template<class R> void TRedlichKister::lnGammaFromMoleFractionsT( const R* xx, R* out ) const
+{
+    for( long int j = 0; j < NComp; j++ )
+    {
+        R g( 0. );
+        for( long int ip = 0; ip < NPar; ip++ )
+        {
+            const long int i1 = aIPx[MaxOrd*ip], i2 = aIPx[MaxOrd*ip+1];
+            if( j == i1 || j == i2 )
+            {
+                const long int L = ( i1 == j ) ? i1 : i2, I = ( i1 == j ) ? i2 : i1;
+                const double L0 = Lpt[ip][0], L2 = Lpt[ip][2];
+                const double L1 = ( i1 == j ) ? Lpt[ip][1] : -Lpt[ip][1];
+                const double L3 = ( i1 == j ) ? Lpt[ip][3] : -Lpt[ip][3];
+                const R d = xx[L] - xx[I];
+                g += L0*xx[I]*(1.-xx[L])
+                   + L1*xx[I]*(2.*(1.-xx[L])*d+xx[I])
+                   + L2*xx[I]*d*(3.*(1.-xx[L])*d+2.*xx[I])
+                   + L3*xx[I]*d*d*(4.*(1.-xx[L])*d+3.*xx[I]);
+            }
+            else
+            {
+                const long int I = i1, J = i2;
+                const R d = xx[I] - xx[J];
+                g -= xx[I]*xx[J]*( Lpt[ip][0] + Lpt[ip][1]*2.*d + Lpt[ip][2]*3.*d*d + Lpt[ip][3]*4.*d*d*d );
+            }
+        }
+        out[j] = g / ( R_CONST*Tk );
+    }
+}
+
+long int TRedlichKister::MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    if( NPcoef < 16 || NPar < 1 || NComp < 2 || MaxOrd < 2 || !x )
+        return -1;
+    return gems3k::mole_fraction_directional_derivatives( [this]( const auto* xx, auto* out ) { lnGammaFromMoleFractionsT( xx, out ); },
+                                                          x, NComp, D, nDir, Out );
+}
+
+template<class R> void TRegular::lnGammaFromMoleFractionsT( const R* xx, R* out ) const
+{
+    IdealMixingT( xx, out );
+    for( long int j = 0; j < NComp; j++ )
+    {
+        R g( 0. );
+        for( long int ip = 0; ip < NPar; ip++ )
+        {
+            const long int i1 = aIPx[MaxOrd*ip], i2 = aIPx[MaxOrd*ip+1];
+            g -= ( ( j == i1 ? 1. : 0. ) - xx[i1] ) * ( ( j == i2 ? 1. : 0. ) - xx[i2] ) * Wpt[ip];
+        }
+        out[j] += g / ( R_CONST*Tk );
+    }
+}
+
+long int TRegular::MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    if( NPcoef < 3 || NPar < 1 || NComp < 2 || MaxOrd < 2 || !x )
+        return -1;
+    return gems3k::mole_fraction_directional_derivatives( [this]( const auto* xx, auto* out ) { lnGammaFromMoleFractionsT( xx, out ); },
+                                                          x, NComp, D, nDir, Out );
+}
+
+template<class R> void TVanLaar::lnGammaFromMoleFractionsT( const R* xx, R* out ) const
+{
+    IdealMixingT( xx, out );
+    R sumPhi( 0. );
+    for( long int j = 0; j < NComp; j++ )
+        sumPhi += xx[j] * PsVol[j];
+    std::vector<R> ph( (size_t)NComp );
+    for( long int j = 0; j < NComp; j++ )
+        ph[(size_t)j] = xx[j] * PsVol[j] / sumPhi;
+    for( long int j = 0; j < NComp; j++ )
+    {
+        R g( 0. );
+        for( long int ip = 0; ip < NPar; ip++ )
+        {
+            const long int i1 = aIPx[MaxOrd*ip], i2 = aIPx[MaxOrd*ip+1];
+            g -= ( ( j == i1 ? 1. : 0. ) - ph[(size_t)i1] ) * ( ( j == i2 ? 1. : 0. ) - ph[(size_t)i2] ) * Wpt[ip]
+                 * 2. * PsVol[j] / ( PsVol[i1] + PsVol[i2] );
+        }
+        out[j] += g / ( R_CONST*Tk );
+    }
+}
+
+long int TVanLaar::MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    if( NPcoef < 3 || NPar < 1 || NComp < 2 || MaxOrd < 2 || !x )
+        return -1;
+    double sumPhi = 0.;
+    for( long int j = 0; j < NComp; j++ )
+        sumPhi += x[j] * PsVol[j];
+    if( std::fabs( sumPhi ) < 1e-30 )
+        return -1;   // MixMod() stops there
+    return gems3k::mole_fraction_directional_derivatives( [this]( const auto* xx, auto* out ) { lnGammaFromMoleFractionsT( xx, out ); },
+                                                          x, NComp, D, nDir, Out );
+}
+
+/// The configurational part (IdealMixing()) and the excess part (ExcessPart()) on the site fractions of x
+template<class R> void TBerman::lnGammaFromMoleFractionsT( const R* xx, R* out ) const
+{
+    using gems3k::value_of;
+    IdealMixingT( xx, out );
+    if( NSub < 1 || NMoi < 1 || NComp < 2 )
+        return;
+    const bool excess = !( NSub < 1 || NMoi < 2 || NPar < 1 || NComp < 2 || MaxOrd < 4 || NPcoef < 3 );
+    std::vector<R> ys( (size_t)( NSub*NMoi ), R( 0. ) );
+    for( long int s = 0; s < NSub; s++ )
+        for( long int m = 0; m < NMoi; m++ )
+        {
+            R sum( 0. );
+            for( long int j = 0; j < NComp; j++ )
+                sum += mn[j][s][m] * xx[j];
+            ys[(size_t)( s*NMoi + m )] = sum / mns[s];
+        }
+    auto Y = [&]( long int s, long int m ) -> const R& { return ys[(size_t)( s*NMoi + m )]; };
+    // The reciprocal part (ReciprocalPart(), RefFrameTerm(), dGref_dysigma(), dGref_dysm()); its tables were built
+    // by the plain calculation
+    if( MixCode == MR_B_RCPT_ && NSub <= 6 )
+    {
+        std::vector<R> pyp( (size_t)NComp, R( 1. ) );
+        R Gref( 0. );
+        for( long int l = 0; l < NComp; l++ )
+        {
+            for( long int s = 0; s < NSub; s++ )
+            {
+                if( NmoS[s] < 2L ) continue;
+                R ysg( 0. );
+                for( long int m = 0; m < NMoi; m++ )
+                    if( noZero( mn[l][s][m] ) )
+                        ysg += mn[l][s][m] * Y( s, m );
+                if( ysg > 0. ) ysg /= mns[s];
+                pyp[(size_t)l] *= ysg;
+            }
+            Gref += pyp[(size_t)l] * oGf[l];
+        }
+        std::vector<R> refSum( (size_t)NSub, R( 0. ) );
+        for( long int s = 0; s < NSub; s++ )
+        {
+            if( NmoS[s] < 2L ) continue;
+            for( long int m = 0; m < NMoi; m++ )
+            {
+                if( emCount[(size_t)( s*NMoi + m )] == NComp ) continue;
+                R d( 0. );
+                if( noZero( value_of( Y( s, m ) ) ) )
+                    for( long int l = 0; l < NComp; l++ )
+                        if( kronTable[(size_t)( ( l*NSub + s )*NMoi + m )] )
+                            d += oGf[l] * ( pyp[(size_t)l] / Y( s, m ) );
+                refSum[(size_t)s] += Y( s, m ) * d;
+            }
+        }
+        for( long int j = 0; j < NComp; j++ )
+        {
+            R sum( 0. );
+            for( long int s = 0; s < NSub; s++ )
+            {
+                if( NmoS[s] < 2L ) continue;
+                const std::vector<long int>& mj = mjTable[(size_t)( j*NSub + s )];
+                R dsum( 0. );
+                if( !mj.empty() )
+                    for( long int l = 0; l < NComp; l++ )
+                    {
+                        R ysl( 0. );
+                        for( long int m2 : mj )
+                            ysl += mn[l][s][m2] * Y( s, m2 );
+                        if( ysl > 0. )
+                            dsum += oGf[l] * ( pyp[(size_t)l] / ( ysl / mns[s] ) );
+                    }
+                sum += dsum - refSum[(size_t)s];
+            }
+            out[j] += Gref + sum - oGf[j];
+        }
+    }
+    for( long int j = 0; j < NComp && excess; j++ )
+    {
+        R g( 0. );
+        for( long int s = 0; s < NSub; s++ )
+            for( long int m = 0; m < NMoi; m++ )
+            {
+                const double y0jsm = mn[j][s][m] / mns[s];
+                if( y0jsm <= 0. || approximatelyZero( value_of( Y( s, m ) ) ) )
+                    continue;
+                for( long int ip = 0; ip < NPar; ip++ )
+                {
+                    if( aIPx[MaxOrd*ip] != s )
+                        continue;
+                    const long int d = aIPx[MaxOrd*ip+1], e = aIPx[MaxOrd*ip+2], f = aIPx[MaxOrd*ip+3];
+                    double Qsm = ( d == m ? 1. : 0. ) + ( e == m ? 1. : 0. ), ipo;
+                    R yWo;
+                    if( f < 0L )
+                    {
+                        ipo = 1.;
+                        yWo = Y( s, d ) * Y( s, e ) * Wpt[ip];
+                    }
+                    else
+                    {
+                        ipo = 2.;
+                        if( f == m ) Qsm += 1.;
+                        yWo = Y( s, d ) * Y( s, e ) * Y( s, f ) * Wpt[ip];
+                    }
+                    g += y0jsm * yWo * ( Qsm * y0jsm / Y( s, m ) - ipo );
+                }
+            }
+        out[j] += g / ( R_CONST*Tk );
+    }
+}
+
+long int TBerman::MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    if( !x || NComp < 2 )
+        return -1;
+    // the reciprocal part reads the structure tables of the plain calculation
+    if( MixCode == MR_B_RCPT_ && ( NSub > 6 || emCount.empty() || kronTable.empty() || mjTable.empty() ) )
+        return -1;
+    return gems3k::mole_fraction_directional_derivatives( [this]( const auto* xx, auto* out ) { lnGammaFromMoleFractionsT( xx, out ); },
+                                                          x, NComp, D, nDir, Out );
+}
+
