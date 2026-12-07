@@ -1821,6 +1821,19 @@ bool TMultiBase::WarmTwinSplitCheck()
     return false;
 }
 
+namespace {
+/// Search results kept within one GEM_run(): a phase evaluated alone (or ideal) repeats its result for the same inputs
+struct TpdMemo { const void* model; long int k, n; double T, P; bool strong; long int basins; std::vector<double> c0;
+                 double tpd; std::vector<double> y; bool threw; };
+thread_local std::vector<TpdMemo> tpdMemo;
+}
+
+/// Forgets the kept search results; called at the start of each GEM_run()
+void gems3k_clear_tpd_memo()
+{
+    tpdMemo.clear();
+}
+
 double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest )
 {
     gems3k_timing::Scope timing( gems3k_timing::Tpd );
@@ -1853,6 +1866,20 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     const bool alone = PhaseModelAlone( k );
     // An ideal mixture has no activity terms, so a trial composition needs no model call at all.
     const bool ideal = !alone && pm.sMod[k][SGM_MODE] == SM_IDEAL;
+    // A phase evaluated alone (or ideal) gives the same search result for the same prices, temperature, pressure,
+    // model and search settings: a repeated search takes the kept result.
+    const bool memoOk = alone || ideal;
+    const void* modelId = phSolMod ? (const void*)phSolMod[k] : nullptr;
+    const long int basinsNow = base_param()->TpdStrongBasins;
+    if( memoOk )
+        for( const TpdMemo& e : tpdMemo )
+            if( e.model == modelId && e.k == k && e.n == n && e.T == pm.Tc && e.P == pm.Pc && e.strong == g_tpdStrongSearch
+                && e.basins == basinsNow && e.c0 == c0 )
+            {
+                ybest = e.y;
+                g_tpdTrialThrew = e.threw;
+                return e.tpd;
+            }
     std::vector<double> lw( (size_t)n );
     // A phase evaluated alone, or an ideal one, writes only its own slices of Wx and lnGam, and each trial writes all
     // of them: the full state is put back once at the end. The other trials change more and start from the base state.
@@ -1877,9 +1904,9 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
         double mx = -1e300;
         for( long int a = 0; a < n; a++ ) { lw[(size_t)a] = c0[(size_t)a] - pm.lnGam[p0+a]; mx = std::max( mx, lw[(size_t)a] ); }
         double s = 0.;
-        for( double v : lw ) s += exp( v - mx );
         ynew.resize( (size_t)n );
-        for( long int a = 0; a < n; a++ ) ynew[(size_t)a] = exp( lw[(size_t)a] - mx ) / s;
+        for( long int a = 0; a < n; a++ ) { ynew[(size_t)a] = exp( lw[(size_t)a] - mx ); s += ynew[(size_t)a]; }
+        for( long int a = 0; a < n; a++ ) ynew[(size_t)a] /= s;
         double tpd = 0.;
         for( long int a = 0; a < n; a++ )
             if( y[(size_t)a] > 0. ) tpd += y[(size_t)a] * ( log( y[(size_t)a] ) - lw[(size_t)a] );
@@ -2019,6 +2046,11 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     }
     catch( ... ) {}
     restoreBase();
+    if( memoOk )
+    {
+        if( tpdMemo.size() >= 512 ) tpdMemo.clear();
+        tpdMemo.push_back( { modelId, k, n, pm.Tc, pm.Pc, g_tpdStrongSearch, basinsNow, c0, tpdMin, ybest, g_tpdTrialThrew } );
+    }
     return tpdMin;
 }
 

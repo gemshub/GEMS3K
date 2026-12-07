@@ -689,8 +689,11 @@ static bool callFailed( long int st )
 
 // The layers of one call, outermost first: the call cap, the dry redo, then the quick first try and the
 // solve with its retries. Each layer calls the next one.
+void gems3k_clear_tpd_memo();   // ipm_main.cpp: the phase searches keep their results only within one call
+
 long int TNode::GEM_run( bool uPrimalSol )
 {
+    gems3k_clear_tpd_memo();
     WarnIfSystemTooLarge();
     gemsSettings();   // reads the settings file once, with the failure report settings
     lastFailureReport_.clear();
