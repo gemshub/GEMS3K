@@ -7902,8 +7902,18 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
 double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIPM )
 {
     const long int cap = base_param()->NativeOptimaFinish;
-    if( cap <= 0 || !trace_growth_stuck || pm.MK || pm.PZ || !optima_control_conditions.empty() )
+    // pa_NativeFinishTarget: a native call does not use a stored pH or Eh target, so the finish runs without it and
+    // the target is put back after.
+    const bool tgtFree = native_finish_ignores_target( base_param() );
+    if( cap <= 0 || !trace_growth_stuck || pm.MK || pm.PZ || ( !optima_control_conditions.empty() && !tgtFree ) )
         return 0.;
+    if( !optima_control_conditions.empty() )
+        native_trace_decide( "nativefinishtarget aside=%ld", (long)optima_control_conditions.size() );
+    struct ControlsAside {
+        std::vector<EqControlCondition>& c; std::vector<EqControlCondition> keep;
+        explicit ControlsAside( std::vector<EqControlCondition>& v ) : c( v ), keep( v ) { c.clear(); }
+        ~ControlsAside() { c = keep; }
+    } controlsAside( optima_control_conditions );
     NativeHelperScope nativeHelper;
     const long int savedPNP = pm.pNP, savedMK = pm.MK, savedPZ = pm.PZ;
     // An exact copy of native's whole state: when Optima's answer is not kept, every value is put back,
