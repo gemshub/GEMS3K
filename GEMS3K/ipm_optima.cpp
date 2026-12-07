@@ -4510,11 +4510,12 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // pa_OptimaTailStop / pa_OptimaTailStopWarm: flat steps needed (a warm call starts next to an answer)
         const long int kTailN = pm.pNP == 1 ? pa_p->OptimaTailStopWarm : pa_p->OptimaTailStop;
         // pa_OptimaTailDryOnly: 0 = every solve, 1 = only the dry solve, 2 = also a warm call whose left-over
-        // error sits only on members of nearly vanished non-aqueous solution phases, 3 = that also in a cold call
+        // error sits only on members of nearly vanished non-aqueous solution phases, 3 = that also in a cold call,
+        // 4 = as 3, and the hold (runTailPin) also after a phase-selection solve
         const long int kTailMode = pa_p->OptimaTailDryOnly;
         const bool kTailWarm = pm.pNP != 0;
         // mode 3 in a cold call only without control conditions: the hold and the stop-point check need R == 0
-        const bool kTailCold = kTailMode == 3 && R == 0;
+        const bool kTailCold = kTailMode >= 3 && R == 0;
         const double kVanished = 1e7 * pa_p->LogBarrierTau;   // the nearly-vanished amount of pa_OptimaFloorCurvature 3
         std::vector<long int> solidPhaseOf( (size_t)L, -1 );
         for( long int k = 0; k < pm.FIs; k++ )
@@ -4841,7 +4842,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     {
                         const long int kTail = kTailN;
                         // pa_OptimaTailDryOnly: where the tail stop acts (see above)
-                        const bool vanishedOnly = ( kTailMode == 2 || kTailMode == 3 ) && !stallWatch->dryDone && !stallWatch->vanishedOff;
+                        const bool vanishedOnly = ( kTailMode == 2 || kTailMode == 3 || kTailMode == 4 ) && !stallWatch->dryDone && !stallWatch->vanishedOff;
                         if( kTail > 0 && stallWatch->window > 0 && !g_optimaFixAccept
                             && ( kTailMode == 0 || stallWatch->dryDone || ( vanishedOnly && ( kTailWarm || kTailCold ) ) ) )
                         {
@@ -4913,7 +4914,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         // pa_OptimaTailDryOnly 3: a window that ends with the error (all above 1 % of the largest) on trace
                         // members of nearly vanished solid solutions is the slow tail of those phases, not a dead end: it goes to the
                         // tail hold and the stop-point check instead of the retries. DECIDE tailstop why=window.
-                        if( kTailMode == 3 && ( kTailWarm || kTailCold ) && kTailN > 0 && !g_optimaFixAccept
+                        if( kTailMode >= 3 && ( kTailWarm || kTailCold ) && kTailN > 0 && !g_optimaFixAccept
                             && !stallWatch->dryDone && !stallWatch->vanishedOff )
                         {
                             long int nCarry = 0; double xCarryMax = 0., xSum = 0.;
@@ -5292,8 +5293,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // from the stop point with those phases held at the floor, up to three times (each round may find another such
         // phase); the answer is then checked like any other. If a round fails, or a held phase wants to form, the call goes on from the first stop
         // point with no phase held, as if there had been no stop. DECIDE tailpin.
-        if( stallWatch->tailStop && !result.succeeded && R == 0 && !stallWatch->tailPhases.empty() )
+        bool tailPinRan = false;
+        auto runTailPin = [&]()
         {
+            tailPinRan = true;
             const Optima::State stopState = state;
             std::vector<long int> pinned;
             std::vector<double> pinLo, pinHi;
@@ -5379,7 +5382,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             }
             native_trace_decide( "tailpin rounds=%ld phases=%ld species=%ld ok=%d held=%d tpd=%.3e back=%d it_back=%ld list=%s", rounds, nPh,
                                  (long)pinned.size(), pinOk ? 1 : 0, keepHeld ? 1 : 0, pinTpd, keepHeld ? 0 : 1, itBack, names.c_str() );
-        }
+        };
+        if( stallWatch->tailStop && !result.succeeded && R == 0 && !stallWatch->tailPhases.empty() )
+            runTailPin();
         // pa_OptimaTailStop: take the stop point as it stands when no phase wants to form or go.
         // The finish is not run first: it can drop a genuine trace phase (a carrier of a trace element).
         if( stallWatch->tailStop && !result.succeeded && R == 0 )
@@ -6196,6 +6201,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     optimaIterTotal += psResult.iterations;
                     state = psState;
                     result = psResult;
+                    // pa_OptimaTailDryOnly 4: a phase-selection solve that stopped on the slow tail of nearly vanished
+                    // solid solutions gets the same hold as the first solve.
+                    if( pa_p->OptimaTailDryOnly >= 4 && !tailPinRan && stallWatch->tailStop && !result.succeeded && R == 0
+                        && !stallWatch->tailPhases.empty() )
+                    {
+                        native_trace_decide( "tailpinps loop=%ld", (long)psLoop );
+                        runTailPin();
+                    }
                 }
             }
 

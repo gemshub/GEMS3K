@@ -462,8 +462,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int OptimaTailStopWarm = 10;
     /// pa_OptimaTailDryOnly: where the tail stop acts. 0 = in every solve, 1 = only after pa_OptimaDryOut took
     /// the water phase out, 2 = there, and in a warm call whose left-over error sits only on members of
-    /// nearly vanished solid solutions, 3 (default) = as 2, and also in a cold call without pH, Eh or O2 targets.
-    long int OptimaTailDryOnly = 3;
+    /// nearly vanished solid solutions, 3 = as 2, and also in a cold call without pH, Eh or O2 targets, 4 (default) = as 3,
+    /// and the hold of those phases also runs after a phase-selection solve that ended on a tail stop.
+    long int OptimaTailDryOnly = 4;
     /// pa_OptimaWaterKeep: 1 = a converged answer is kept when the retry with water put back fails;
     /// 2 = also, a dry answer that passed the tail-stop check is not retried with water (default); 0 = off.
     long int OptimaWaterKeep = 2;
