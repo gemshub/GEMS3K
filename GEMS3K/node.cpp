@@ -112,22 +112,29 @@ TNode::TNode( const TNode& otherNode )
     multi_ptr()->copyMULTI( *otherNode.multi_base );
     // the targets go with the copy: the registered conditions and which of them came from the DBR
 #ifdef USE_OPTIMA_SOLVER
-    // a pH or Eh condition reads the temperature and settings of its own node, so it is made again for the copy;
+    // a pH, Eh or logO2 condition reads the state of its own node, so it is made again for the copy;
     // this holds for the active conditions and for the program-set ones a DBR target has put aside
     auto rebind = [this]( std::vector<EqControlCondition> conds ) {
+        std::vector<EqControlCondition> kept;
         for( auto& c : conds )
         {
-            if( c.name != "pH" && c.name != "Eh" )
+            if( c.name != "pH" && c.name != "Eh" && c.name != "logO2" )
+            {
+                kept.push_back( c );
                 continue;
+            }
             multi_ptr()->ClearControlConditions();
             if( c.name == "pH" ) multi_ptr()->SetControlCondition_pH( c.target, c.tolerance );
-            else multi_ptr()->SetControlCondition_Eh( c.target, c.tolerance );
+            else if( c.name == "Eh" ) multi_ptr()->SetControlCondition_Eh( c.target, c.tolerance );
+            else if( !multi_ptr()->SetControlCondition_logO2( c.target, c.tolerance ) )
+                continue;   // no O2 species in the copy: the condition is not carried over
             const EqControlCondition& fresh = multi_ptr()->GetControlConditions().front();
             c.defaultToleranceFn = fresh.defaultToleranceFn;
             c.fixedGradientFn = fresh.fixedGradientFn;
             c.achievedValueFn = fresh.achievedValueFn;
+            kept.push_back( c );
         }
-        return conds; };
+        return kept; };
     apiTarget_pH = rebind( otherNode.apiTarget_pH );
     apiTarget_Eh = rebind( otherNode.apiTarget_Eh );
     multi_ptr()->RestoreControlConditions( rebind( otherNode.multi_base->GetControlConditions() ) );
@@ -690,9 +697,11 @@ static bool callFailed( long int st )
 // The layers of one call, outermost first: the call cap, the dry redo, then the quick first try and the
 // solve with its retries. Each layer calls the next one.
 void gems3k_clear_tpd_memo();   // ipm_main.cpp: the phase searches keep their results only within one call
+extern thread_local long int g_gemRunDepth;   // ipm_main.cpp
 
 long int TNode::GEM_run( bool uPrimalSol )
 {
+    struct RunDepth { RunDepth() { g_gemRunDepth++; } ~RunDepth() { g_gemRunDepth--; } } runDepth;
     gems3k_clear_tpd_memo();
     WarnIfSystemTooLarge();
     gemsSettings();   // reads the settings file once, with the failure report settings

@@ -587,7 +587,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// whose major end-members fit its composition best, as pa_OptimaTwinLabel = 2 does for Optima. G does not change. 0 = off.
     long int IpmTwinLabel = 1;
     /// pa_NoWaterLogO2: a system without an aqueous phase, where nothing fixes the redox level and O2 is a gas species, is
-    /// solved with the O2 partial pressure fixed at 10^value bar (Optima target; native calls use the Optima path). 0 = off.
+    /// solved with the O2 fugacity fixed at 10^value bar (the partial pressure for an ideal gas; Optima target; native calls use
+    /// the Optima path). 0 = off.
     double NoWaterLogO2 = -20.;
     /// pa_IpmNoProgressNoSS: native solver: the pa_IpmNoProgress wait used while no solid solution is present; with a solid solution
     /// present the pa_IpmNoProgress wait is kept. 0 = always pa_IpmNoProgress.

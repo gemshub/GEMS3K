@@ -508,9 +508,12 @@ FINISH: FIN( EPS, M, N, STR, NMB, BASE, UND, UP, U, AA1, A, Q, &ITER);
 //
 extern thread_local unsigned long g_balanceQrEpoch;   // ipm_main.cpp
 
+void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
+
 double TMultiBase::CalculateEquilibriumState(  long int& NumIterFIA, long int& NumIterIPM, bool runKinetics )
 {
   gems3k_timing::Scope timing( gems3k_timing::Native );
+  gems3k_clear_tpd_memo_outside_gem_run();
   double ScFact=1.;
 
   InitalizeGEM_IPM_Data();

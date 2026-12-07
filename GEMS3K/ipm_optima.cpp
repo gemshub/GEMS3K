@@ -77,6 +77,8 @@ extern thread_local bool g_ipmNoProgFired;   // pa_IpmNoProgress (ipm_main.cpp)
 extern thread_local bool g_optimaCgSeedArmed;   // defined in node.cpp (needed without USE_OPTIMA_SOLVER)
 extern thread_local bool g_optimaTargetWarned;  // defined in node.cpp
 extern thread_local long int g_optimaIterBudget;  // defined in node.cpp; -1 = no limit
+thread_local bool g_optimaInTrial = false;   // inside an optional post-solve trial (copy swap, reseed)
+void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
 extern thread_local long int g_optimaCapAllowance;   // defined in node.cpp
 extern thread_local bool g_optimaDryFailed;   // defined in node.cpp
 extern thread_local bool g_optimaDryOff;      // defined in node.cpp
@@ -443,6 +445,7 @@ static long int O2GasSpecies( const MULTI& pm, long int xO )
         if( !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_FLUID ) ) continue;
         for( long int j = j0; j < j0 + pm.L1[k]; j++ )
         {
+            if( pm.DUL && pm.DUL[j] <= 0. ) continue;   // switched off
             bool only = pm.A[ xO + j*pm.N ] == 2.;
             for( long int i = 0; i < pm.N && only; i++ ) if( i != xO && pm.A[ i + j*pm.N ] != 0. ) only = false;
             if( only ) return j;
@@ -499,7 +502,10 @@ bool TMultiBase::NoWaterRedoxFree()
     {
         long int k = 0, j0 = 0;
         while( k < pm.FI && j0 + pm.L1[k] <= jO2 ) { j0 += pm.L1[k]; k++; }
-        if( k >= pm.FI || pm.L1[k] < 2 )
+        long int enabledOthers = 0;   // switched-off companions do not make a mixture
+        for( long int j = j0; k < pm.FI && j < j0 + pm.L1[k]; j++ )
+            if( j != jO2 && !( pm.DUL && pm.DUL[j] <= 0. ) ) enabledOthers++;
+        if( k >= pm.FI || enabledOthers == 0 )
         {
             native_trace_decide( "nowater-redoxfree free=0 why=o2alone" );
             return false;
@@ -536,9 +542,11 @@ bool TMultiBase::NoWaterNativeHandOff( long int& NumIterFIA, long int& NumIterIP
     pm.pNP = savedPNP;
     native_trace_decide( "nowater-handoff ok=%d fia=%ld ipm=%ld logO2=%g", ok ? 1 : 0, (long)fia, (long)ipm, base_param()->NoWaterLogO2 );
     ipm_logger->log( first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "nowater-o2" ) ? spdlog::level::info : spdlog::level::debug,
-                     "No aqueous phase and nothing fixes the redox level: solved with the O2 partial pressure at 10^{} bar (Optima path)",
+                     "No aqueous phase and nothing fixes the redox level: solved with the O2 fugacity at 10^{} bar (Optima path)",
                      base_param()->NoWaterLogO2 );
     NumIterFIA += fia; NumIterIPM += ipm;
+    // true = this call is handled here, also when the Optima leg failed (pm.MK or pm.PZ set): native has no fixed
+    // redox level in this system, so it does not retry, and the failure is reported as it is
     return true;
 }
 
@@ -858,6 +866,7 @@ bool TMultiBase::AqueousExactColumns( const std::vector<long int>& cols, std::ve
                 const double dxw = ( ( ci == w ? 1. : 0. ) - xw ) / XFt;
                 d += ( r != w ) ? -dxw : ( -1. + 1. / ( xw * xw ) ) * dxw;
             }
+            if( !std::isfinite( d ) ) return false;   // a slope that is not finite: the finite differences are used instead
             B[(size_t)( r*nc + c )] = d;
         }
     }
@@ -904,6 +913,7 @@ bool TMultiBase::AqueousSecantColumns( const std::vector<long int>& cols, const 
             }
             if( cols[(size_t)c] == j )
                 d += std::log1p( h[(size_t)c] / pm.X[j] ) / h[(size_t)c];
+            if( !std::isfinite( d ) ) return false;   // a slope that is not finite: the finite differences are used instead
             B[(size_t)( r*nc + c )] = d;
         }
     }
@@ -2787,6 +2797,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                                     bool runKinetics )
 {
     gems3k_timing::Scope timing( gems3k_timing::OptimaCall );
+    gems3k_clear_tpd_memo_outside_gem_run();
     g_optimaCallStart = std::chrono::steady_clock::now();
     // pa_OptimaExactActivity: one DECIDE per call with the number of exact and secant columns used
     struct ExactActivityGuard {
@@ -6023,6 +6034,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             // a failed trial gives back the candidate that entered this step
                             const Optima::State pwKeptState = state;
                             const Optima::Result pwKeptResult = result;
+                            const bool pwKeptStalled = stallWatch->stalled;
                             state.x[pm.LO] = ws;
                             psWaterDone = true;
                             // During this solve, a solid that holds H and O may not hold more than half of the
@@ -6087,6 +6099,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             {
                                 state = pwKeptState;
                                 result = pwKeptResult;
+                                stallWatch->stalled = pwKeptStalled;
                             }
                             continue;
                         }
@@ -6367,12 +6380,16 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         auto runFinishPolish = [&]( const char* site )
         {
             if( !( pa_p->OptimaFinishPolish > 0 ) || CalculationCancelled() ) return;
+            if( g_optimaInTrial && g_optimaIterBudget == 0 ) return;   // an optional trial with nothing left
             const long int savedWindow = stallWatch->window;
             const long int budgetSaved = g_optimaIterBudget;
             stallWatch->window = 0;
             stallWatch->reset();
             stallWatch->timedOut = false;   // set by the solve that the finish repaired
-            if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = 100;   // its own allowance, also after a used-up budget
+            const bool inTrial = g_optimaInTrial && budgetSaved >= 0;
+            // its own allowance, also after a used-up budget; inside an optional trial only what the trial has left
+            if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = inTrial ? std::min( 100L, budgetSaved ) : 100;
+            const long int polishSet = g_optimaIterBudget;
             Optima::Solver solverFP;
             Optima::Options fpOptions = options;
             fpOptions.maxiters = 100;
@@ -6389,7 +6406,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             native_trace_decide( "finpolish ok=%d it=%ld site=%s", fpOk ? 1 : 0, (long int)fpResult.iterations, site );
             stallWatch->window = savedWindow;
             stallWatch->timedOut = false;
-            g_optimaIterBudget = budgetSaved;
+            g_optimaIterBudget = inTrial ? std::max( 0L, budgetSaved - std::max( 0L, polishSet - g_optimaIterBudget ) ) : budgetSaved;
             if( fpOk ) state = fpState;
             // the solve evaluated other points: put the kept answer back in either case
             for( long int j = 0; j < L; j++ ) { pm.X[j] = pm.Y[j] = state.x[j]; }
@@ -8275,11 +8292,14 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
     }
     long int fia = 0, ipm = 0; double dt = 0., Gnew = 0.; bool accept = false; std::string why;
     // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
+    // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
     struct Budget {
-        long int outer;
-        explicit Budget( long int n ) : outer( g_optimaIterBudget ) { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }
+        long int outer, allowance; bool trialWas;
+        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ), trialWas( g_optimaInTrial )
+        { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
         ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
-                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1; }
+                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
+                    g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
     } budget( 300 );
     pm.pNP = 1;
     try
@@ -8410,11 +8430,14 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
     }
     long int fia = 0, ipm = 0; double dt = 0., Gnew = 0.; bool accept = false; std::string why;
     // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
+    // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
     struct Budget {
-        long int outer;
-        explicit Budget( long int n ) : outer( g_optimaIterBudget ) { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }
+        long int outer, allowance; bool trialWas;
+        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ), trialWas( g_optimaInTrial )
+        { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
         ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
-                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1; }
+                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
+                    g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
     } budget( 300 );
     pm.pNP = 1;
     try
