@@ -1550,8 +1550,9 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
            goto NextPhase;
        }
        // pa_SatTest: a solid that phase selection inserted in this call at an intermediate state, and that the final
-       // state does not need (logSI below -SatTest), is removed again - once, so that it cannot cycle.
-       satLow = pa_p->SatTest > 0. && ( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS ) && PhaseAmount >= pm.DcMinM
+       // state does not need (logSI below -SatTest), is removed again - once, so that it cannot cycle. Not on the last pass,
+       // which has no pass left to settle the removal.
+       satLow = pm.K2 < 6 && pa_p->SatTest > 0. && ( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS ) && PhaseAmount >= pm.DcMinM
                 && logSI <= -pa_p->SatTest && logSI > -pa_p->DFM && (size_t)k < pssInserted.size()
                 && pssInserted[(size_t)k] && !pssUndone[(size_t)k];
        if( satLow ) pssUndone[(size_t)k] = 1;

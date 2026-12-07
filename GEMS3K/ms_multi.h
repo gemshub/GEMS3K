@@ -375,7 +375,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_NativeOptimaFinish: after a native solve (AIA/SIA) where a trace solid phase still tends to grow,
     /// finish with Optima from native's answer and keep the result only if it is better; also when native
     /// stops at its iteration limit or its linear system breaks down. The value is the most Optima
-    /// iterations allowed. 0 = off, default 500.
+    /// iterations allowed. 0 = off, default 500. The finish polish (pa_OptimaFinishPolish) can add up to
+    /// 100 Optima iterations of its own after this limit.
     long int NativeOptimaFinish = 500;
     /// pa_OptimaCollapseCheck: when checking an Optima answer, judge a phase that has vanished by its pure
     /// species, so a phase that should come back is not taken as correctly absent. A pure phase below the
@@ -1658,13 +1659,6 @@ public:
     void PhaseHessianEnd();
     /// Warns about copies of a solid solution that ended with the same composition (final answer only).
     void WarnCollapsedTwins();
-    /// pa_OptimaTwinLabel: swaps the amounts of two present, identical copies of one solid solution when the
-    /// other copy's major end-members (class M) fit the composition better. G does not change. Returns the swaps.
-    long int OptimaTwinLabel( bool nativeCall = false );
-    /// Warns once per loaded system about two solid solutions that are copies of one another (same end-member formulas and
-    /// standard energies): keep both only to model a miscibility gap. Changes nothing.
-    /// g0: the standard energies to compare; nullptr uses the solver's own values. A call with g0 always checks.
-    void CopyDefinitionWarning( const double* g0 = nullptr );
     std::vector<char> phfTwin;
     std::vector<long int> phfFired;
 
@@ -2146,6 +2140,13 @@ public:
     /// Rebuilds what follows from the amounts pm.Y: pm.X, the phase totals, activities, concentrations and pm.FX.
     /// Used when an answer is put back into MULTI from a node (TNode::SyncMultiWithDataBr()).
     void RefreshFromAmounts();
+    /// pa_OptimaTwinLabel: swaps the amounts of two present, identical copies of one solid solution when the
+    /// other copy's major end-members (class M) fit the composition better. G does not change. Returns the swaps.
+    long int OptimaTwinLabel( bool nativeCall = false );
+    /// Warns once per loaded system about two solid solutions that are copies of one another (same end-member formulas and
+    /// standard energies): keep both only to model a miscibility gap. Changes nothing.
+    /// g0: the standard energies to compare; nullptr uses the solver's own values. A call with g0 always checks.
+    void CopyDefinitionWarning( const double* g0 = nullptr );
     /// True when the last Optima answer marked phase k (MULTI index) as absent at its lower bound.
     bool PhaseFloorParked( long int k ) const
     { return k >= 0 && (size_t)k < phase_floor_parked.size() && phase_floor_parked[(size_t)k]; }

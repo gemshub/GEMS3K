@@ -382,7 +382,7 @@ class TSolMod
 
         /// Exact directional derivatives of the activity terms in molality space, for aqueous models.
         /// D holds nDir directions, D[k*NComp+b] = dm_b for direction k (the solvent entry is not read).
-        /// Out[a*nDir+k] is the change of lnGamma_a along direction k; for the solvent it is ln a(solvent).
+        /// Out[a*nDir+k] is the change of lnGamma_a along direction k; for the solvent row it is the change of ln a(solvent).
         /// Returns 0 on success; a model without this function returns -1.
         virtual long int MolalityDirectionalDerivatives( const std::vector<double>& /*D*/, long int /*nDir*/,
                                                          std::vector<double>& /*Out*/ )

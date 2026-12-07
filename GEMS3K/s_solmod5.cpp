@@ -1793,6 +1793,8 @@ R TPitzer::IonicStrT( State<R>& s )
     IS =0.5*(Ia+Ic);
     s.I=IS;
 
+    if( IS == 0. )   // no ions: a constant zero, so an exact slope stays finite
+        return R( 0. );
     return pow(IS,0.5);
 }
 
@@ -2617,6 +2619,7 @@ long int TPitzer::ExcessProp( double *Zex )
     // Calculation of bulk Excess Entropy per kilogram of water
     OsmCoeffSex=0.0, catSex=0.0, aniSex=0.0, neutSex=0.0;
     PTcalc( 1 );
+    fillPairTerms();   // the pair terms follow the tables of this pass
     Ffac = F_Factor( dAphidT );
     OsmCoeffSex = lnGammaH2O( dAphidT );
 
@@ -2650,6 +2653,7 @@ long int TPitzer::ExcessProp( double *Zex )
 
     // correct interaction parameters and Debye Hueckel term to T (and P) of system
     PTcalc( 2 );
+    fillPairTerms();   // the pair terms follow the tables of this pass
     Ffac = F_Factor( d2AphidT2 );
 
     // activity and osmotic coefficients

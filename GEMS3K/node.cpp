@@ -1566,6 +1566,7 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
         g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - used );
         RestoreNodeData( fastBefore );
         fastBefore.reset();
+        g_hydDissolveDone = false;   // the full solve may try the hydrate step on the restored input
         CNode->NodeStatusCH = requested;
         clearipmLogError();
     }

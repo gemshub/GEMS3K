@@ -3725,6 +3725,11 @@ template<class R> void TIdeal::lnGammaFromMoleFractionsT( const R* xx, R* out ) 
 
 long int TIdeal::MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
 {
+    if( !x )   // a phase without a composition array has no mixing terms here
+    {
+        Out.assign( (size_t)( NComp * nDir ), 0. );
+        return 0;
+    }
     return gems3k::mole_fraction_directional_derivatives( [this]( const auto* xx, auto* out ) { lnGammaFromMoleFractionsT( xx, out ); },
                                                           x, NComp, D, nDir, Out );
 }

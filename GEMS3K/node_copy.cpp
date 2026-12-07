@@ -206,7 +206,11 @@ void TNode::warn_copy_definitions_at_load()
     {
         if( !CSD || !pmm || !CNode || CSD->nDC != pmm->L ) return;
         std::vector<double> g0( (size_t)pmm->L );
-        for( long int j = 0; j < pmm->L; j++ ) g0[(size_t)j] = DC_G0( j, CNode->P, CNode->TK, false );
+        for( long int j = 0; j < pmm->L; j++ )
+        {
+            g0[(size_t)j] = DC_G0( j, CNode->P, CNode->TK, false );
+            if( g0[(size_t)j] == 7777777. ) return;   // outside the exported grid: the check after the first solve runs instead
+        }
         multi_ptr()->CopyDefinitionWarning( g0.data() );
     }
     catch( ... ) {}   // a check only: the load goes on

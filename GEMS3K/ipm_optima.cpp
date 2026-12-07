@@ -469,9 +469,18 @@ bool TMultiBase::SetControlCondition_logO2( double logO2_target, double toleranc
     c.tolerance = tolerance;
     c.stoich = { { xO, 2.0 } };   // titrant O2
     c.defaultToleranceFn = [this]() { return base_param()->GAS / std::log( 10. ); };
-    // ideal gas: mu(O2)/RT = G0 + ln f, f in bar
-    c.fixedGradientFn = [this, jO2]( double target ) { return pm.G0[jO2] + target * std::log( 10. ); };
-    c.achievedValueFn = [this, jO2]( double achievedMuj ) { return ( achievedMuj - pm.G0[jO2] ) / std::log( 10. ); };
+    // ideal gas: mu(O2)/RT = G0 + ln f, f in bar. G0 of a gas already holds ln P (ConvertGj_toUniformStandardState),
+    // so that term is taken out: the target is the O2 fugacity in bar, not the mole fraction.
+    bool gasPhase = false;
+    for( long int k = 0, j0 = 0; k < pm.FI; j0 += pm.L1[k], k++ )
+        if( jO2 >= j0 && jO2 < j0 + pm.L1[k] )
+        {
+            gasPhase = pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_FLUID || pm.PHC[k] == PH_PLASMA;
+            break;
+        }
+    auto lnP = [this, gasPhase]() { return gasPhase && pm.P > 0. ? std::log( pm.P ) : 0.; };
+    c.fixedGradientFn = [this, jO2, lnP]( double target ) { return pm.G0[jO2] - lnP() + target * std::log( 10. ); };
+    c.achievedValueFn = [this, jO2, lnP]( double achievedMuj ) { return ( achievedMuj - pm.G0[jO2] + lnP() ) / std::log( 10. ); };
     c.needsAqueousPhase = false;
     optima_control_conditions.push_back( c );
     return true;
@@ -501,7 +510,7 @@ bool TMultiBase::NoWaterRedoxFree()
     long int other = -1;
     if( rf.free )
         for( long int j = 0; j < pm.L && other < 0; j++ )
-            if( j != jO2 && RedoxShift( rf, j ) != 0. )   // NaN (an unknown valence) also counts
+            if( j != jO2 && !( pm.DUL[j] <= 0. ) && RedoxShift( rf, j ) != 0. )   // a disabled species cannot carry electrons; NaN (an unknown valence) counts
                 other = j;
     const bool undetermined = rf.free && other < 0;
     if( rf.checked )
@@ -739,108 +748,6 @@ double TMultiBase::RedoxShift( const RedoxFreeCheck& rf, long int j ) const
         else e -= rf.valence[(size_t)i] * a;
     }
     return e;
-}
-
-/// pa_OptimaTwinLabel: for two present copies of one solid solution that are the same in every input (end-members
-/// in the same order, standard energies, bounds, model code and parameters), puts each composition into the copy
-/// whose major end-members (class M) it holds most of. Only amounts move, so G does not change.
-long int TMultiBase::OptimaTwinLabel( bool nativeCall )
-{
-    const long int mode = nativeCall ? ( base_param()->IpmTwinLabel > 0 ? 2 : 0 ) : base_param()->OptimaTwinLabel;
-    if( mode <= 0 || pm.FIs < 2 || !pm.X || !pm.Y || !pm.DCC )
-        return 0;
-    const std::vector<char> twin = PhaseHessianTwins();
-    if( twin.size() != (size_t)pm.FIs )
-        return 0;
-    const long int N = pm.N, FIs = pm.FIs;
-    // first species and first index of each phase's parameter blocks, as CalculateActivityCoefficients() counts them
-    std::vector<long int> st( (size_t)FIs + 1, 0 ), ip( (size_t)FIs, 0 ), jp( (size_t)FIs, 0 ), jd( (size_t)FIs, 0 );
-    long int ipe = 0, jpe = 0, jde = 0;
-    for( long int k = 0; k < FIs; k++ )
-    {
-        st[(size_t)k+1] = st[(size_t)k] + pm.L1[k];
-        ip[(size_t)k] = ipe; jp[(size_t)k] = jpe; jd[(size_t)k] = jde;
-        if( pm.L1[k] == 1 && !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID ) )
-            continue;
-        ipe += pm.LsMod[k*3]*pm.LsMod[k*3+1];
-        jpe += pm.LsMod[k*3]*pm.LsMod[k*3+2];
-        jde += pm.LsMdc[k*3]*pm.L1[k];
-    }
-    auto isMajor = [&]( long int j ) { return pm.DCC[j] == DC_SOL_MAJOR || pm.DCC[j] == DC_SOL_MAJDEP; };
-    auto same = []( double x, double y ) { return std::fabs( x - y ) <= 1e-12 * ( 1. + std::fabs( x ) ); };
-    // present: above 1e-9 of the system total, as in WarmTwinSplitCheck() and WarnCollapsedTwins()
-    double sysTot = 0.;
-    for( long int j = 0; j < pm.L; j++ ) sysTot += std::max( pm.X[j], 0. );
-    const double presentMin = 1e-9 * sysTot;
-    long int nSwap = 0;
-    std::vector<char> used( (size_t)FIs, 0 );
-    for( long int a = 0; a < FIs; a++ )
-        for( long int b = a+1; b < FIs; b++ )
-        {
-            const long int n = pm.L1[a];
-            if( !twin[(size_t)a] || !twin[(size_t)b] || used[(size_t)a] || used[(size_t)b] || n != pm.L1[b] || n < 2
-                || st[(size_t)b+1] > pm.L || pm.PHC[a] != pm.PHC[b] )
-                continue;
-            const long int ja = st[(size_t)a], jb = st[(size_t)b];
-            bool ok = std::memcmp( pm.sMod[a], pm.sMod[b], sizeof( pm.sMod[a] ) ) == 0;
-            for( int q = 0; q < 3 && ok; q++ )
-                ok = pm.LsMod[a*3+q] == pm.LsMod[b*3+q] && pm.LsMdc[a*3+q] == pm.LsMdc[b*3+q];
-            for( long int i = 0; i < n && ok; i++ )
-            {
-                for( long int r = 0; r < N && ok; r++ ) ok = pm.A[ r + (ja+i)*N ] == pm.A[ r + (jb+i)*N ];
-                ok = ok && same( pm.G0[ja+i], pm.G0[jb+i] ) && same( pm.DUL[ja+i], pm.DUL[jb+i] ) && same( pm.DLL[ja+i], pm.DLL[jb+i] );
-            }
-            const long int nIP = pm.LsMod[a*3]*pm.LsMod[a*3+1], nPM = pm.LsMod[a*3]*pm.LsMod[a*3+2], nDM = pm.LsMdc[a*3]*n;
-            for( long int q = 0; q < nIP && ok; q++ ) ok = pm.IPx[ip[(size_t)a]+q] == pm.IPx[ip[(size_t)b]+q];
-            for( long int q = 0; q < nPM && ok; q++ ) ok = same( pm.PMc[jp[(size_t)a]+q], pm.PMc[jp[(size_t)b]+q] );
-            for( long int q = 0; q < nDM && ok; q++ ) ok = same( pm.DMc[jd[(size_t)a]+q], pm.DMc[jd[(size_t)b]+q] );
-            if( !ok )
-                continue;
-            // a copy parked at its floor is absent; its amounts must not move into the present copy (mode 2 then
-            // treats it as the absent copy)
-            const bool parkA = PhaseFloorParked( a ), parkB = PhaseFloorParked( b );
-            if( ( parkA && parkB ) || ( mode < 2 && ( parkA || parkB ) ) )
-                continue;
-            double ta = 0., tb = 0.;
-            for( long int i = 0; i < n; i++ ) { ta += std::max( pm.X[ja+i], 0. ); tb += std::max( pm.X[jb+i], 0. ); }
-            bool pa = ta > presentMin && !parkA, pb = tb > presentMin && !parkB;
-            // mode 2: also when only one copy holds the phase (which copy it is would otherwise depend on the path);
-            // then a copy counts as present above the phase-presence limit pm.DSM, as in phase selection
-            if( !( pa && pb ) && mode >= 2 )
-            {
-                pa = ta > pm.DSM && !parkA; pb = tb > pm.DSM && !parkB;
-                if( pa && pb ) continue;   // both present only below presentMin: left as they are
-            }
-            if( !( pa && pb ) && !( mode >= 2 && ( pa || pb ) ) )
-                continue;
-            used[(size_t)a] = used[(size_t)b] = 1;
-            // share of each copy's major end-members, kept as is and swapped
-            double keep = 0., swap = 0.;
-            for( long int i = 0; i < n; i++ )
-            {
-                const double xa = pa ? std::max( pm.X[ja+i], 0. ) / ta : 0., xb = pb ? std::max( pm.X[jb+i], 0. ) / tb : 0.;
-                if( isMajor( ja+i ) ) { keep += xa; swap += xb; }
-                if( isMajor( jb+i ) ) { keep += xb; swap += xa; }
-            }
-            const bool doSwap = swap > keep + 1e-9;
-            native_trace_decide( "twinlabel a=%ld b=%ld keep=%.6g swap=%.6g swapped=%d", (long)a, (long)b, keep, swap, doSwap ? 1 : 0 );
-            if( !doSwap )
-                continue;
-            for( long int i = 0; i < n; i++ )
-            {
-                const long int j1 = ja+i, j2 = jb+i;
-                for( double* v : { pm.X, pm.Y, pm.XY, pm.lnGam, pm.lnGmo, pm.Gamma, pm.Wx, pm.F, pm.Fx, pm.F0, pm.Y_la, pm.Y_w } )
-                    if( v ) std::swap( v[j1], v[j2] );
-            }
-            for( double* v : { pm.XF, pm.YF, pm.XFA, pm.YFA, pm.XFs, pm.Falps, pm.Falp, pm.FVOL, pm.FWGT } )
-                if( v ) std::swap( v[a], v[b] );
-            nSwap++;
-            ipm_logger->debug( "Optima: two copies of one solid solution swapped their amounts to match their major end-members ({} and {})",
-                               char_array_to_string( pm.SF[a]+MAXSYMB, MAXPHNAME ), char_array_to_string( pm.SF[b]+MAXSYMB, MAXPHNAME ) );
-        }
-    if( nSwap > 0 )
-        RefreshFromAmounts();
-    return nSwap;
 }
 
 /// Starts the per-run record of the curvature floor: which phases are twins, none fired yet.
@@ -3839,6 +3746,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         for( Optima::Index bk = 0; bk < opts.ibasicvars.size(); bk++ )
                         {
                             const long int i = (long int)opts.ibasicvars[bk];
+                            if( i >= L ) continue;   // a control-condition slot, not a species
                             // the step the finite-difference loop below would take for this column
                             const double hRel = std::fabs( pm.X[i] ) * 1e-7;
                             double hCol = std::max( hRel, dcFloor * 10. );
@@ -4521,7 +4429,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // a corner where almost all water sits in hydrated solids and the brine is far outside the model's range. The
         // check reads the water amount against the most water the bulk H and O can form (kDryCap).
         long int kDryIdx = -1; double kDryCap = 0.;
-        if( pa_p->OptimaDryTrapFloor > 0. && pm.pNP == 0 && R == 0 && pm.LO >= 0 && pm.LO < L )
+        if( pa_p->OptimaDryTrapFloor > 0. && !referenceMode && pm.pNP == 0 && R == 0 && pm.LO >= 0 && pm.LO < L )
         {
             bool brine = false;
             for( long int k = 0; k < pm.FIs; k++ )
@@ -5221,7 +5129,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         if( kDryIdx >= 0 && !wantSens && !result.succeeded && state.x[kDryIdx] < 1e-6 * kDryCap )
         {
             const double lo0 = problem.xlower[kDryIdx];
-            double fl = std::max( pa_p->OptimaDryTrapFloor * kDryCap, lo0 );
+            double fl = std::min( std::max( pa_p->OptimaDryTrapFloor * kDryCap, lo0 ), problem.xupper[kDryIdx] );   // never above the water's own upper bound
             const long int it0 = (long int)result.iterations;
             problem.xlower[kDryIdx] = fl;
             state = initialState;
@@ -5463,7 +5371,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     }
                 g_tpdStrongSearch = strongWas;
             }
-            const bool keepHeld = pinOk && !( pinTpd < -std::max( pa_p->OptimaTpdAccept, 1e-6 ) );
+            // a member whose own lower bound lies above the floor may not be held below it
+            bool pinBoundsOk = true;
+            for( size_t q = 0; q < pinned.size(); q++ )
+                if( pinLo[q] > dcFloor * ( 1. + 1e-9 ) ) pinBoundsOk = false;
+            const bool keepHeld = pinOk && pinBoundsOk && !( pinTpd < -std::max( pa_p->OptimaTpdAccept, 1e-6 ) );
             if( !keepHeld )
                 for( size_t q = 0; q < pinned.size(); q++ ) { problem.xlower[pinned[q]] = pinLo[q]; problem.xupper[pinned[q]] = pinHi[q]; }
             long int itBack = 0;
@@ -6108,6 +6020,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             && ws > 10. * state.x[pm.LO] )
                         {
                             native_trace_decide( "pswater loop=%ld water=%.3e seed=%.3e", (long)psLoop, state.x[pm.LO], ws );
+                            // a failed trial gives back the candidate that entered this step
+                            const Optima::State pwKeptState = state;
+                            const Optima::Result pwKeptResult = result;
                             state.x[pm.LO] = ws;
                             psWaterDone = true;
                             // During this solve, a solid that holds H and O may not hold more than half of the
@@ -6163,8 +6078,16 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                 applyStall( pwResult );
                                 optimaIterTotal += pwResult.iterations;
                             }
-                            state = pwState;
-                            result = pwResult;
+                            if( pwResult.succeeded )
+                            {
+                                state = pwState;
+                                result = pwResult;
+                            }
+                            else
+                            {
+                                state = pwKeptState;
+                                result = pwKeptResult;
+                            }
                             continue;
                         }
                     }
@@ -6455,9 +6378,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             fpOptions.maxiters = 100;
             solverFP.setOptions( fpOptions );
             Optima::State  fpState  = state;
-            Optima::Result fpResult = timed_solve( solverFP, problem, fpState );
+            Optima::Result fpResult;
+            bool fpThrew = false;
+            // the polish is optional: an error in it keeps the converged finish
+            try { fpResult = timed_solve( solverFP, problem, fpState ); }
+            catch( TError& ) { fpThrew = true; }
+            catch( std::exception& ) { fpThrew = true; }
             optimaIterTotal += fpResult.iterations;
-            const bool fpOk = fpResult.succeeded && !stallWatch->timedOut;
+            const bool fpOk = !fpThrew && fpResult.succeeded && !stallWatch->timedOut;
             native_trace_decide( "finpolish ok=%d it=%ld site=%s", fpOk ? 1 : 0, (long int)fpResult.iterations, site );
             stallWatch->window = savedWindow;
             stallWatch->timedOut = false;
@@ -6526,15 +6454,18 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         }
                     j0 = j1;
                 }
-                if( hj >= 0 )
+                const double fixAt = hj >= 0 ? std::max( problem.xlower[hj], dcFloor ) : 0.;
+                if( hj >= 0 && hX > fixAt )
                 {
                     g_hydDissolveDone = true;
-                    for( long int j = 0; j < L; j++ ) state.x[j] = pm.X[j];
-                    for( long int i = 0; i < N; i++ ) state.ye[i] = -pm.U[i];
+                    // the trial seed is built apart: `state` changes only if the free solve succeeds
+                    Optima::State hdState = state;
+                    for( long int j = 0; j < L; j++ ) hdState.x[j] = pm.X[j];
+                    for( long int i = 0; i < N; i++ ) hdState.ye[i] = -pm.U[i];
                     const double lo0 = problem.xlower[hj], hi0 = problem.xupper[hj];
-                    const double fixAt = std::max( lo0, dcFloor );
-                    state.x[pm.LO] += hW * hX;
-                    state.x[hj] = fixAt;
+                    // only the water of the hydrate amount that leaves goes to the water phase
+                    hdState.x[pm.LO] = std::min( hdState.x[pm.LO] + hW * ( hX - fixAt ), problem.xupper[pm.LO] );
+                    hdState.x[hj] = fixAt;
                     problem.xlower[hj] = fixAt;
                     problem.xupper[hj] = fixAt;
                     // Without the stall guard these two solves get their own limit of 1000 iterations
@@ -6544,7 +6475,6 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     Optima::Solver solverHD;
                     solverHD.setOptions( hdOptions );
                     stallWatch->reset();
-                    Optima::State hdState = state;
                     Optima::Result hdResult = timed_solve( solverHD, problem, hdState );
                     applyStall( hdResult );
                     optimaIterTotal += hdResult.iterations;
@@ -8300,13 +8230,14 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         for( long int b = 0; b < FIs; b++ )
         {
             if( b == a || pm.L1[b] != pm.L1[a] || !solid( b ) || amount( b ) > pm.DSM ) continue;
-            std::vector<long int> m( (size_t)pm.L1[a], -1 ); bool ok = true;
+            std::vector<long int> m( (size_t)pm.L1[a], -1 ); std::vector<char> usedR( (size_t)pm.L1[b], 0 ); bool ok = true;
             for( long int q = 0; q < pm.L1[a] && ok; q++ )
             {
+                // one to one: same formula and same standard energy (a copy has both; bcc and fcc do not)
                 for( long int r = 0; r < pm.L1[b]; r++ )
-                    if( formula( start[(size_t)a]+q ) == formula( start[(size_t)b]+r ) ) { m[(size_t)q] = r; break; }
-                // a copy has the same standard energies; two different phases (bcc and fcc) do not
-                ok = m[(size_t)q] >= 0 && pm.G0[start[(size_t)a]+q] == pm.G0[start[(size_t)b]+m[(size_t)q]];
+                    if( !usedR[(size_t)r] && formula( start[(size_t)a]+q ) == formula( start[(size_t)b]+r )
+                        && pm.G0[start[(size_t)a]+q] == pm.G0[start[(size_t)b]+r] ) { m[(size_t)q] = r; usedR[(size_t)r] = 1; break; }
+                ok = m[(size_t)q] >= 0;
             }
             if( !ok ) continue;
             // the same trial was rejected on this node before: skipped, but tried again after 20 calls
@@ -8331,6 +8262,9 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         Fs = snap( pm.F, pm.L ), lnGams = snap( pm.lnGam, pm.L ), Gammas = snap( pm.Gamma, pm.L ), DULs = snap( pm.DUL, pm.L ),
         DLLs = snap( pm.DLL, pm.L ), FitVars = snap( pm.FitVar, 5 ), BFs = snap( pm.BF, pm.FIs * pm.N ), BFCs = snap( pm.BFC, pm.N );
     const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
+    // a rejected trial also gives back the mass-balance residuals and the sensitivity of the kept answer
+    const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb;
+    const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
     const double FXs = pm.FX, scf0 = prev_scfact;
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
     const double moved = amount( from );
@@ -8340,7 +8274,13 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         pm.Y[jt] += pm.Y[jf]; pm.X[jt] = pm.Y[jt]; pm.Y[jf] = pm.X[jf] = 0.;
     }
     long int fia = 0, ipm = 0; double dt = 0., Gnew = 0.; bool accept = false; std::string why;
-    struct Budget { explicit Budget( long int n ) { g_optimaIterBudget = n; } ~Budget() { g_optimaIterBudget = -1; } } budget( 300 );
+    // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
+    struct Budget {
+        long int outer;
+        explicit Budget( long int n ) : outer( g_optimaIterBudget ) { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }
+        ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
+                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1; }
+    } budget( 300 );
     pm.pNP = 1;
     try
     {
@@ -8364,6 +8304,8 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         if( pm.BF && !BFs.empty() ) std::copy( BFs.begin(), BFs.end(), pm.BF );
         if( pm.BFC && !BFCs.empty() ) std::copy( BFCs.begin(), BFCs.end(), pm.BFC );
         zeroed_floor_amount = zeroed0; phase_floor_parked = parked0; prev_scfact = scf0;
+        if( pm.C && !Cs0.empty() ) std::copy( Cs0.begin(), Cs0.end(), pm.C );
+        optima_dndb = dndb0; optima_dndb_rows = dndbRows0; optima_dndb_cols = dndbCols0;
         pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
@@ -8414,12 +8356,13 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
         for( long int b = 0; b < pm.FIs; b++ )
         {
             if( b == k || !solidSS( b ) || !nearAbsent( b ) || pm.L1[b] != pm.L1[k] ) continue;
-            std::vector<long int> m( (size_t)pm.L1[k], -1 ); bool ok = true;
+            std::vector<long int> m( (size_t)pm.L1[k], -1 ); std::vector<char> usedR( (size_t)pm.L1[b], 0 ); bool ok = true;
             for( long int q = 0; q < pm.L1[k] && ok; q++ )
             {
-                for( long int r = 0; r < pm.L1[b]; r++ )
-                    if( std::equal( pm.A + (start[(size_t)k]+q)*pm.N, pm.A + (start[(size_t)k]+q+1)*pm.N, pm.A + (start[(size_t)b]+r)*pm.N ) )
-                    { m[(size_t)q] = r; break; }
+                for( long int r = 0; r < pm.L1[b]; r++ )   // one to one: each end-member of b takes one of k
+                    if( !usedR[(size_t)r]
+                        && std::equal( pm.A + (start[(size_t)k]+q)*pm.N, pm.A + (start[(size_t)k]+q+1)*pm.N, pm.A + (start[(size_t)b]+r)*pm.N ) )
+                    { m[(size_t)q] = r; usedR[(size_t)r] = 1; break; }
                 ok = m[(size_t)q] >= 0;
             }
             if( ok ) { map = m; return b; }
@@ -8450,6 +8393,9 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
         Fs = snap( pm.F, pm.L ), lnGams = snap( pm.lnGam, pm.L ), Gammas = snap( pm.Gamma, pm.L ), DULs = snap( pm.DUL, pm.L ),
         DLLs = snap( pm.DLL, pm.L ), FitVars = snap( pm.FitVar, 5 ), BFs = snap( pm.BF, pm.FIs * pm.N ), BFCs = snap( pm.BFC, pm.N );
     const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
+    // a rejected trial also gives back the mass-balance residuals and the sensitivity of the kept answer
+    const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb;
+    const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
     const double FXs = pm.FX, scf0 = prev_scfact;
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
     const double amt = 0.1 * solids;
@@ -8463,7 +8409,13 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
         pm.Y[bestStart+q] = pm.X[bestStart+q] = amt * bestY[(size_t)q];
     }
     long int fia = 0, ipm = 0; double dt = 0., Gnew = 0.; bool accept = false; std::string why;
-    struct Budget { explicit Budget( long int n ) { g_optimaIterBudget = n; } ~Budget() { g_optimaIterBudget = -1; } } budget( 300 );
+    // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
+    struct Budget {
+        long int outer;
+        explicit Budget( long int n ) : outer( g_optimaIterBudget ) { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }
+        ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
+                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1; }
+    } budget( 300 );
     pm.pNP = 1;
     try
     {
@@ -8487,6 +8439,8 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
         if( pm.BF && !BFs.empty() ) std::copy( BFs.begin(), BFs.end(), pm.BF );
         if( pm.BFC && !BFCs.empty() ) std::copy( BFCs.begin(), BFCs.end(), pm.BFC );
         zeroed_floor_amount = zeroed0; phase_floor_parked = parked0; prev_scfact = scf0;
+        if( pm.C && !Cs0.empty() ) std::copy( Cs0.begin(), Cs0.end(), pm.C );
+        optima_dndb = dndb0; optima_dndb_rows = dndbRows0; optima_dndb_cols = dndbCols0;
         pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );
