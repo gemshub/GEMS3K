@@ -224,7 +224,7 @@ static void apply_optima_snap( Optima::Options& o, long int snapAfter )
 }
 
 static void apply_optima_linesearch( Optima::Options& o, double factor, long int stallEscape = 0,
-                                     long int rejectWorse = 0 )
+                                     long int rejectWorse = 0, long int skipHessian = 0 )
 {
     if( factor < 0. )
     {
@@ -243,6 +243,11 @@ static void apply_optima_linesearch( Optima::Options& o, double factor, long int
     o.linesearch.reject_if_worse = rejectWorse > 0 && !g_optimaLSEscapeOff;
 #else
     (void)rejectWorse;
+#endif
+#ifdef OPTIMA_LINESEARCH_SKIP_HESSIAN   // pa_OptimaLSSkipHessian needs an Optima build with this field
+    o.linesearch.skip_hessian_at_trials = skipHessian > 0;
+#else
+    (void)skipHessian;
 #endif
     o.linesearch.trigger_when_current_error_is_greater_than_previous_error_by_factor = factor;
 }
@@ -2252,7 +2257,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
     options.convergence.tolerance = pa_p->OptimaTol;
     options.jumpahead = pa_p->OptimaJumpAhead > 0;   // pa_OptimaJumpAhead
     apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
-                             pa_p->OptimaLSRejectWorse );
+                             pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
     apply_optima_lu( options, pa_p->OptimaPartialPivLU );
 
         // ---- Stall / wall-clock guard for the pre-solve ----
@@ -4297,7 +4302,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             options.jumpahead = pa_p->OptimaJumpAhead > 0;
             native_trace_decide( "optimajumpahead on=%d", options.jumpahead ? 1 : 0 );
             apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
-                             pa_p->OptimaLSRejectWorse );
+                             pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
             apply_optima_lu( options, pa_p->OptimaPartialPivLU );
             // pa_OptimaLSWarmTrials: a warm call starts near the answer, where the full line search costs many
             // evaluations per step for little gain; cap its trials there.
