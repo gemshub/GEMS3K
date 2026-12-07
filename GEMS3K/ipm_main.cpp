@@ -598,7 +598,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              " pa_OptimaLineSearch=%.6e pa_OptimaFDDiagFloor=%ld"
              " pa_OptimaLSStallEscape=%ld pa_OptimaLSWindow=%ld pa_OptimaLSRejectWorse=%ld"
              " pa_OptimaTpdAccept=%.6e pa_OptimaCgSeed=%.6e pa_OptimaColdRetry=%ld pa_OptimaFinish=%ld pa_OptimaAcceptRepair=%ld pa_NativeOptimaFinish=%ld pa_OptimaCollapseCheck=%ld"
-             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld pa_IpmFullStep=%g pa_IpmKktCond=%g pa_IpmQrGivens=%ld pa_SatTest=%g pa_OptimaCopySwap=%ld pa_IpmTwinLabel=%ld pa_NoWaterLogO2=%g pa_IpmNoProgressNoSS=%ld pa_OptimaTpdReseed=%ld pa_OptimaExactActivity=%ld pa_OptimaHydDissolve=%ld pa_OptimaWaterCap=%ld pa_OptimaStallWindowWarm=%ld pa_OptimaEarlyCapWait=%ld pa_OptimaColdTieSeed=%.6e pa_OptimaFinishPolish=%ld pa_NativeFinishTarget=%ld pa_OptimaLSSkipHessian=%ld\n",
+             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld pa_IpmFullStep=%g pa_IpmKktCond=%g pa_IpmQrGivens=%ld pa_SatTest=%g pa_OptimaCopySwap=%ld pa_IpmTwinLabel=%ld pa_NoWaterLogO2=%g pa_IpmNoProgressNoSS=%ld pa_OptimaTpdReseed=%ld pa_OptimaExactActivity=%ld pa_OptimaHydDissolve=%ld pa_OptimaWaterCap=%ld pa_OptimaStallWindowWarm=%ld pa_OptimaEarlyCapWait=%ld pa_OptimaColdTieSeed=%.6e pa_OptimaFinishPolish=%ld pa_NativeFinishTarget=%ld pa_OptimaLSSkipHessian=%ld pa_OptimaDryTrapFloor=%.6e pa_IpmBrineDryStart=%.6e\n",
              (int)pa->PC, (int)pa->PD, (int)pa->PRD, (int)pa->PSM, (int)pa->DP,
              (int)pa->DW, (int)pa->DT, (int)pa->PLLG, (int)pa->PE, (int)pa->IIM,
              pa->DG, pa->DHB, pa->DS, pa->DK, pa->DF, pa->DFM,
@@ -629,7 +629,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              (long)pa->OptimaPreSolveSeed, (long)pa->OptimaColdLevel, (long)pa->OptimaLevelStart,
              (long)pa->OptimaFastCollapse, (long)pa->OptimaFrozenCut, (long)pa->OptimaDryOut, (long)pa->OptimaTailStop,
              (long)pa->OptimaTailStopWarm, (long)pa->OptimaTailDryOnly, (long)pa->OptimaWaterKeep, (long)pa->OptimaSnapLeaving, (long)pa->OptimaPartialPivLU, (long)pa->IpmQrSortPivot, (long)pa->OptimaLSWarmTrials,
-             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent, pa->IpmFullStep, pa->IpmKktCond, (long)pa->IpmQrGivens, (double)pa->SatTest, (long)pa->OptimaCopySwap, (long)pa->IpmTwinLabel, (double)pa->NoWaterLogO2, (long)pa->IpmNoProgressNoSS, (long)pa->OptimaTpdReseed, (long)pa->OptimaExactActivity, (long)pa->OptimaHydDissolve, (long)pa->OptimaWaterCap, (long)pa->OptimaStallWindowWarm, (long)pa->OptimaEarlyCapWait, pa->OptimaColdTieSeed, (long)pa->OptimaFinishPolish, (long)pa->NativeFinishTarget, (long)pa->OptimaLSSkipHessian );
+             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent, pa->IpmFullStep, pa->IpmKktCond, (long)pa->IpmQrGivens, (double)pa->SatTest, (long)pa->OptimaCopySwap, (long)pa->IpmTwinLabel, (double)pa->NoWaterLogO2, (long)pa->IpmNoProgressNoSS, (long)pa->OptimaTpdReseed, (long)pa->OptimaExactActivity, (long)pa->OptimaHydDissolve, (long)pa->OptimaWaterCap, (long)pa->OptimaStallWindowWarm, (long)pa->OptimaEarlyCapWait, pa->OptimaColdTieSeed, (long)pa->OptimaFinishPolish, (long)pa->NativeFinishTarget, (long)pa->OptimaLSSkipHessian, pa->OptimaDryTrapFloor, pa->IpmBrineDryStart );
 
     // ---- EFF: the effective value of every auto-gated setting -------------
     // The SET line is literal (what the project file carries). For a three-valued field a
@@ -4164,7 +4164,6 @@ void TMultiBase::CopyDefinitionWarning( const double* g0 )
                          "energies): {}. Keep both copies only to model a miscibility gap. Try: otherwise switch one copy of each pair off; "
                          "two copies make the result depend on the starting point and cost extra iterations.", n, pairs );
 }
-
 void TMultiBase::GEM_IPM( long int /*rLoop*/ )
 {
     long int i, j, eRet, status=0; long int csRet=0;
@@ -4191,6 +4190,9 @@ void TMultiBase::GEM_IPM( long int /*rLoop*/ )
 //          Set_DC_limits( false );
 
 mEFD:  // Mass balance refinement (formerly EnterFeasibleDomain())
+     // pa_IpmBrineDryStart: a brine start with almost no water gets more water; the mass balance refinement
+     // below restores the balance.
+     BrineDryStart( pa_p->IpmBrineDryStart );
      native_trace_stage( pm, pa_p, "MBR", "enter", -1, true );
      eRet = MassBalanceRefinement( pm.K2 ); // Here the MBR() algorithm is called
      native_trace_stage( pm, pa_p, "MBR", "exit", eRet, true );
@@ -7014,6 +7016,32 @@ double TMultiBase::DikinsCriterion(  long int N, bool initAppr )
 
   ipm_logger->trace("DikinsCriterion {}", PCI);
   return PCI;
+}
+
+/// pa_IpmBrineDryStart: a brine start (Pitzer, EUNIQUAC or ELVIS water) with almost no water gets its water
+/// raised to the set fraction of the most water the bulk can form. The brine models fail when almost no water is left.
+void TMultiBase::BrineDryStart( double frac )
+{
+    if( frac <= 0. || pm.LO < 0 || pm.FIs <= 0 || pm.PHC[0] != PH_AQUEL )
+        return;
+    const char m = pm.sMod[0][0];
+    if( m != 'Z' && m != 'Q' && m != 'J' )
+        return;
+    double bH = 0., bO = 0.;
+    for( long int i = 0; i < pm.N; i++ )
+    {
+        std::string ic = char_array_to_string( pm.SB[i], MAXICNAME );
+        ic.erase( ic.find_last_not_of( " \t" ) + 1 );
+        if( ic == "H" ) bH = pm.B[i];
+        if( ic == "O" ) bO = pm.B[i];
+    }
+    const double wNew = frac * std::min( 0.5 * bH, bO );
+    if( pm.Y[pm.LO] < wNew && wNew > pm.XwMinM )
+    {
+        native_trace_decide( "ipmbrinestart water=%.3e raised=%.3e", pm.Y[pm.LO], wNew );
+        ipm_logger->debug( "Brine start: water raised from {:.3e} to {:.3e} mol", pm.Y[pm.LO], wNew );
+        pm.Y[pm.LO] = wNew;
+    }
 }
 
 /// Estimation of the descent step length LM

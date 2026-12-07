@@ -624,6 +624,14 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaLSSkipHessian: Optima solver: a line-search trial point evaluates the error only, without the Hessian;
     /// the accepted point is evaluated in full. Needs an Optima build with this option. 0 = off, default 1.
     long int OptimaLSSkipHessian = 1;
+    /// pa_OptimaDryTrapFloor: Optima solver: a cold solve of a concentrated-brine system (Pitzer or UNIQUAC water) that
+    /// sits with almost no water while the bulk could form much more is stopped and solved again from its start with
+    /// the water kept at or above this fraction of the most water the bulk can form. The floor is then lowered as far
+    /// as the water model's valid molality allows, and removed for a last free solve. 0 = off, default 0.01.
+    double OptimaDryTrapFloor = 0.01;
+    /// pa_IpmBrineDryStart: GEMS3K IPM solver, brine water (Pitzer, EUNIQUAC or ELVIS) only: a start with less water
+    /// than this fraction of the most water the bulk can form gets its water raised to that fraction. 0 = off, default 0.01.
+    double IpmBrineDryStart = 0.01;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -2075,6 +2083,7 @@ protected:
     long int MakeAndSolveSystemOfLinearEquations( long int N, bool initAppr );
     double DikinsCriterion(  long int N, bool initAppr );
     double StepSizeEstimate( bool initAppr );
+    void BrineDryStart( double frac );
     void Restore_Y_YF_Vectors();
     double RescaleToSize( bool standard_size ); // replaced calcSfactor() 30.08.2009 DK
     long int SpeciationCleanup( double AmountThreshold, double ChemPotDiffCutoff ); // added 25.03.10 DK
@@ -2295,7 +2304,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaDryOut, f_pa_OptimaTailStop, f_pa_OptimaTailStopWarm, f_pa_OptimaTailDryOnly, f_pa_OptimaWaterKeep,
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
-    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian
+    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian, f_pa_OptimaDryTrapFloor, f_pa_IpmBrineDryStart
 
 } MULTI_DYNAMIC_FIELDS;
 

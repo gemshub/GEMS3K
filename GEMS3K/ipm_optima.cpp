@@ -3729,7 +3729,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     if( isAqueousLike )
                     {
                         const long int w = pm.LO;
-                        const double Xw = std::max( pm.X[w], dcFloor );
+                        double Xw = std::max( pm.X[w], dcFloor );
                         for( long int j = j0; j < j1; j++ )
                         {
                             if( j == w ) continue;
@@ -4517,6 +4517,24 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // pa_OptimaTailDryOnly: 0 = every solve, 1 = only the dry solve, 2 = also a warm call whose left-over
         // error sits only on members of nearly vanished non-aqueous solution phases, 3 = that also in a cold call,
         // 4 = as 3, and the hold (runTailPin) also after a phase-selection solve
+        // pa_OptimaDryTrapFloor: a cold solve of a concentrated-brine system (Pitzer, UNIQUAC or ELVIS water) can sink into
+        // a corner where almost all water sits in hydrated solids and the brine is far outside the model's range. The
+        // check reads the water amount against the most water the bulk H and O can form (kDryCap).
+        long int kDryIdx = -1; double kDryCap = 0.;
+        if( pa_p->OptimaDryTrapFloor > 0. && pm.pNP == 0 && R == 0 && pm.LO >= 0 && pm.LO < L )
+        {
+            bool brine = false;
+            for( long int k = 0; k < pm.FIs; k++ )
+                if( pm.PHC[k] == PH_AQUEL ) { const char c = pm.sMod[k][0]; brine = ( c == 'Z' || c == 'Q' || c == 'J' ); break; }
+            const long int xH = ic_index_by_name( pm, "H" ), xO = ic_index_by_name( pm, "O" );
+            if( brine && xH >= 0 && xO >= 0 )
+            {
+                kDryCap = std::min( 0.5 * pm.B[xH], pm.B[xO] );
+                if( kDryCap > 1. ) kDryIdx = pm.LO;
+            }
+        }
+        auto kDryOff = std::make_shared<bool>( true );    // the stop acts only while the primary solve runs
+        auto kDryHit = std::make_shared<bool>( false );   // the stop fired in that solve
         const long int kTailMode = pa_p->OptimaTailDryOnly;
         const bool kTailWarm = pm.pNP != 0;
         // mode 3 in a cold call only without control conditions: the hold and the stop-point check need R == 0
@@ -4536,7 +4554,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                  kEarlyTrendMinRate,
                  earlyTrend, earlyTrendArmed, earlyTrendProbeN, earlyTrendSeen,
                  earlyCapN, earlyCapWait, earlyCap, earlyCapArmed, earlyStopDwRel,
-                 aqPhaseIdxTrend, phDec, phMax, phLast, ffFrozenN, ffDivR, ffRisesN, ffCollapseR, frozenCutN, kTailTol, kTailN, kTailMode, kTailWarm, kTailCold, kVanished, solidPhaseOf]
+                 aqPhaseIdxTrend, phDec, phMax, phLast, ffFrozenN, ffDivR, ffRisesN, ffCollapseR, frozenCutN, kTailTol, kTailN, kTailMode, kTailWarm, kTailCold, kVanished, solidPhaseOf, kDryIdx, kDryCap, kDryOff, kDryHit]
                 ( Optima::ConvergenceCheckArgs const& args ) -> bool
                 {
                     // pa_OptimaFastCollapse: the quick first try stops at once when its energy has grown to more
@@ -4884,6 +4902,18 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             }
                         }
                     }
+                    // pa_OptimaDryTrapFloor: every 100 steps of the primary solve, water below 1e-6 of what the bulk can form
+                    // is the dry trap; the solve stops (folded to a failure) and is redone with a water floor below.
+                    if( !*kDryOff && kDryIdx >= 0 && args.result.iterations > 0 && args.result.iterations % 100 == 0
+                        && kDryIdx < (long int)args.u.x.size() && args.u.x[kDryIdx] < 1e-6 * kDryCap && args.E.error() > kTailTol )
+                    {
+                        native_trace_decide( "drytrap it=%ld water=%.3e cap=%.3e err=%.3e", (long)args.result.iterations,
+                                             (double)args.u.x[kDryIdx], kDryCap, args.E.error() );
+                        stallWatch->stalled = true;
+                        *kDryOff = true;
+                        *kDryHit = true;
+                        return true;
+                    }
                     if( stallWatch->window <= 0 ) return false;
                     const double e = args.E.errorx();
                     double comp = 0.;
@@ -5174,12 +5204,76 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         Optima::Sensitivity sensitivity( dims );
         // Arm the cap here and nowhere earlier: late arming scopes it to the first attempt.
         *earlyCapArmed = ( earlyCapN > 0 );
+        *kDryOff = ( kDryIdx < 0 ) || wantSens;
+        *kDryHit = false;
         Optima::Result result = wantSens ? timed_solve( solver, problem, state, sensitivity )
                                          : timed_solve( solver, problem, state );
+        const bool dryTrapHit = *kDryHit;
+        *kDryOff = true;
         // Returning true from convergence.check means "stop", and Optima reports that as
         // success, so an early stop is folded back to a failure here, before anything reads
         // result.succeeded.
-        if( *earlyTrend || *earlyCap ) result.succeeded = false;
+        if( *earlyTrend || *earlyCap || dryTrapHit ) result.succeeded = false;
+        // pa_OptimaDryTrapFloor: a primary solve that ended in the dry trap is solved again from its start with water kept
+        // at or above the floor (a box bound, carried by every later step). If the water ends on the floor, the floor is
+        // lowered to what the water model's valid molality allows (Pitzer/UNIQUAC 20 mol/kg); if even that binds, the
+        // water species are held at their floor for a dry solve. A last free solve removes the floor.
+        if( kDryIdx >= 0 && !wantSens && !result.succeeded && state.x[kDryIdx] < 1e-6 * kDryCap )
+        {
+            const double lo0 = problem.xlower[kDryIdx];
+            double fl = std::max( pa_p->OptimaDryTrapFloor * kDryCap, lo0 );
+            const long int it0 = (long int)result.iterations;
+            problem.xlower[kDryIdx] = fl;
+            state = initialState;
+            state.x[kDryIdx] = std::max( state.x[kDryIdx], fl );
+            *earlyCapArmed = false; *earlyCap = false; *earlyTrend = false;
+            stallWatch->reset(); stallWatch->stalled = false;
+            Optima::Solver solverDT; solverDT.setOptions( options );
+            Optima::Result rt = timed_solve( solverDT, problem, state );
+            long int itAll = it0 + (long int)rt.iterations, stages = 0; int dry = -1;
+            bool ok = rt.succeeded && !stallWatch->timedOut;
+            bool binding = state.x[kDryIdx] <= fl * ( 1. + 1e-6 );
+            long int j0Aq = 0, j1Aq = 0;
+            for( long int k = 0, jj = 0; k < pm.FI; jj += pm.L1[k], k++ )
+                if( pm.PHC[k] == PH_AQUEL ) { j0Aq = jj; j1Aq = jj + pm.L1[k]; break; }
+            for( int st = 0; st < 3 && ok && binding; st++ )
+            {
+                double sol = 0.;
+                for( long int j = j0Aq; j < j1Aq; j++ ) if( j != kDryIdx ) sol += std::max( state.x[j], 0. );
+                const double f1 = std::max( sol / ( 0.018015 * 20. ), lo0 );
+                if( !( f1 < 0.99 * fl ) ) break;
+                fl = f1; problem.xlower[kDryIdx] = fl;
+                Optima::Solver solverDS; solverDS.setOptions( options ); stallWatch->reset();
+                Optima::Result rs = timed_solve( solverDS, problem, state );
+                itAll += (long int)rs.iterations; ok = rs.succeeded && !stallWatch->timedOut; stages++;
+                binding = state.x[kDryIdx] <= fl * ( 1. + 1e-6 );
+            }
+            problem.xlower[kDryIdx] = lo0;
+            Optima::Options freeOptions = options;
+            if( ok && binding )
+            {
+                std::vector<std::pair<long int,double>> up;
+                for( long int j = j0Aq; j < j1Aq; j++ ) { up.emplace_back( j, problem.xupper[j] ); problem.xupper[j] = problem.xlower[j]; state.x[j] = problem.xlower[j]; }
+                Optima::Solver solverDD; solverDD.setOptions( options ); stallWatch->reset();
+                Optima::Result rd = timed_solve( solverDD, problem, state );
+                itAll += (long int)rd.iterations; ok = rd.succeeded && !stallWatch->timedOut; dry = ok ? 1 : 0;
+                for( const auto& u : up ) problem.xupper[u.first] = u.second;
+                freeOptions.maxiters = std::min( freeOptions.maxiters, 300u );
+            }
+            long int freeIt = -1;
+            if( ok )
+            {
+                Optima::Solver solverDF; solverDF.setOptions( freeOptions ); stallWatch->reset();
+                Optima::Result rf = timed_solve( solverDF, problem, state );
+                itAll += (long int)rf.iterations; ok = rf.succeeded && !stallWatch->timedOut; freeIt = (long int)rf.iterations;
+                rt = rf;
+            }
+            native_trace_decide( "drytrapfloor floor=%.3e stages=%ld dry=%d free_it=%ld ok=%d water=%.3e",
+                                 fl, stages, dry, freeIt, ok ? 1 : 0, state.x[kDryIdx] );
+            result = rt;
+            result.iterations = itAll;
+            result.succeeded = ok;
+        }
         if( Optima::trace::file() )
         {
             // First pass = reduced pre-solve and cheap-Hessian attempt (if any) plus the first full solve.
