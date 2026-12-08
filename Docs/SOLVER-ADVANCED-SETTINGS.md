@@ -71,6 +71,11 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_HopAcceptRepair` | 1 (on) | HOP and SHP. The Optima part can correct a small element-balance error before its acceptance test. 0 = off. |
 | `pa_HopNoProgTargets` | 1 (on) | HOP and SHP. The no-progress stop (`pa_IpmNoProgress`) of the GEMS3K IPM part also works with a pH or Eh target. 0 = off. |
 | `pa_HopPHAgree` | 0.05 (on) | HOP and SHP. An Optima result with an extreme pH is kept when the GEMS3K IPM result has a pH within this value. 0 = off. |
+| `pa_OptimaPolishGiveUp` | 10 (on) | Optima. The short solve after the Optima finish stops when its optimality error does not halve in this number of steps. The finish result is then kept. 0 = off. |
+| `pa_IpmWarmMbrOptima` | 1 (on) | GEMS3K IPM solver, warm start. When the mass balance refinement fails after a phase change, Optima continues from that state. A cold start follows only if Optima also fails. 0 = off. |
+| `pa_FixedAmountCheck` | 1 (on) | All modes. When the lower limits of the species need more of an element than the bulk composition contains, the call stops at once with an input error. 0 = off. |
+| `pa_NativeRescueCap` | 2000 | GEMS3K IPM solver. When it stops without progress, the first Optima attempt gets this step limit. The limit is never below `pa_NativeOptimaFinish`. 0 = `pa_NativeOptimaFinish`. |
+| `pa_OptimaStallNetFloor` | 1000 | Optima. The smallest step limit of the last solve after a stall. `pa_OptimaStallNetFactor` sets the limit as a multiple of the stall step. |
 | `pa_IpmLevelStart` | 2 (on) | A cold-start calculation (AIA) on a system without aqueous, gas or sorption phases starts from the leveled solution. This is a linear calculation with the mixed phases at their best compositions. |
 | `pa_IpmQrSortPivot` | 100 (on) | A step with at least this number of active species uses a faster and more accurate method for its equations. |
 | `pa_RescueWalkSteps` | 8 | Sets the number of equal steps in the walk from the previous result to the new composition. |
