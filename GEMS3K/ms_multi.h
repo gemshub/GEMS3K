@@ -635,7 +635,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// than this fraction of the most water the bulk can form gets its water raised to that fraction. 0 = off, default 0.01.
     double IpmBrineDryStart = 0.01;
     /// pa_HopLegCap: HOP/SHP without a pH or Eh target: the Optima part after a converged GEMS3K IPM result stops after
-    /// this many steps, and the GEMS3K IPM result is reported as OK. 0 = off, default 1500.
+    /// this many steps. Its point is kept if it passed the acceptance test with a lower G; else the GEMS3K IPM result is
+    /// reported as OK. 0 = off, default 1500.
     long int HopLegCap = 1500;
     /// pa_HopAcceptRepair: HOP/SHP: the Optima part that starts from a converged GEMS3K IPM result may correct a small
     /// element-balance error before its acceptance test. 0 = off, default 1.

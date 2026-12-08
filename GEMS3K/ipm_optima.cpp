@@ -8127,9 +8127,19 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             // as a leg that throws does; a converged leg that fails a later check keeps its own answer
             if( capHit() )
             {
-                // a cut leg's end point may still pass the later checks; native's converged answer is kept
-                native_trace_decide( "hop-legcap cap=%ld path=returned mk=%ld restored=native status=ok", kHopLegCap, (long)pm.MK );
-                restoreNative( "", true );
+                // A cut leg's end point that passed the acceptance test and has a lower G is kept;
+                // otherwise native's converged answer is kept.
+                const bool optimaLower = pm.MK == 0 && pm.FX != kTotalGibbsEnergyUnset && FXsave != kTotalGibbsEnergyUnset
+                    && pm.FX < FXsave - 1e-9 * std::max( 1., std::fabs( FXsave ) );
+                if( optimaLower )
+                    native_trace_decide( "hop-legcap cap=%ld path=returned mk=0 gopt=%.12e gnat=%.12e kept=optima status=ok",
+                                         kHopLegCap, pm.FX, FXsave );
+                else
+                {
+                    native_trace_decide( "hop-legcap cap=%ld path=returned mk=%ld gopt=%.12e gnat=%.12e restored=native status=ok",
+                                         kHopLegCap, (long)pm.MK, pm.FX, FXsave );
+                    restoreNative( "", true );
+                }
             }
             else if( pm.MK == 2 && optima_soft_unconverged )
             {
