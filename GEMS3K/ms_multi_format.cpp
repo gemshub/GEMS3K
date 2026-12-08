@@ -282,7 +282,12 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_HopLegCap", 0 , 0, 0, "# pa_HopLegCap: HOP/SHP without a pH or Eh target: the Optima part after a converged GEMS3K IPM result stops after this many steps; its point is kept if it passed the acceptance test with a lower G, else the GEMS3K IPM result is reported as OK; 0 = off { 1500 }" },
     { "pa_HopAcceptRepair", 0 , 0, 0, "# pa_HopAcceptRepair: HOP/SHP: the Optima part that starts from a converged GEMS3K IPM result may correct a small element-balance error before its acceptance test; 0 = off { 1 }" },
     { "pa_HopNoProgTargets", 0 , 0, 0, "# pa_HopNoProgTargets: HOP/SHP: the no-progress stop of the GEMS3K IPM part (pa_IpmNoProgress) also works with a pH or Eh target; 0 = off { 1 }" },
-    { "pa_HopPHAgree", 0 , 0, 0, "# pa_HopPHAgree: HOP/SHP: an Optima result with an extreme pH is kept when the GEMS3K IPM result has a pH within this value; 0 = off { 0.05 }" }
+    { "pa_HopPHAgree", 0 , 0, 0, "# pa_HopPHAgree: HOP/SHP: an Optima result with an extreme pH is kept when the GEMS3K IPM result has a pH within this value; 0 = off { 0.05 }" },
+    { "pa_OptimaPolishGiveUp", 0 , 0, 0, "# pa_OptimaPolishGiveUp: Optima finish polish: it stops after this many steps without halving its optimality error, and the finish answer is kept. 0 = off { 10 }" },
+    { "pa_IpmWarmMbrOptima", 0 , 0, 0, "# pa_IpmWarmMbrOptima: GEMS3K IPM solver, warm start: when the mass balance refinement fails after a phase change, Optima continues from that state before a cold start is tried. 0 = off { 1 }" },
+    { "pa_FixedAmountCheck", 0 , 0, 0, "# pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error. 0 = off { 1 }" },
+    { "pa_NativeRescueCap", 0 , 0, 0, "# pa_NativeRescueCap: GEMS3K IPM solver: the first Optima attempt after a stop without progress gets this step limit (at least pa_NativeOptimaFinish). 0 = pa_NativeOptimaFinish { 2000 }" },
+    { "pa_OptimaStallNetFloor", 0 , 0, 0, "# pa_OptimaStallNetFloor: Optima: the smallest step limit of the last re-solve after a stall (pa_OptimaStallNetFactor sets the multiple of the stall step). Default 1000 { 1000 }" }
 };
 
 
@@ -301,7 +306,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 196, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 201, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -702,6 +707,16 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_HopNoProgTargets, pa_p->HopNoProgTargets, _comment, false  );
     if( pa_p->HopPHAgree != pa_p_.HopPHAgree )
         prar.writeField(f_pa_HopPHAgree, pa_p->HopPHAgree, _comment, false  );
+    if( pa_p->OptimaPolishGiveUp != pa_p_.OptimaPolishGiveUp )
+        prar.writeField(f_pa_OptimaPolishGiveUp, pa_p->OptimaPolishGiveUp, _comment, false  );
+    if( pa_p->IpmWarmMbrOptima != pa_p_.IpmWarmMbrOptima )
+        prar.writeField(f_pa_IpmWarmMbrOptima, pa_p->IpmWarmMbrOptima, _comment, false  );
+    if( pa_p->FixedAmountCheck != pa_p_.FixedAmountCheck )
+        prar.writeField(f_pa_FixedAmountCheck, pa_p->FixedAmountCheck, _comment, false  );
+    if( pa_p->NativeRescueCap != pa_p_.NativeRescueCap )
+        prar.writeField(f_pa_NativeRescueCap, pa_p->NativeRescueCap, _comment, false  );
+    if( pa_p->OptimaStallNetFloor != pa_p_.OptimaStallNetFloor )
+        prar.writeField(f_pa_OptimaStallNetFloor, pa_p->OptimaStallNetFloor, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1107,7 +1122,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 196, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 201, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1756,6 +1771,16 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_HopNoProgTargets: rddar.readArray("pa_HopNoProgTargets" , &pa_p->HopNoProgTargets, 1);
             break;
         case f_pa_HopPHAgree: rddar.readArray("pa_HopPHAgree" , &pa_p->HopPHAgree, 1);
+            break;
+        case f_pa_OptimaPolishGiveUp: rddar.readArray("pa_OptimaPolishGiveUp" , &pa_p->OptimaPolishGiveUp, 1);
+            break;
+        case f_pa_IpmWarmMbrOptima: rddar.readArray("pa_IpmWarmMbrOptima" , &pa_p->IpmWarmMbrOptima, 1);
+            break;
+        case f_pa_FixedAmountCheck: rddar.readArray("pa_FixedAmountCheck" , &pa_p->FixedAmountCheck, 1);
+            break;
+        case f_pa_NativeRescueCap: rddar.readArray("pa_NativeRescueCap" , &pa_p->NativeRescueCap, 1);
+            break;
+        case f_pa_OptimaStallNetFloor: rddar.readArray("pa_OptimaStallNetFloor" , &pa_p->OptimaStallNetFloor, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

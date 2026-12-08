@@ -647,6 +647,16 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_HopPHAgree: HOP/SHP: an Optima result with an extreme pH is kept when the GEMS3K IPM result has a pH within
     /// this value. 0 = off, default 0.05.
     double HopPHAgree = 0.05;
+    /// pa_OptimaPolishGiveUp: Optima finish polish: it stops after this many steps without halving its optimality error, and the finish answer is kept. 0 = off.
+    long int OptimaPolishGiveUp = 10;
+    /// pa_IpmWarmMbrOptima: GEMS3K IPM solver, warm start: when the mass balance refinement fails after a phase change, Optima continues from that state before a cold start is tried. 0 = off.
+    long int IpmWarmMbrOptima = 1;
+    /// pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error. 0 = off.
+    long int FixedAmountCheck = 1;
+    /// pa_NativeRescueCap: GEMS3K IPM solver: the first Optima attempt after a stop without progress gets this step limit (at least pa_NativeOptimaFinish). 0 = pa_NativeOptimaFinish.
+    long int NativeRescueCap = 2000;
+    /// pa_OptimaStallNetFloor: Optima: the smallest step limit of the last re-solve after a stall (pa_OptimaStallNetFactor sets the multiple of the stall step). Default 1000.
+    long int OptimaStallNetFloor = 1000;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -2322,7 +2332,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
     f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian, f_pa_OptimaDryTrapFloor, f_pa_IpmBrineDryStart,
-    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree
+    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor
 
 } MULTI_DYNAMIC_FIELDS;
 

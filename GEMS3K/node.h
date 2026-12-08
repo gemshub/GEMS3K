@@ -1479,6 +1479,7 @@ protected:
     void WarnIfSystemTooLarge();
     /// Message that names each element with an amount below pa_DB (zero or negative included), or empty.
     std::string BulkAmountError() const;
+    std::string FixedAmountError() const;
     /// Build the failure report of a call, log it within the report limit, and write a dump within the dump limit.
     void ReportFailure( long int requested, long int st );
     /// Write the inputs of the failed call and its report into the dump directory; returns the file list path.

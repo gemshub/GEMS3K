@@ -341,10 +341,46 @@ std::string TNode::BulkAmountError() const
               + fmt::format( "{:g}", CNode->bIC[i] ) + " mol";
     }
     if( list.empty() )
-        return "";
+        return FixedAmountError();
     return fmt::format( "The amount of an element is zero, negative or too small: {}. The solvers need at least "
                         "{:g} mol (pa_DB) of each element. Set a small positive amount, for example 1e-9 mol, "
                         "or remove the element and its species from the system.", list, minB );
+}
+
+// pa_FixedAmountCheck: the lower limits of the species must not need more of an element than the bulk holds
+std::string TNode::FixedAmountError() const
+{
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) )
+        return "";
+    const double minB = multi_ptr()->base_param()->DB;
+    std::string list;
+    for( long int i = 0; i < CSD->nICb-1; i++ )   // the last element is the charge
+    {
+        const long int ich = IC_xDB_to_xCH( i );
+        double need = 0.;
+        bool negative = false;
+        std::string by;
+        for( long int jb = 0; jb < CSD->nDCb && !negative; jb++ )
+        {
+            const double lo = CNode->dll[jb];
+            if( !( lo > 0. ) )
+                continue;
+            const long int jch = DC_xDB_to_xCH( jb );
+            const double a = CSD->A[ jch * CSD->nIC + ich ];
+            if( a < 0. ) negative = true;   // a species that gives the element back: no simple bound
+            else if( a > 0. ) { need += a * lo; if( by.empty() ) by = CSD->DCNL[jch]; }
+        }
+        if( negative || !( need > CNode->bIC[i] * ( 1. + 1e-6 ) + minB ) )
+            continue;
+        if( !list.empty() )
+            list += ", ";
+        list += fmt::format( "{} needs {:g} mol, the bulk holds {:g} mol (for example {})", CSD->ICNL[ich], need, CNode->bIC[i], by );
+    }
+    if( list.empty() )
+        return "";
+    native_trace_decide( "fixedexcess" );
+    return fmt::format( "The lower limits of the species need more of an element than the bulk composition holds: {}. "
+                        "No result can meet these limits. Lower the limits or raise the bulk amount.", list );
 }
 
 namespace {

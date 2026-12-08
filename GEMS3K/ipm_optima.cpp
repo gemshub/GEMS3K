@@ -4300,6 +4300,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             bool dryDone = false;   // pa_OptimaDryOut: the water phase was taken out; do not look again
             bool wSeenWet = false;  // pa_OptimaDryOut: water was above the threshold at some step of this call
             long int stallAt = 0;   // pa_OptimaStallNetFactor: iterations of the first solve that the watch stopped (not cleared by reset())
+            // pa_OptimaPolishGiveUp: the solve is a finish polish; it gives up when its optimality error has not halved
+            // within this many steps, and the finish answer is kept. GEMS3K_POLISH_PROBE writes each polish step.
+            bool polish = false; FILE* polishProbe = nullptr;
+            long int polishGiveUpN = 0, polishSince = 0; double polishRefEx = 0.; bool polishGiveUp = false;
             void reset() {
                 bestErr = bestComp = std::numeric_limits<double>::infinity();
                 refErr  = refComp  = std::numeric_limits<double>::infinity();
@@ -4690,6 +4694,25 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     {
                         stallWatch->timedOut = true;
                         return true;   // stop now; folded back to a failure below
+                    }
+                    // pa_OptimaPolishGiveUp: a polish whose optimality error stops falling ends; the finish answer is kept
+                    if( stallWatch->polish )
+                    {
+                        if( stallWatch->polishProbe )
+                            std::fprintf( stallWatch->polishProbe, "POLISH it=%ld f=%.15e ex=%.3e ew=%.3e e=%.3e\n",
+                                          (long)args.result.iterations, args.F.result().f.f, args.E.errorx(), args.E.errorw(),
+                                          args.E.error() );
+                        if( stallWatch->polishGiveUpN > 0 )
+                        {
+                            const double exNow = args.E.errorx();
+                            if( stallWatch->polishSince == 0 || exNow < 0.5 * stallWatch->polishRefEx )
+                            { stallWatch->polishRefEx = exNow; stallWatch->polishSince = 1; }
+                            else if( ++stallWatch->polishSince > stallWatch->polishGiveUpN )
+                            {
+                                stallWatch->polishGiveUp = true;
+                                return true;   // folded to a failed polish below
+                            }
+                        }
                     }
                     // pa_OptimaDryRetry: water below 1e-3 of what the bulk could form for 100
                     // iterations ends the attempt, so the dry retry runs. Not in the safety net
@@ -6391,6 +6414,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             // its own allowance, also after a used-up budget; inside an optional trial only what the trial has left
             if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = inTrial ? std::min( 100L, budgetSaved ) : 100;
             const long int polishSet = g_optimaIterBudget;
+            stallWatch->polish = true;
+            stallWatch->polishGiveUpN = pa_p->OptimaPolishGiveUp; stallWatch->polishSince = 0; stallWatch->polishRefEx = 0.;
+            stallWatch->polishGiveUp = false;
+            if( const char* pf = std::getenv( "GEMS3K_POLISH_PROBE" ) ) stallWatch->polishProbe = std::fopen( pf, "a" );
             Optima::Solver solverFP;
             Optima::Options fpOptions = options;
             fpOptions.maxiters = 100;
@@ -6403,8 +6430,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             catch( TError& ) { fpThrew = true; }
             catch( std::exception& ) { fpThrew = true; }
             optimaIterTotal += fpResult.iterations;
-            const bool fpOk = !fpThrew && fpResult.succeeded && !stallWatch->timedOut;
-            native_trace_decide( "finpolish ok=%d it=%ld site=%s", fpOk ? 1 : 0, (long int)fpResult.iterations, site );
+            const bool fpOk = !fpThrew && fpResult.succeeded && !stallWatch->timedOut && !stallWatch->polishGiveUp;
+            native_trace_decide( "finpolish ok=%d it=%ld site=%s giveup=%d", fpOk ? 1 : 0, (long int)fpResult.iterations, site,
+                                 stallWatch->polishGiveUp ? 1 : 0 );
+            if( stallWatch->polishGiveUp )
+                ipm_logger->debug( "Optima: the finish polish made no progress for {} steps; the finish answer is kept",
+                                   pa_p->OptimaPolishGiveUp );
+            stallWatch->polish = false;
+            if( stallWatch->polishProbe ) { std::fclose( stallWatch->polishProbe ); stallWatch->polishProbe = nullptr; }
             stallWatch->window = savedWindow;
             stallWatch->timedOut = false;
             g_optimaIterBudget = inTrial ? std::max( 0L, budgetSaved - std::max( 0L, polishSet - g_optimaIterBudget ) ) : budgetSaved;
@@ -6552,9 +6585,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             Optima::Solver solverNS;     // fresh instance, per the retry-ordering note above
             // pa_OptimaStallNetFactor: the net gets a multiple of the iterations after which the first solve stalled
             Optima::Options netOptions = options;
+            // pa_OptimaStallNetFloor: the smallest net allowance
             if( pa_p->OptimaStallNetFactor > 0 && stallWatch->stallAt > 0 )
                 netOptions.maxiters = (unsigned)std::min( (long int)options.maxiters,
-                                          std::max( 2000L, pa_p->OptimaStallNetFactor * stallWatch->stallAt ) );
+                                          std::max( pa_p->OptimaStallNetFloor, pa_p->OptimaStallNetFactor * stallWatch->stallAt ) );
             solverNS.setOptions( netOptions );
             Optima::State  nsState  = initialState;
             Optima::Result nsResult = timed_solve( solverNS, problem, nsState );
@@ -8541,6 +8575,8 @@ bool TMultiBase::NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM,
     if( cap <= 0 || !optima_control_conditions.empty() )
         return false;
     NativeHelperScope nativeHelper;
+    // pa_NativeRescueCap: the first attempt (warm, from native's last state) may get a larger step limit
+    const long int firstCap = std::max( cap, base_param()->NativeRescueCap );
     const long int savedPNP = pm.pNP;
     long int fiaO = 0, ipmO = 0;
     bool ok = false;
@@ -8550,7 +8586,7 @@ bool TMultiBase::NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM,
         struct Budget {   // each attempt's iteration cap; always lifted again, also on a throw
             explicit Budget( long int n ) { g_optimaIterBudget = n; }
             ~Budget() { g_optimaIterBudget = -1; }
-        } budget( cap );
+        } budget( attempt == 0 ? firstCap : cap );
         long int fia = 0, ipm = 0;
         pm.pNP = ( attempt == 0 ) ? 1 : 0;
         try
@@ -8564,8 +8600,8 @@ bool TMultiBase::NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM,
         fiaO += fia; ipmO += ipm;
     }
     pm.pNP = savedPNP;
-    native_trace_decide( "nativerescue ok=%d why=%s attempts=%d fiao=%ld ipmo=%ld cap=%ld", ok ? 1 : 0,
-                         broken ? "E07" : "E06", attempt, (long)fiaO, (long)ipmO, (long)cap );
+    native_trace_decide( "nativerescue ok=%d why=%s attempts=%d fiao=%ld ipmo=%ld cap=%ld firstcap=%ld", ok ? 1 : 0,
+                         broken ? "E07" : "E06", attempt, (long)fiaO, (long)ipmO, (long)cap, (long)firstCap );
     // a recovered answer is a detail; only a failed rescue is shown at the normal level
     ipm_logger->log( ok ? spdlog::level::debug : spdlog::level::info, "Native solver {}; Optima {} the answer",
                       broken ? "could not solve its linear system" : "stopped at its iteration limit",
