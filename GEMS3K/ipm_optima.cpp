@@ -8076,7 +8076,8 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         const std::vector<EqControlCondition> controlsSave = optima_control_conditions;
         // Restore native's converged primal and dual, and recompute every quantity
         // derived from the primal, which the Optima leg's objective may have changed.
-        auto restoreNative = [&]( const std::string& what ) {
+        // asOk: the leg was cut by kHopLegCap after a converged native answer; that answer is then reported as OK.
+        auto restoreNative = [&]( const std::string& what, bool asOk = false ) {
             for( long int j = 0; j < pm.L; j++ ) pm.Y[j] = pm.X[j] = Ysave[(size_t)j];
             for( long int i = 0; i < pm.N; i++ ) pm.U[i] = Usave[(size_t)i];
             // pm.FX too: the Optima leg resets it to kTotalGibbsEnergyUnset. Native's value
@@ -8088,6 +8089,12 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
             CalculateActivityCoefficients( LINK_UX_MODE );
             CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+            if( asOk )
+            {
+                pm.MK = 0;
+                setErrorMessage( 0, "", "" );
+                return;
+            }
             // Soft failure (pm.MK = 2, read by testMulti()): native's answer is reported.
             pm.MK = 2;
             std::string buf = std::string("Optima leg failed after a successful native solve (")
@@ -8098,13 +8105,29 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
                                "composition for very small amounts", what ); };
         // native's pH, for the water check of the Optima leg (reset when the leg ends, also on a throw)
         struct HopPH { HopPH( double v ) { g_hopNativePH = v; } ~HopPH() { g_hopNativePH = std::numeric_limits<double>::quiet_NaN(); } } hopPH( pm.pH );
+        // A leg from native's converged answer usually needs a few steps. One that has not finished after
+        // kHopLegCap steps walks a nearly flat direction; native's answer is then kept, as AIA would return it.
+        constexpr long int kHopLegCap = 1500;
+        struct LegBudget {
+            long int outer;
+            explicit LegBudget( long int n ) : outer( g_optimaIterBudget ) { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }
+            ~LegBudget() { g_optimaIterBudget = outer; }
+        } legBudget( kHopLegCap );
+        // the leg used all its steps (other stop rules also empty the budget, so count the steps)
+        auto capHit = [&]() { return ipmO >= kHopLegCap && ( legBudget.outer < 0 || legBudget.outer > kHopLegCap ); };
         try
         {
             calcTime += CalculateEquilibriumStateOptima( fiaO, ipmO, false,
                               /* runKinetics */ false );  // the native leg already advanced it
             // a leg that stops without converging and without an error (pa_DW = 0) gives native's answer back,
             // as a leg that throws does; a converged leg that fails a later check keeps its own answer
-            if( pm.MK == 2 && optima_soft_unconverged )
+            if( capHit() )
+            {
+                // a cut leg's end point may still pass the later checks; native's converged answer is kept
+                native_trace_decide( "hop-legcap cap=%ld path=returned mk=%ld restored=native status=ok", kHopLegCap, (long)pm.MK );
+                restoreNative( "", true );
+            }
+            else if( pm.MK == 2 && optima_soft_unconverged )
             {
                 native_trace_decide( "hop-softfail restored=native" );
                 restoreNative( "not converged" );
@@ -8114,7 +8137,10 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         {
             // fiaO/ipmO were set by CalculateEquilibriumStateOptima()'s own catch before it
             // re-threw; the iterations spent are kept, only the state is discarded.
-            restoreNative( oerr.title + ": " + oerr.mess );
+            const bool cut = capHit();
+            if( cut )
+                native_trace_decide( "hop-legcap cap=%ld path=thrown restored=native status=ok", kHopLegCap );
+            restoreNative( oerr.title + ": " + oerr.mess, cut );
         }
     }
 
