@@ -1949,10 +1949,15 @@ R TPitzer::lnActivityH2OT( State<R>& s, double DH_term )
         for( n=0; n<Nn; n++ ) sn += s.mn[n];
         OCmol = sc + sa + sn;
     }
-    OC = 1.+ (OCges / OCmol);
-
     // Activity of Water
-    Lna =(-18.01528/1000.)*OC*OCmol;
+    using gems3k::value_of;
+    if( value_of( OCmol ) > 0. )
+    {
+        OC = 1.+ (OCges / OCmol);
+        Lna =(-18.01528/1000.)*OC*OCmol;
+    }
+    else   // no solutes: same value without the division by zero
+        Lna =(-18.01528/1000.)*(OCmol + OCges);
 
     return Lna;
 }
