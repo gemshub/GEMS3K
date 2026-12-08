@@ -1663,6 +1663,15 @@ void TPitzer::EcalcRawT( double z, double z1, const R& I1, double DH_term,
     R bk[23], dk[23];
     R JMN=0., JpMN=0., JMM=0., JpMM=0., JNN=0., JpNN=0.;
 
+    // no ions: the pair terms are multiplied by zero molalities, so give finite zeros
+    using gems3k::value_of;
+    if( value_of( I1 ) <= 0. )
+    {
+        Etheta = 0.;
+        Ethetap = 0.;
+        return;
+    }
+
     // parameters for ak1 and ak2 values from Pitzer 1991
     static double ak1[21] = {  1.925154014814667, -0.060076477753119, -0.029779077456514,
                       -0.007299499690937,  0.000388260636404,  0.000636874599598,
@@ -2054,6 +2063,7 @@ double TPitzer::get_gp( double x_alp )
 template<class R>
 R TPitzer::F_FactorT( State<R>& s, double DH_term )
 {
+    using gems3k::value_of;
     long int c, c1, a, a1;
     double z=0., z1=0.;
     R Etheta=0., Ethetap=0.;
@@ -2110,7 +2120,8 @@ R TPitzer::F_FactorT( State<R>& s, double DH_term )
             x_alp = alp1*s.Is;
             g2 = get_gpT<R>( x_alp );
             B1= (Bet1[c][a]*g1)/s.I+ (Bet2[c][a]*g2)/s.I;
-            F4 = F4+ (s.mc[c]*s.ma[a]*B1);
+            if( value_of( s.I ) > 0. )   // no ions: the term is zero
+                F4 = F4+ (s.mc[c]*s.ma[a]*B1);
         }
     }
     F = F1+F2+F3+F4;

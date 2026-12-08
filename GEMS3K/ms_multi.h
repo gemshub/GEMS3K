@@ -1613,7 +1613,7 @@ public:
     /// CalculateEquilibriumStateOptima() call. `tolerance < 0` (the default) uses pa_p->GAS.
     /// In plain words: asks the Optima solver to reach a given redox potential.
     void SetControlCondition_Eh( double Eh_target, double tolerance = -1. );
-    /// Target: log10 of the O2 partial pressure (bar) of the gas species O2; titrant O2. Returns false without an O2 gas species.
+    /// Target: log10 of the O2 fugacity (bar) of the gas species O2 (the partial pressure for an ideal gas); titrant O2. Returns false without an O2 gas species.
     bool SetControlCondition_logO2( double logO2_target, double tolerance = -1. );
     /// pa_NoWaterLogO2: true for a system without an aqueous phase where O2 is a gas species, nothing fixes the redox level
     /// and no other species can take or give electrons.

@@ -1753,6 +1753,14 @@ long int TMultiBase::OptimaTwinLabel( bool nativeCall )
             native_trace_decide( "twinlabel a=%ld b=%ld keep=%.6g swap=%.6g swapped=%d", (long)a, (long)b, keep, swap, doSwap ? 1 : 0 );
             if( !doSwap )
                 continue;
+            // where the bounds of the two copies differ, each moved amount must fit the bounds of the copy it moves into
+            bool fits = true;
+            for( long int i = 0; i < n && fits; i++ )
+                fits = ( pm.DLL[ja+i] == pm.DLL[jb+i] && pm.DUL[ja+i] == pm.DUL[jb+i] )
+                       || ( pm.X[jb+i] >= pm.DLL[ja+i] && pm.X[jb+i] <= pm.DUL[ja+i]
+                            && pm.X[ja+i] >= pm.DLL[jb+i] && pm.X[ja+i] <= pm.DUL[jb+i] );
+            if( !fits )
+                continue;
             for( long int i = 0; i < n; i++ )
             {
                 const long int j1 = ja+i, j2 = jb+i;

@@ -2937,7 +2937,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                       cc.end() );
         }
     } redoxTargetRemove{ this, redoxTargetAdded };
-    // pa_NoWaterLogO2: no aqueous phase and nothing fixes the redox level: fix the O2 partial pressure for this call.
+    // pa_NoWaterLogO2: no aqueous phase and nothing fixes the redox level: fix the O2 fugacity for this call.
     bool o2TargetAdded = false;
     if( !referenceMode && optima_control_conditions.empty() && ( !g_optimaNativeHelper || g_noWaterHandOff ) && NoWaterRedoxFree() )
     {
