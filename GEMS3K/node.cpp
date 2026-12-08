@@ -686,6 +686,17 @@ static bool callBad( long int st )
         || st == BAD_GEM_HOP || st == BAD_GEM_SHP;
 }
 
+// True if the status of a call is an OK result in any mode
+static bool callOk( long int st )
+{
+    return st == OK_GEM_AIA || st == OK_GEM_SIA || st == OK_GEM_AOP || st == OK_GEM_SOP || st == OK_GEM_ROP
+        || st == OK_GEM_HOP || st == OK_GEM_SHP;
+}
+
+// Above this ionic strength (mol/kg) the aqueous phase is far outside the range of any activity model.
+// The Optima exact slopes use the same limit. GEMS3K_AD_ICMAX overrides it (tests).
+static const double kAqueousIcMax = []{ const char* e = std::getenv( "GEMS3K_AD_ICMAX" ); return e ? std::atof( e ) : 100.; }();
+
 // True if the status of a call is a failure (an error or a bad result) in any mode
 static bool callFailed( long int st )
 {
@@ -804,6 +815,20 @@ long int TNode::GEM_run( bool uPrimalSol )
             throw;
         }
         g_errorsHandledByCaller--;
+    }
+    // A result whose aqueous phase is above the ionic strength limit is not physical: an OK status becomes BAD
+    if( ( callOk( st ) || callBad( st ) ) && CNode->IC > kAqueousIcMax )
+    {
+        native_trace_decide( "aqrange IS=%.4e limit=%.4e status=%ld", CNode->IC, kAqueousIcMax, st );
+        const std::string why = fmt::format( "the ionic strength of the aqueous phase is {:.3g} mol/kg, above {:g} mol/kg: "
+            "the activity model is far outside its range, so the result is not physical", CNode->IC, kAqueousIcMax );
+        if( callOk( st ) )
+        {
+            st += 1;   // the BAD status of the same mode
+            CNode->NodeStatusCH = st;
+        }
+        ipmlog_error = ipmlog_error.empty() ? why : why + "; " + ipmlog_error;
+        node_logger->warn( "GEM_run(): {}", why );
     }
     try
     {
