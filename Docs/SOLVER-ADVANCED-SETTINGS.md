@@ -67,6 +67,10 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_FilloutBudget` | 0 (off) | Limits how much the start guess can change the element totals. The limit is a fraction of the amount of each element. |
 | `pa_StabTPD` | 1 (on) | Reports, in the diagnostic trace only, if a mixed phase that is not in the result must be there. |
 | `pa_IpmNoProgress` | 500 (on) | Needs a build with Optima. The GEMS3K IPM solver stops if the energy does not improve for this number of iterations. |
+| `pa_HopLegCap` | 1500 (on) | HOP and SHP without a pH or Eh target. The Optima part stops after this number of steps. The GEMS3K IPM result is then reported as OK. 0 = off. |
+| `pa_HopAcceptRepair` | 1 (on) | HOP and SHP. The Optima part can correct a small element-balance error before its acceptance test. 0 = off. |
+| `pa_HopNoProgTargets` | 1 (on) | HOP and SHP. The no-progress stop (`pa_IpmNoProgress`) of the GEMS3K IPM part also works with a pH or Eh target. 0 = off. |
+| `pa_HopPHAgree` | 0.05 (on) | HOP and SHP. An Optima result with an extreme pH is kept when the GEMS3K IPM result has a pH within this value. 0 = off. |
 | `pa_IpmLevelStart` | 2 (on) | A cold-start calculation (AIA) on a system without aqueous, gas or sorption phases starts from the leveled solution. This is a linear calculation with the mixed phases at their best compositions. |
 | `pa_IpmQrSortPivot` | 100 (on) | A step with at least this number of active species uses a faster and more accurate method for its equations. |
 | `pa_RescueWalkSteps` | 8 | Sets the number of equal steps in the walk from the previous result to the new composition. |
