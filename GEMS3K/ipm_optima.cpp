@@ -7494,7 +7494,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 // stop or the solve after it, as an answer that converged would be. So may the Optima leg of HOP/SHP
                 // that starts from native's converged answer (only there is g_hopNativePH set).
                 const bool accRepair = pa_p->OptimaAcceptRepair > 0
-                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff || std::isfinite( g_hopNativePH );
+                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff
+                    || ( pa_p->HopAcceptRepair > 0 && std::isfinite( g_hopNativePH ) );   // pa_HopAcceptRepair
                 if( ok && mbRelWorst > 1. && accRepair )
                 {
                     std::vector<double> Ysave( pm.Y, pm.Y + pm.L );
@@ -7558,7 +7559,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             CalculateConcentrations( pm.X, pm.XF, pm.XFA );
             const bool insane = !g_aqueousAbsent && ( pm.pH < -2. || pm.pH > 16. || pm.IC > 100. );
             // The Optima leg of HOP/SHP that ends at the pH of native's converged answer: two solvers agree.
-            const bool nativeAgrees = std::isfinite( g_hopNativePH ) && std::fabs( pm.pH - g_hopNativePH ) <= 0.05;
+            const bool nativeAgrees = pa_p->HopPHAgree > 0. && std::isfinite( g_hopNativePH )   // pa_HopPHAgree
+                && std::fabs( pm.pH - g_hopNativePH ) <= pa_p->HopPHAgree;
             if( insane && nativeAgrees )
                 native_trace_decide( "aqsanity-hop pH=%.3f native=%.3f IS=%.3e kept=1", pm.pH, g_hopNativePH, pm.IC );
             if( insane && !nativeAgrees )
@@ -8108,8 +8110,8 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         // A leg from native's converged answer usually needs a few steps. One that has not finished after
         // kHopLegCap steps walks a nearly flat direction; native's answer is then kept, as AIA would return it.
         // Not with a pH or Eh target: native's answer does not meet the target.
-        constexpr long int kHopLegCap = 1500;
-        const bool capOn = controlsSave.empty();
+        const long int kHopLegCap = base_param()->HopLegCap;   // pa_HopLegCap
+        const bool capOn = kHopLegCap > 0 && controlsSave.empty();
         struct LegBudget {
             long int outer;
             explicit LegBudget( long int n ) : outer( g_optimaIterBudget ) { if( n >= 0 ) g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }

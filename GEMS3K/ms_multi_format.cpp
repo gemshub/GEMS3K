@@ -278,7 +278,11 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_NativeFinishTarget", 0 , 0, 0, "# pa_NativeFinishTarget: GEMS3K IPM solver: the Optima finish of a native call also runs when a pH or Eh target is stored (without the target); 0 = off { 1 }" },
     { "pa_OptimaLSSkipHessian", 0 , 0, 0, "# pa_OptimaLSSkipHessian: Optima solver: a line-search trial point is evaluated without the Hessian; 0 = off { 1 }" },
     { "pa_OptimaDryTrapFloor", 0 , 0, 0, "# pa_OptimaDryTrapFloor: Optima solver: a concentrated-brine solve stuck with almost no water is solved again with the water kept at or above this fraction of what the bulk can form, lowered to the model's valid molality, then freed; 0 = off { 0.01 }" },
-    { "pa_IpmBrineDryStart", 0 , 0, 0, "# pa_IpmBrineDryStart: GEMS3K IPM solver, brine water only: a start with less water than this fraction of the most water the bulk can form gets its water raised to that fraction. 0 = off { 0.01 }" }
+    { "pa_IpmBrineDryStart", 0 , 0, 0, "# pa_IpmBrineDryStart: GEMS3K IPM solver, brine water only: a start with less water than this fraction of the most water the bulk can form gets its water raised to that fraction. 0 = off { 0.01 }" },
+    { "pa_HopLegCap", 0 , 0, 0, "# pa_HopLegCap: HOP/SHP without a pH or Eh target: the Optima part after a converged GEMS3K IPM result stops after this many steps; the GEMS3K IPM result is then reported as OK; 0 = off { 1500 }" },
+    { "pa_HopAcceptRepair", 0 , 0, 0, "# pa_HopAcceptRepair: HOP/SHP: the Optima part that starts from a converged GEMS3K IPM result may correct a small element-balance error before its acceptance test; 0 = off { 1 }" },
+    { "pa_HopNoProgTargets", 0 , 0, 0, "# pa_HopNoProgTargets: HOP/SHP: the no-progress stop of the GEMS3K IPM part (pa_IpmNoProgress) also works with a pH or Eh target; 0 = off { 1 }" },
+    { "pa_HopPHAgree", 0 , 0, 0, "# pa_HopPHAgree: HOP/SHP: an Optima result with an extreme pH is kept when the GEMS3K IPM result has a pH within this value; 0 = off { 0.05 }" }
 };
 
 
@@ -297,7 +301,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 192, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 196, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -690,6 +694,14 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaDryTrapFloor, pa_p->OptimaDryTrapFloor, _comment, false  );
     if( pa_p->IpmBrineDryStart != pa_p_.IpmBrineDryStart )
         prar.writeField(f_pa_IpmBrineDryStart, pa_p->IpmBrineDryStart, _comment, false  );
+    if( pa_p->HopLegCap != pa_p_.HopLegCap )
+        prar.writeField(f_pa_HopLegCap, pa_p->HopLegCap, _comment, false  );
+    if( pa_p->HopAcceptRepair != pa_p_.HopAcceptRepair )
+        prar.writeField(f_pa_HopAcceptRepair, pa_p->HopAcceptRepair, _comment, false  );
+    if( pa_p->HopNoProgTargets != pa_p_.HopNoProgTargets )
+        prar.writeField(f_pa_HopNoProgTargets, pa_p->HopNoProgTargets, _comment, false  );
+    if( pa_p->HopPHAgree != pa_p_.HopPHAgree )
+        prar.writeField(f_pa_HopPHAgree, pa_p->HopPHAgree, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1095,7 +1107,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 192, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 196, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1736,6 +1748,14 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaDryTrapFloor: rddar.readArray("pa_OptimaDryTrapFloor" , &pa_p->OptimaDryTrapFloor, 1);
             break;
         case f_pa_IpmBrineDryStart: rddar.readArray("pa_IpmBrineDryStart" , &pa_p->IpmBrineDryStart, 1);
+            break;
+        case f_pa_HopLegCap: rddar.readArray("pa_HopLegCap" , &pa_p->HopLegCap, 1);
+            break;
+        case f_pa_HopAcceptRepair: rddar.readArray("pa_HopAcceptRepair" , &pa_p->HopAcceptRepair, 1);
+            break;
+        case f_pa_HopNoProgTargets: rddar.readArray("pa_HopNoProgTargets" , &pa_p->HopNoProgTargets, 1);
+            break;
+        case f_pa_HopPHAgree: rddar.readArray("pa_HopPHAgree" , &pa_p->HopPHAgree, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
