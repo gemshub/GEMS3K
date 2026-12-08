@@ -885,7 +885,10 @@ void TMultiBase::InitalizeGEM_IPM_Data() // Reset internal data formerly MultiIn
     {  //  Smart Initial Approximation mode
        long int j,k;
 
-       loadData( false );  // unpack SysEq record into MULTI
+       // An Optima leg that starts from the state in memory (rescue, finish, HOP/SHP) must not reload the
+       // saved record: in GEMSGUI that record can hold an earlier process step.
+       if( !optima_hop_leg )
+           loadData( false );  // unpack SysEq record into MULTI
 
      bool AllPhasesPure = true;   // Added by DK on 09.03.2010
      // checking if all phases are pure
