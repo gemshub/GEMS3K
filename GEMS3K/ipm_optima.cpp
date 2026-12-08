@@ -78,6 +78,7 @@ extern thread_local bool g_optimaCgSeedArmed;   // defined in node.cpp (needed w
 extern thread_local bool g_optimaTargetWarned;  // defined in node.cpp
 extern thread_local long int g_optimaIterBudget;  // defined in node.cpp; -1 = no limit
 thread_local bool g_optimaInTrial = false;   // inside an optional post-solve trial (copy swap, reseed)
+thread_local double g_hopNativePH = std::numeric_limits<double>::quiet_NaN();   // HOP/SHP leg after a converged native leg: native's pH
 void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
 extern thread_local long int g_optimaCapAllowance;   // defined in node.cpp
 extern thread_local bool g_optimaDryFailed;   // defined in node.cpp
@@ -7490,9 +7491,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 // pa_OptimaAcceptRepair: when the test fails only on the per-IC mass balance,
                 // apply MassBalanceReproject() and re-test; restore if mb_rel stays > 1.
                 // A certified leveling start may also repair a rounding-size balance error, and so may a tail
-                // stop or the solve after it, as an answer that converged would be.
+                // stop or the solve after it, as an answer that converged would be. So may the Optima leg of HOP/SHP
+                // that starts from native's converged answer (only there is g_hopNativePH set).
                 const bool accRepair = pa_p->OptimaAcceptRepair > 0
-                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff;
+                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff || std::isfinite( g_hopNativePH );
                 if( ok && mbRelWorst > 1. && accRepair )
                 {
                     std::vector<double> Ysave( pm.Y, pm.Y + pm.L );
@@ -7555,7 +7557,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         {
             CalculateConcentrations( pm.X, pm.XF, pm.XFA );
             const bool insane = !g_aqueousAbsent && ( pm.pH < -2. || pm.pH > 16. || pm.IC > 100. );
-            if( insane )
+            // The Optima leg of HOP/SHP that ends at the pH of native's converged answer: two solvers agree.
+            const bool nativeAgrees = std::isfinite( g_hopNativePH ) && std::fabs( pm.pH - g_hopNativePH ) <= 0.05;
+            if( insane && nativeAgrees )
+                native_trace_decide( "aqsanity-hop pH=%.3f native=%.3f IS=%.3e kept=1", pm.pH, g_hopNativePH, pm.IC );
+            if( insane && !nativeAgrees )
             {
                 result.succeeded = false;
                 native_trace_decide( "aqsanity pH=%.3f IS=%.3e", pm.pH, pm.IC );
@@ -8090,6 +8096,8 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             ipm_logger->warn( "HOP: Optima leg failed after a good native solve ({}). Native's own "
                                "answer is returned as BAD_GEM_HOP. Try: AOP, or check the bulk "
                                "composition for very small amounts", what ); };
+        // native's pH, for the water check of the Optima leg (reset when the leg ends, also on a throw)
+        struct HopPH { HopPH( double v ) { g_hopNativePH = v; } ~HopPH() { g_hopNativePH = std::numeric_limits<double>::quiet_NaN(); } } hopPH( pm.pH );
         try
         {
             calcTime += CalculateEquilibriumStateOptima( fiaO, ipmO, false,

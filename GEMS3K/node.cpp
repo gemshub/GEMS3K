@@ -2105,9 +2105,13 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             // native's answer as BAD_GEM_HOP if it fails) - TMultiBase::CalculateEquilibriumStateHOP().
             // SHP is HOP with a warm native leg (with a cold fallback inside).
             // A native leg stopped by pa_IpmNoProgress hands its last state to the Optima leg.
-            NoProgArm arm( CNode->dt <= 0. && multi_ptr()->GetControlConditions().empty() );
+            // Also with a pH or Eh target: the native leg does not use it, the Optima leg does.
+            NoProgArm arm( CNode->dt <= 0. );
             CalcTime = multi_ptr()->CalculateEquilibriumStateHOP( NumIterFIA, NumIterIPM,
                                        CNode->NodeStatusCH == NEED_GEM_SHP );
+            // The same checks for a lower valley as after an AOP/SOP call; each keeps only a lower G.
+            CalcTime += multi_ptr()->OptimaCopySwap( NumIterFIA, NumIterIPM );   // pa_OptimaCopySwap
+            CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM );   // pa_OptimaTpdReseed
 #else
             node_logger->warn("GEM_run(): NEED_GEM_HOP/SHP requested but GEMS3K was not built with "
                                "USE_OPTIMA_SOLVER - falling back to the equivalent native {} solve",

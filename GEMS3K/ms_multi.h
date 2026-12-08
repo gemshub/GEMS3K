@@ -580,7 +580,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// undersaturated by more than this value (log10), is removed again, once per call; it comes back only when
     /// oversaturated by more than pa_DF. 0 = off.
     double SatTest = 1e-4;
-    /// pa_OptimaCopySwap: Optima solver (AOP/SOP): when one of two copies of a solid solution (same end-member formulas and standard energies) holds the phase and the other is absent, its amounts are moved to the other copy and
+    /// pa_OptimaCopySwap: Optima solver (AOP/SOP, HOP/SHP): when one of two copies of a solid solution (same end-member formulas and standard energies) holds the phase and the other is absent, its amounts are moved to the other copy and
     /// solved warm once; the answer with the lower G is kept. 0 = off.
     long int OptimaCopySwap = 1;
     /// pa_IpmTwinLabel: after a GEMS3K IPM solve, a solid solution held by one of two identical copies is put into the copy
@@ -593,7 +593,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_IpmNoProgressNoSS: native solver: the pa_IpmNoProgress wait used while no solid solution is present; with a solid solution
     /// present the pa_IpmNoProgress wait is kept. 0 = always pa_IpmNoProgress.
     long int IpmNoProgressNoSS = 100;
-    /// pa_OptimaTpdReseed: Optima solver (AOP/SOP and the no-water hand-off): a solid solution that holds almost nothing but would
+    /// pa_OptimaTpdReseed: Optima solver (AOP/SOP, HOP/SHP and the no-water hand-off): a solid solution that holds almost nothing but would
     /// lower G at another composition is put there with a small amount and solved warm once; the lower G is kept. 0 = off.
     long int OptimaTpdReseed = 1;
     /// pa_OptimaExactActivity: Optima solver: the Hessian columns of solution species come from the activity model's exact
@@ -1596,7 +1596,7 @@ public:
     /// from native's answer (at most pa_NativeOptimaFinish Optima iterations) and keeps the result only
     /// if it is better; otherwise native's answer is put back unchanged. Adds the iterations used.
     double NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIPM );
-    /// pa_OptimaCopySwap: after an AOP/SOP call, try the other copy of a solid solution once; keep the lower G.
+    /// pa_OptimaCopySwap: after an AOP, SOP, HOP or SHP call, try the other copy of a solid solution once; keep the lower G.
     double OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM );
     /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
     double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM );
