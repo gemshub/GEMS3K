@@ -8107,14 +8107,16 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         struct HopPH { HopPH( double v ) { g_hopNativePH = v; } ~HopPH() { g_hopNativePH = std::numeric_limits<double>::quiet_NaN(); } } hopPH( pm.pH );
         // A leg from native's converged answer usually needs a few steps. One that has not finished after
         // kHopLegCap steps walks a nearly flat direction; native's answer is then kept, as AIA would return it.
+        // Not with a pH or Eh target: native's answer does not meet the target.
         constexpr long int kHopLegCap = 1500;
+        const bool capOn = controlsSave.empty();
         struct LegBudget {
             long int outer;
-            explicit LegBudget( long int n ) : outer( g_optimaIterBudget ) { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }
+            explicit LegBudget( long int n ) : outer( g_optimaIterBudget ) { if( n >= 0 ) g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }
             ~LegBudget() { g_optimaIterBudget = outer; }
-        } legBudget( kHopLegCap );
+        } legBudget( capOn ? kHopLegCap : -1 );
         // the leg used all its steps (other stop rules also empty the budget, so count the steps)
-        auto capHit = [&]() { return ipmO >= kHopLegCap && ( legBudget.outer < 0 || legBudget.outer > kHopLegCap ); };
+        auto capHit = [&]() { return capOn && ipmO >= kHopLegCap && ( legBudget.outer < 0 || legBudget.outer > kHopLegCap ); };
         try
         {
             calcTime += CalculateEquilibriumStateOptima( fiaO, ipmO, false,
