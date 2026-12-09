@@ -76,6 +76,9 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_FixedAmountCheck` | 1 (on) | All modes. When the lower limits of the species need more of an element than the bulk composition contains, the call stops at once with an input error. 0 = off. |
 | `pa_NativeRescueCap` | 2000 | GEMS3K IPM solver. When it stops without progress, the first Optima attempt gets this step limit. The limit is never below `pa_NativeOptimaFinish`. 0 = `pa_NativeOptimaFinish`. |
 | `pa_OptimaStallNetFloor` | 1000 | Optima. The smallest step limit of the last solve after a stall. `pa_OptimaStallNetFactor` sets the limit as a multiple of the stall step. |
+| `pa_OptimaNetDefer` | 1 | Optima part of an AIA or SIA call in a system without an aqueous phase. The last solve after a stall runs only in a second try of the call. The second try runs only when the call fails. 0 = off. |
+| `pa_OptimaStallReseed` | 1 | Optima, cold start. When the first solve stalls, the solver tests the solid solutions for a better composition. A solid solution that holds almost nothing and lowers G at another composition gets material at that composition. Then the solve runs again. 0 = off. |
+| `pa_OptimaTwinProbe` | 50 | Optima, cold start. The system has no aqueous phase and two non-ideal solid solutions with the same end-members. The first solve stops at this step for the test of `pa_OptimaStallReseed`. 0 = off. Use it only with `pa_OptimaStallReseed` on. |
 | `pa_IpmLevelStart` | 2 (on) | A cold-start calculation (AIA) on a system without aqueous, gas or sorption phases starts from the leveled solution. This is a linear calculation with the mixed phases at their best compositions. |
 | `pa_IpmQrSortPivot` | 100 (on) | A step with at least this number of active species uses a faster and more accurate method for its equations. |
 | `pa_RescueWalkSteps` | 8 | Sets the number of equal steps in the walk from the previous result to the new composition. |
