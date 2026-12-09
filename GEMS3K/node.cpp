@@ -352,11 +352,16 @@ std::string TNode::FixedAmountError() const
 {
     if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) )
         return "";
+    // a pH or Eh target adds a titrant, which can supply the element: the solver decides then
+    if( !multi_ptr()->GetControlConditions().empty() )
+        return "";
     const double minB = multi_ptr()->base_param()->DB;
     std::string list;
-    for( long int i = 0; i < CSD->nICb-1; i++ )   // the last element is the charge
+    for( long int i = 0; i < CSD->nICb; i++ )
     {
         const long int ich = IC_xDB_to_xCH( i );
+        if( CSD->ccIC[ich] == IC_CHARGE )
+            continue;
         double need = 0.;
         bool negative = false;
         std::string by;

@@ -8110,6 +8110,12 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         // The Optima leg changes the bulk composition and the control results; keep them.
         const std::vector<double> Bsave( pm.B, pm.B + pm.N );
         const std::vector<EqControlCondition> controlsSave = optima_control_conditions;
+        // Native's verdict and the per-phase data that CalculateConcentrations() does not recompute.
+        const long int mkNative = pm.MK, pzNative = pm.PZ;
+        const std::vector<double> Csave( pm.C, pm.C + pm.N ), FalpSave( pm.Falp, pm.Falp + pm.FI );
+        const std::vector<double> zeroedFloorSave = zeroed_floor_amount;
+        const std::vector<char> floorParkedSave = phase_floor_parked;
+        const double prevScFactSave = prev_scfact;
         // Restore native's converged primal and dual, and recompute every quantity
         // derived from the primal, which the Optima leg's objective may have changed.
         // asOk: the leg was cut by kHopLegCap after a converged native answer; that answer is then reported as OK.
@@ -8125,7 +8131,14 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
             CalculateActivityCoefficients( LINK_UX_MODE );
             CalculateConcentrations( pm.X, pm.XF, pm.XFA );
-            if( asOk )
+            for( long int i = 0; i < pm.N; i++ ) pm.C[i] = Csave[(size_t)i];
+            for( long int k = 0; k < pm.FI; k++ ) pm.Falp[k] = FalpSave[(size_t)k];
+            zeroed_floor_amount = zeroedFloorSave;
+            phase_floor_parked = floorParkedSave;
+            prev_scfact = prevScFactSave;
+            pm.PZ = pzNative;
+            // only a clean native answer is reported as OK
+            if( asOk && mkNative == 0 && pzNative == 0 )
             {
                 pm.MK = 0;
                 setErrorMessage( 0, "", "" );
@@ -8170,9 +8183,9 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
                                          kHopLegCap, pm.FX, FXsave );
                 else
                 {
-                    native_trace_decide( "hop-legcap cap=%ld path=returned mk=%ld gopt=%.12e gnat=%.12e restored=native status=ok",
-                                         kHopLegCap, (long)pm.MK, pm.FX, FXsave );
-                    restoreNative( "", true );
+                    native_trace_decide( "hop-legcap cap=%ld path=returned mk=%ld gopt=%.12e gnat=%.12e restored=native status=%s",
+                                         kHopLegCap, (long)pm.MK, pm.FX, FXsave, ( mkNative || pzNative ) ? "bad" : "ok" );
+                    restoreNative( "leg cut at pa_HopLegCap", true );
                 }
             }
             else if( pm.MK == 2 && optima_soft_unconverged )
@@ -8187,7 +8200,8 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             // re-threw; the iterations spent are kept, only the state is discarded.
             const bool cut = capHit();
             if( cut )
-                native_trace_decide( "hop-legcap cap=%ld path=thrown restored=native status=ok", kHopLegCap );
+                native_trace_decide( "hop-legcap cap=%ld path=thrown restored=native status=%s", kHopLegCap,
+                                     ( mkNative || pzNative ) ? "bad" : "ok" );
             restoreNative( oerr.title + ": " + oerr.mess, cut );
         }
     }
