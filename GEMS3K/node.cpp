@@ -1670,7 +1670,7 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
     // pa_OptimaNetDefer: the Optima part of an AIA/SIA call without an aqueous phase also leaves its stall net to a re-run,
     // which happens only when the call fails after skipping the net.
     const bool netDefer = multi_ptr()->base_param()->OptimaNetDefer > 0 && !kinetics && ( requested == NEED_GEM_AIA || requested == NEED_GEM_SIA )
-                          && multi_ptr()->base_param()->OptimaLineSearch > 0.;
+                          && multi_ptr()->base_param()->OptimaLineSearch > 0. && !multi_ptr()->HasAqueousPhase();
     DbrCopy lsBefore;
     if( lsRetryArmed || escRetryArmed || netDefer )
     {
