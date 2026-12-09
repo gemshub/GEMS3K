@@ -6930,6 +6930,25 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 if( pm.X[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) && pm.X[j] <= 1e-11 * bSc &&
                     problem.xupper[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) )
                     finishTrace = true;
+            // pa_OptimaFinishSkip: the finish is skipped when every free trace species is already stationary
+            if( finishTrace && pa_p->OptimaFinishSkip > 0. )
+            {
+                TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+                CalculateActivityCoefficients( LINK_UX_MODE );
+                PrimalChemicalPotentials( pm.F, pm.X, pm.XF, pm.XFA );
+                double maxg = 0.; long int ntr = 0;
+                for( long int j = 0; j < L; j++ )
+                    if( pm.X[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) && pm.X[j] <= 1e-11 * bSc &&
+                        problem.xupper[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) )
+                    {
+                        double g = pm.F[j];   // reduced gradient F_j - sum_i U_i A_ij, with U = -ye
+                        for( long int i = 0; i < N; i++ ) g += state.ye[i] * pm.A[ i + j*N ];
+                        maxg = std::max( maxg, std::fabs( g ) ); ntr++;
+                    }
+                const bool skip = maxg < pa_p->OptimaFinishSkip;
+                native_trace_decide( "finishskip ntrace=%ld maxg=%.3e tol=%.1e skip=%d", ntr, maxg, pa_p->OptimaFinishSkip, skip ? 1 : 0 );
+                if( skip ) finishTrace = false;
+            }
         }
         // A finish already tried on this same failed end point is not repeated.
         if( pa_p->OptimaFinish > 0 && ( !result.succeeded || finishTrace ) && R == 0 && !CalculationCancelled()
