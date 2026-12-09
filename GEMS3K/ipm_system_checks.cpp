@@ -27,6 +27,7 @@
 #include "ms_multi.h"
 #include "v_service.h"
 #include <set>
+#include <algorithm>
 #include <map>
 #include <cmath>
 #include <cstdlib>
@@ -316,4 +317,30 @@ void TMultiBase::CopyDefinitionWarning( const double* g0 )
                          "The system has {} pair(s) of solid solutions that are copies of one another (same end-members and standard "
                          "energies): {}. Keep both copies only to model a miscibility gap. Try: otherwise switch one copy of each pair off; "
                          "two copies make the result depend on the starting point and cost extra iterations.", n, pairs );
+    // A solid solution whose end-members are all in a larger solid solution (same formulas and standard energies):
+    // with the same mixing parameters on those end-members, the smaller phase is an edge of the larger one.
+    std::string subs; long int m = 0;
+    for( long int a = 0; a < FIs; a++ )
+    {
+        if( pm.L1[a] < 2 || !solid( a ) ) continue;
+        const auto ka = key( a );
+        for( long int b = 0; b < FIs; b++ )
+        {
+            if( b == a || pm.L1[b] <= pm.L1[a] || !solid( b ) ) continue;
+            const auto kb = key( b );
+            if( !std::includes( kb.begin(), kb.end(), ka.begin(), ka.end() ) ) continue;
+            auto nm = [&]( long int k ) { std::string t = char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME );
+                                          while( !t.empty() && ( t.back() == ' ' || t.back() == '\0' ) ) t.pop_back(); return t; };
+            const std::string na = nm( a ), nb = nm( b );
+            native_trace_decide( "subsetdef small=%s large=%s", trace_safe_name( na ).c_str(), trace_safe_name( nb ).c_str() );
+            if( m++ < 6 ) subs += ( subs.empty() ? "" : ", " ) + na + " in " + nb;
+            break;
+        }
+    }
+    if( m > 0 )
+        ipm_logger->log( first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "subsetdef" ) ? spdlog::level::warn : spdlog::level::debug,
+                         "The system has {} solid solution(s) whose end-members are all in a larger solid solution (same formulas and "
+                         "standard energies): {}. Try: if the larger phase has the same mixing parameters for these end-members, "
+                         "switch the smaller phase off. Both phases make the result depend on the starting point and cost extra iterations.",
+                         m, subs );
 }
