@@ -246,6 +246,8 @@ void TNode::Get_sMod(int ndx, std::string &sMod)
 thread_local bool g_optimaLineSearchRetry = false;
 thread_local bool g_optimaLSEscapeOff = false;
 thread_local bool g_optimaEscRetryNext = false;   // a failed attempt is re-run with the stall escape off (escretry)
+thread_local bool g_optimaNetSkipped = false;     // this call skipped the stall net and left it to the escretry re-run
+thread_local bool g_netDeferArmed = false;        // pa_OptimaNetDefer armed the re-run (AIA/SIA): only the no-water path skips its net
 // Runs a function when the scope ends, also when an error is thrown.
 template<class F> struct OnScopeExit { F f; ~OnScopeExit() { f(); } };
 template<class F> static OnScopeExit<F> onScopeExit( F f ) { return OnScopeExit<F>{ f }; }
@@ -1665,8 +1667,12 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
     const bool warmGoesCold = ( requested == NEED_GEM_SOP || requested == NEED_GEM_SHP )
                               && multi_ptr()->base_param()->OptimaColdRetry == 2;
     const bool escRetryArmed = optimaReq && !lsRetryArmed && !warmGoesCold && multi_ptr()->base_param()->OptimaLineSearch > 0.;
+    // pa_OptimaNetDefer: the Optima part of an AIA/SIA call without an aqueous phase also leaves its stall net to a re-run,
+    // which happens only when the call fails after skipping the net.
+    const bool netDefer = multi_ptr()->base_param()->OptimaNetDefer > 0 && !kinetics && ( requested == NEED_GEM_AIA || requested == NEED_GEM_SIA )
+                          && multi_ptr()->base_param()->OptimaLineSearch > 0.;
     DbrCopy lsBefore;
-    if( lsRetryArmed || escRetryArmed )
+    if( lsRetryArmed || escRetryArmed || netDefer )
     {
         lsBefore = CopyNodeData();
     }
@@ -1678,8 +1684,11 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
     {
         lvlBefore = CopyNodeData();
     }
-    g_optimaEscRetryNext = escRetryArmed;   // the first attempt leaves its last-resort re-solve to that retry
+    g_optimaEscRetryNext = escRetryArmed || netDefer;   // the first attempt leaves its last-resort re-solve to that retry
+    g_optimaNetSkipped = false;
+    g_netDeferArmed = netDefer && !escRetryArmed && !lsRetryArmed;
     long int status = GEM_run_single( uPrimalSol );
+    g_netDeferArmed = false;
     g_optimaEscRetryNext = false;
     if( warmGoesCold && optimaReq && !lsRetryArmed && multi_ptr()->base_param()->OptimaLineSearch > 0.
         && status != OK_GEM_SOP && status != OK_GEM_SHP )
@@ -1690,8 +1699,12 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
     {
         const bool okNow = status == OK_GEM_AOP || status == OK_GEM_SOP || status == OK_GEM_HOP || status == OK_GEM_SHP
                         || status == OK_GEM_AIA || status == OK_GEM_SIA;
-        if( !okNow )
+        if( !okNow && netDefer && !escRetryArmed && !lsRetryArmed && !g_optimaNetSkipped )
+            native_trace_decide( "netdefer rerun=0 requested=%ld first=%ld", (long)requested, (long)status );
+        if( !okNow && ( escRetryArmed || lsRetryArmed || g_optimaNetSkipped ) )
         {
+            if( netDefer && !escRetryArmed && !lsRetryArmed )
+                native_trace_decide( "netdefer rerun=1 requested=%ld first=%ld", (long)requested, (long)status );
             DbrCopy failed = CopyNodeData();
             const std::string failedError = ipmlog_error;
             long int itf = pmm->ITF, itg = pmm->ITG; double seconds = CalcTime;

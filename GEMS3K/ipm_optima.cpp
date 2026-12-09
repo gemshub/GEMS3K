@@ -129,6 +129,8 @@ extern thread_local bool g_optimaLineSearchRetry;   // defined in node.cpp (need
 // switched off (DECIDE escretry).
 extern thread_local bool g_optimaLSEscapeOff;   // defined in node.cpp (needed without USE_OPTIMA_SOLVER)
 extern thread_local bool g_optimaEscRetryNext;   // defined in node.cpp
+extern thread_local bool g_optimaNetSkipped;     // defined in node.cpp
+extern thread_local bool g_netDeferArmed;        // defined in node.cpp
 // Objective memo for the line search. Optima's line-search trigger evaluates the objective at
 // the new point, and the solver then evaluates it again at the same point. GEMS3K's objective
 // is not a pure function: CalculateActivityCoefficients(LINK_UX_MODE) accumulates lnGmo and
@@ -4375,7 +4377,13 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             optima_earlystability_at( pa_p->OptimaEarlyStabilityAt,
                                       optima_multisite_phase_count( pm.sMod, pm.FIs ),
                                       pm.pNP != 0 );
-        const long int earlyTrendN = earlyStabilityAt < 0 ? -earlyStabilityAt : 0;
+        // pa_OptimaTwinProbe, resolved by optima_twinprobe_at() (also on the trace's EFF line): the early probe for a
+        // system that models a miscibility gap with copies and has no aqueous phase.
+        const long int twinProbeAt = earlyStabilityAt == 0 ? optima_twinprobe_at( pm, pa_p, pm.pNP != 0, referenceMode ) : 0;
+        if( twinProbeAt > 0 )
+            native_trace_decide( "twinprobe at=%ld", twinProbeAt );
+        const long int earlyStabilityAtEff = twinProbeAt > 0 ? twinProbeAt : earlyStabilityAt;
+        const long int earlyTrendN = earlyStabilityAtEff < 0 ? -earlyStabilityAtEff : 0;
         // Only a guard that the phase really is below its own running peak, not a magnitude
         // test; the consecutive-fall count is what discriminates.
         const double kEarlyTrendDropRatio = 0.999;
@@ -4392,7 +4400,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // The cap form (> 0): stop the first attempt at iteration N, provided the dual has
         // settled. Same gate and threshold as the trend form - the early look's verdict is a
         // stability index computed from the dual, so it is worth what the dual is worth.
-        const long int earlyCapN = earlyStabilityAt > 0 ? earlyStabilityAt : 0;
+        const long int earlyCapN = earlyStabilityAtEff > 0 ? earlyStabilityAtEff : 0;
         // pa_OptimaEarlyCapWait: cold calls only; the warm cap is a short early look and must stay short
         const long int earlyCapWait = ( pm.pNP == 0 ) ? pa_p->OptimaEarlyCapWait : 0;
         g_capPostponed = 0;
@@ -5288,6 +5296,39 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // the escalation trigger.
         *fdSuppress = false;
         applyStall( result );
+        // pa_OptimaStallReseed: a cold first solve that stalled (or that the early probe stopped) is checked at once with the
+        // wide phase stability search. A solid solution that would lower G clearly at another composition is seeded there,
+        // and the solve is repeated before any retry step. A failed repeat leaves everything as it was.
+        if( pa_p->OptimaStallReseed > 0 && !referenceMode && pm.pNP == 0 && !result.succeeded
+            && ( stallWatch->stalled || earlyCapHit ) && !stallWatch->timedOut )
+        {
+            std::vector<double> trialX; long int moveTo = -1; double srTpd = 0., srAmt = 0.;
+            const long int best = OptimaStallReseedPick( state.x.data(), state.ye.data(), problem.xlower.data(), problem.xupper.data(),
+                                                         trialX, moveTo, srTpd, srAmt );
+            if( best >= 0 )
+            {
+                Optima::State trial = state;
+                for( long int j = 0; j < L; j++ ) trial.x[j] = trialX[(size_t)j];
+                const long int stallAt0 = stallWatch->stallAt;
+                Optima::Solver solverSR; solverSR.setOptions( options );
+                stallWatch->reset();
+                Optima::Result srRes = timed_solve( solverSR, problem, trial );
+                applyStall( srRes );
+                const bool srOk = srRes.succeeded && !stallWatch->timedOut;
+                native_trace_decide( "stallreseed phase=%s moved_to=%s tpd=%.4e amount=%.4e ok=%d it=%ld first_it=%ld",
+                                     char_array_to_string( pm.SF[best] + MAXSYMB, MAXPHNAME ).c_str(),
+                                     moveTo >= 0 ? char_array_to_string( pm.SF[moveTo] + MAXSYMB, MAXPHNAME ).c_str() : "-",
+                                     srTpd, srAmt, srOk ? 1 : 0, (long)srRes.iterations, (long)result.iterations );
+                ipm_logger->debug( "Optima: the stalled first solve was restarted with a solid solution at a new composition: {}",
+                                   srOk ? "converged" : "did not converge" );
+                const long int it0 = (long int)result.iterations;
+                if( srOk ) { state = trial; result = srRes; }
+                else { stallWatch->stalled = !earlyCapHit; stallWatch->stallAt = stallAt0; }   // the first solve keeps its stall state
+                result.iterations = it0 + srRes.iterations;
+            }
+            else
+                native_trace_decide( "stallreseed none=1 tpd=%.4e", srTpd );
+        }
         // Optima's iteration count, summed over every solve() this function makes, goes
         // into pm.ITG below; pm.ITF stays 0.
         long int optimaIterTotal = result.iterations + fdCheapIterations + dimReduceIters;
@@ -6571,9 +6612,12 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         if( skipFullBudgetResolves && !result.succeeded )
             native_trace_decide( "warmfailfast stalled=%d", stallWatch->stalled ? 1 : 0 );
         // When the call will be re-run with the stall escape off (escretry), that attempt carries the net instead.
-        const bool netLeftToRetry = g_optimaEscRetryNext && !g_optimaLSEscapeOff;
+        const bool netLeftToRetry = g_optimaEscRetryNext && !g_optimaLSEscapeOff && ( !g_netDeferArmed || g_noWaterHandOff );
         if( netLeftToRetry && !result.succeeded && stallWatch->stalled && stallWatch->window > 0 )
+        {
             native_trace_decide( "stallnet skipped=escretry" );
+            g_optimaNetSkipped = true;
+        }
         if( !skipFullBudgetResolves && !netLeftToRetry && !result.succeeded && stallWatch->stalled && stallWatch->window > 0 )
         {
             ipm_logger->info( "Optima: all retries failed after a stall. Solving once more with the "

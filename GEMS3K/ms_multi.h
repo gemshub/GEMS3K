@@ -657,6 +657,12 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int NativeRescueCap = 2000;
     /// pa_OptimaStallNetFloor: Optima: the smallest step limit of the last re-solve after a stall (pa_OptimaStallNetFactor sets the multiple of the stall step). Default 1000.
     long int OptimaStallNetFloor = 1000;
+    /// pa_OptimaNetDefer: Optima part of an AIA/SIA call without an aqueous phase: the last re-solve after a stall runs only in a second try of the call, made when the call fails. 0 = off.
+    long int OptimaNetDefer = 1;
+    /// pa_OptimaStallReseed: Optima, cold start: when the first solve stalls, a nearly empty non-ideal solid solution that would lower G at another composition is put there and solved again at once. 0 = off.
+    long int OptimaStallReseed = 1;
+    /// pa_OptimaTwinProbe: Optima, cold start, no aqueous phase, two non-ideal solid solutions with the same end-members: the first solve stops at this step for the check of pa_OptimaStallReseed. 0 = off.
+    long int OptimaTwinProbe = 50;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -1219,6 +1225,10 @@ typedef struct
 }
 MULTI;
 
+/// pa_OptimaTwinProbe resolved for one call: the step at which the first cold Optima solve stops for the check of
+/// pa_OptimaStallReseed, or 0. Used by the solver and by the trace's EFF line (ipm_optima_routes.cpp).
+long int optima_twinprobe_at( const MULTI& pm, const BASE_PARAM* pa, bool warmLeg, bool referenceMode );
+
 /// Indexation in a row of the pmp->SATX[][] array.
 /// [0] - max site density in mkmol/(g sorbent);
 /// [1] - species charge allocated to 0 plane;
@@ -1623,6 +1633,10 @@ public:
     double OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM );
     /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
     double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM );
+    /// pa_OptimaStallReseed: after a stalled cold solve with amounts x and duals ye, picks the non-ideal solid solution to seed
+    /// and fills trial (the new start). Returns the phase index or -1; moveTo is the empty copy that takes its content (or -1).
+    long int OptimaStallReseedPick( const double* x, const double* ye, const double* xlo, const double* xhi,
+                                    std::vector<double>& trial, long int& moveTo, double& tpd, double& amount );
     /// After a native solve that stopped at its iteration limit (E06IPM): Optima solves from native's last state
     /// (then once from scratch), at most pa_NativeOptimaFinish iterations each. True if it found a clean answer.
     bool NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM, double& seconds, bool broken = false );
@@ -2332,7 +2346,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
     f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian, f_pa_OptimaDryTrapFloor, f_pa_IpmBrineDryStart,
-    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor
+    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe
 
 } MULTI_DYNAMIC_FIELDS;
 

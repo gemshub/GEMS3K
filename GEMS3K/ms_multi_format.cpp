@@ -287,7 +287,10 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmWarmMbrOptima", 0 , 0, 0, "# pa_IpmWarmMbrOptima: GEMS3K IPM solver, warm start: when the mass balance refinement fails after a phase change, Optima continues from that state before a cold start is tried. 0 = off { 1 }" },
     { "pa_FixedAmountCheck", 0 , 0, 0, "# pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error. 0 = off { 1 }" },
     { "pa_NativeRescueCap", 0 , 0, 0, "# pa_NativeRescueCap: GEMS3K IPM solver: the first Optima attempt after a stop without progress gets this step limit (at least pa_NativeOptimaFinish). 0 = pa_NativeOptimaFinish { 2000 }" },
-    { "pa_OptimaStallNetFloor", 0 , 0, 0, "# pa_OptimaStallNetFloor: Optima: the smallest step limit of the last re-solve after a stall (pa_OptimaStallNetFactor sets the multiple of the stall step). Default 1000 { 1000 }" }
+    { "pa_OptimaStallNetFloor", 0 , 0, 0, "# pa_OptimaStallNetFloor: Optima: the smallest step limit of the last re-solve after a stall (pa_OptimaStallNetFactor sets the multiple of the stall step). Default 1000 { 1000 }" },
+    { "pa_OptimaNetDefer", 0 , 0, 0, "# pa_OptimaNetDefer: Optima part of an AIA/SIA call without an aqueous phase: the last re-solve after a stall runs only in a second try of the call, made when the call fails. 0 = off { 1 }" },
+    { "pa_OptimaStallReseed", 0 , 0, 0, "# pa_OptimaStallReseed: Optima, cold start: when the first solve stalls, a nearly empty non-ideal solid solution that would lower G at another composition is put there and solved again at once. 0 = off { 1 }" },
+    { "pa_OptimaTwinProbe", 0 , 0, 0, "# pa_OptimaTwinProbe: Optima, cold start, no aqueous phase, two non-ideal solid solutions with the same end-members: the first solve stops at this step for the check of pa_OptimaStallReseed. 0 = off { 50 }" }
 };
 
 
@@ -306,7 +309,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 201, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 204, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -717,6 +720,12 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_NativeRescueCap, pa_p->NativeRescueCap, _comment, false  );
     if( pa_p->OptimaStallNetFloor != pa_p_.OptimaStallNetFloor )
         prar.writeField(f_pa_OptimaStallNetFloor, pa_p->OptimaStallNetFloor, _comment, false  );
+    if( pa_p->OptimaNetDefer != pa_p_.OptimaNetDefer )
+        prar.writeField(f_pa_OptimaNetDefer, pa_p->OptimaNetDefer, _comment, false  );
+    if( pa_p->OptimaStallReseed != pa_p_.OptimaStallReseed )
+        prar.writeField(f_pa_OptimaStallReseed, pa_p->OptimaStallReseed, _comment, false  );
+    if( pa_p->OptimaTwinProbe != pa_p_.OptimaTwinProbe )
+        prar.writeField(f_pa_OptimaTwinProbe, pa_p->OptimaTwinProbe, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1122,7 +1131,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 201, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 204, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1781,6 +1790,12 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_NativeRescueCap: rddar.readArray("pa_NativeRescueCap" , &pa_p->NativeRescueCap, 1);
             break;
         case f_pa_OptimaStallNetFloor: rddar.readArray("pa_OptimaStallNetFloor" , &pa_p->OptimaStallNetFloor, 1);
+            break;
+        case f_pa_OptimaNetDefer: rddar.readArray("pa_OptimaNetDefer" , &pa_p->OptimaNetDefer, 1);
+            break;
+        case f_pa_OptimaStallReseed: rddar.readArray("pa_OptimaStallReseed" , &pa_p->OptimaStallReseed, 1);
+            break;
+        case f_pa_OptimaTwinProbe: rddar.readArray("pa_OptimaTwinProbe" , &pa_p->OptimaTwinProbe, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
