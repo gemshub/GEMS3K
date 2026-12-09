@@ -1286,7 +1286,7 @@ bool TMultiBase::DetectPhaseCollapseAndReseed( const double* x,
 // pa_OptimaFinish: with the phase set fixed the problem is smooth, and an exchange Optima can
 // cycle on (a pure compound against a solution end-member of the same composition, e.g.
 // CaO(s) <-> CaO(l)) is one equation. Equality-constrained Newton on the species amounts of
-// the present phases (pure phases linear, solution phases through a finite-difference Hessian
+// the present phases (pure phases linear, solution phases through the activity model's exact Hessian, or finite differences
 // of pm.F, scaled by the amount so trace and major end-members weigh alike) with the element
 // multipliers as the dual, Levenberg-Marquardt damping, fraction-to-boundary and an Armijo
 // line search on G. Set changes are rare and tabu'd: a pure phase whose amount reaches zero
@@ -1400,6 +1400,7 @@ bool TMultiBase::PotentialSpaceFinish( double dcFloor, const std::vector<double>
     // pa_OptimaFinishStall: the lowest reduced gradient so far, the step it was reached at, and G at that step.
     const long int kStall = base_param()->OptimaFinishStall;
     double bestRed = 1e300, stallG = 0., stepMin = 0., stepMax = 0.; long int bestRedIt = 0, bestRedChanges = 0, stallSkips = 0;
+    long int nExactCols = 0, nFdCols = 0;   // Hessian columns from exact derivatives and from finite differences
     for( ; it < kMaxIt; it++ )
     {
         std::vector<long int> fr;
@@ -1420,17 +1421,49 @@ bool TMultiBase::PotentialSpaceFinish( double dcFloor, const std::vector<double>
         if( M > kMaxSize ) { why = "size"; break; }
         massResid( n, r );
 
-        // Hessian of the free species, finite differences of pm.F inside each phase that has >= 2 species
+        // Hessian of the free species inside each phase that has >= 2 species: the activity model's exact
+        // derivatives (pa_OptimaExactActivity > 0), else finite differences of pm.F
         std::vector<double> Hm( (size_t)nf * (size_t)nf, 0. );
         {
             std::vector<long int> pos( (size_t)L, -1 );
             for( long int a = 0; a < nf; a++ ) pos[(size_t)fr[(size_t)a]] = a;
+            std::vector<char> exactCol( (size_t)nf, 0 );
+            if( base_param()->OptimaExactActivity > 0 )
+            {
+                evalF( n, F );   // the exact columns are taken at the base point
+                for( long int k = 0; k < pm.FIs; k++ )
+                {
+                    if( pm.L1[k] < 2 ) continue;
+                    std::vector<long int> cols;
+                    for( long int j = phStart[(size_t)k]; j < phStart[(size_t)k+1]; j++ )
+                        if( pos[(size_t)j] >= 0 && j < pm.Ls ) cols.push_back( j );
+                    if( cols.empty() ) continue;
+                    std::vector<double> B; long int jb = 0, je = 0;
+                    const bool aq = k == 0 && ( pm.PHC[0] == PH_AQUEL );
+                    const bool ok = aq ? AqueousExactColumns( cols, B, jb, je ) : SolutionExactColumns( k, cols, B, jb, je );
+                    if( !ok ) continue;
+                    const long int nc = (long int)cols.size();
+                    for( long int c = 0; c < nc; c++ )
+                    {
+                        const long int a = pos[(size_t)cols[(size_t)c]];
+                        exactCol[(size_t)a] = 1;
+                        for( long int jr = jb; jr < je; jr++ )
+                        {
+                            const long int b = pos[(size_t)jr];
+                            if( b >= 0 ) Hm[(size_t)b*(size_t)nf + (size_t)a] = B[(size_t)( ( jr - jb )*nc + c )];
+                        }
+                    }
+                    nExactCols += nc;
+                }
+            }
             for( long int a = 0; a < nf; a++ )
             {
                 const long int j = fr[(size_t)a];
                 if( j >= pm.Ls ) continue;                 // pure phase: mu independent of its amount
+                if( exactCol[(size_t)a] ) continue;
                 const long int k = phOf[(size_t)j];
                 if( pm.L1[k] < 2 ) continue;
+                nFdCols++;
                 std::vector<double> np( n );
                 const double h = 1e-6 * n[(size_t)j];
                 np[(size_t)j] += h;
@@ -1814,6 +1847,7 @@ bool TMultiBase::PotentialSpaceFinish( double dcFloor, const std::vector<double>
             }
         }
     }
+    native_trace_decide( "finish-hessian exact=%ld fd=%ld", nExactCols, nFdCols );
     native_trace_decide( "finish ok=%d why=%s it=%ld changes=%ld entered=%ld left=%ld G0=%.12g G1=%.12g%s",
                          converged ? 1 : 0, why.c_str(), (long)it, (long)changes, (long)entered, (long)left, G0, G,
                          stallSkips ? ( " stallskips=" + std::to_string( stallSkips ) ).c_str() : "" );
