@@ -11,7 +11,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `pa_OptimaFinish` | 1 (on) | Optima can stop just short of convergence. Then a final step finishes the job on the phases that Optima found. |
+| `pa_OptimaFinish` | 1 (on) | Optima can stop just short of convergence. Then a final step finishes the job on the phases that Optima found. The final step uses the exact derivatives of the activity model, if the model gives them. |
 | `pa_OptimaTpdAccept` | 1e-6 (on) | Accepts a result that is not fully converged when a direct check shows that no missing phase must be present (within this tolerance). |
 | `pa_OptimaStallWindow` | 200 (on) | Stops a calculation that does not improve for this number of iterations. A new try can then start sooner. |
 | `pa_OptimaLineSearch` | 1.5 | A step can make the result worse by more than this factor. Then the solver tries a shorter step. |
@@ -53,7 +53,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_OptimaLevelFinish` | 1 (on) | The leveled start of a cold-start calculation can hold mixed phases. Then the finishing step first runs on that start. |
 | `pa_OptimaFinishStall` | 15 (on) | The finishing step stops after this number of steps without progress. |
 | `pa_OptimaLSWarmTrials` | 5 (on) | On a warm calculation (SOP, SHP), the line search tries at most this number of step lengths. |
-| `pa_OptimaPartialPivLU` | 100 (on) | Optima uses a faster method for its linear equations when there are at least this number of equations. |
+| `pa_OptimaPartialPivLU` | 80 (on) | Optima uses a faster method for its linear equations when there are at least this number of equations. |
 | `pa_OptimaFDPureSkip` | 1 (on) | The solver sets the curvature of a pure phase to exactly zero. It does not do an activity calculation. |
 | `pa_OptimaTraceRespread` | 1 (on) | After the calculation, an element that only the floor amounts of its species hold gets its real amount back. |
 | `pa_TpdStrongBasins` | 4 (on) | Both solvers: the thorough check of whether a mixed phase can form tries each start composition one time. |
