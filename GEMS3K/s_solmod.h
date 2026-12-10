@@ -1589,6 +1589,7 @@ class TSIT: public TSolMod
         /// lnGamma of the solutes and ln a(H2O) from the molalities alone, for a number type R (double or gems3k::Dual8)
         template<class R> void lnGammaFromMolalitiesT( const R* mm, R* out ) const;
         long int flagH2O = 1;   ///< 1: water activity from the SIT osmotic coefficient (NEA TDB), 0: ideal water
+        long int flagSelf = 1;   ///< 1: a neutral species with itself counts as Pitzer lambda(n,n); 0: skipped
 		void alloc_internal();
 		void free_internal();
 
@@ -1605,6 +1606,8 @@ class TSIT: public TSolMod
 
         /// 1: the activity of water from the SIT osmotic coefficient (NEA TDB); 0: ideal water
         void setWaterActivity( long int flag ) { flagH2O = flag; }
+        /// 1: a coefficient of a neutral species with itself counts (eps m in lgGamma, eps m^2/2 in water; eps = 2 lambda(n,n)/ln 10); 0: skipped
+        void setNeutralSelf( long int flag ) { flagSelf = flag; }
 
         /// Destructor
 		~TSIT();
@@ -2229,6 +2232,7 @@ class TDavies: public TSolMod
 		long int IonicStrength();
         /// lnGamma of the solutes and ln a(H2O) from the molalities alone, for a number type R (double or gems3k::Dual8)
         template<class R> void lnGammaFromMolalitiesT( const R* mm, R* out ) const;
+        long int flagGD = 1;   ///< 1: water term -0.3 A I^2 of the 0.3 I part (Gibbs-Duhem), 0: the term of versions before 5.4
 
 	public:
 
@@ -2240,6 +2244,9 @@ class TDavies: public TSolMod
 
         /// Constructor
                 TDavies( SolutionData *sd, double *arM, double *arZ, double *dW, double *eW );
+
+        /// 1: water term -0.3 A I^2 (Gibbs-Duhem); 0: the term of versions before 5.4
+        void setWaterActivity( long int flag ) { flagGD = flag; }
 
         /// Destructor
 		~TDavies();

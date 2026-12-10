@@ -956,7 +956,10 @@ long int TDavies::MixMod()
 					}
 
 					zz = zt/molT;
-					lgaw = (1./Nw) * ( - molT/log(10.) + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
+					if( flagGD == 1 )   // Gibbs-Duhem integral of the 0.3 I term
+						lgaw = (1./Nw) * ( - molT/log(10.) + 2./3.*A*sqI*sig - 0.3*A*IS*IS );
+					else
+						lgaw = (1./Nw) * ( - molT/log(10.) + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
 					// lgaw = (1./Nw) * ( - molT/log(10.) + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
 					if ( flagMol == 0 )
 						lgaw += molT/(Nw)/log(10.) + lnxw/log(10.);
@@ -1164,7 +1167,9 @@ template<class R> void TDavies::lnGammaFromMolalitiesT( const R* mm, R* out ) co
     {
         const R sig = 3. / sqI * ( 1. + sqI - 1. / ( 1. + sqI ) - 2. * log( 1. + sqI ) );
         const R zz = zt / mt;
-        R lgaw = ( 1. / Nw ) * ( - mt / log( 10. ) + 2. / 3. * A * sqI * sig - 2. * ( -0.3 / zz ) * A * is * is );
+        R lgaw = ( flagGD == 1 )   // Gibbs-Duhem integral of the 0.3 I term
+            ? R( ( 1. / Nw ) * ( - mt / log( 10. ) + 2. / 3. * A * sqI * sig - 0.3 * A * is * is ) )
+            : R( ( 1. / Nw ) * ( - mt / log( 10. ) + 2. / 3. * A * sqI * sig - 2. * ( -0.3 / zz ) * A * is * is ) );
         if( flagMol == 0 )
             lgaw += mt / Nw / log( 10. ) + lnxw / log( 10. );
         out[w] = lgaw * lg_to_ln;

@@ -178,7 +178,11 @@ long int TSIT::MixMod()
         i2 = aIPx[ip*MaxOrd+1];
 
         if( i1 == i2 )
+        {   // a neutral species with itself (eps = 2 lambda(n,n) / ln 10): eps m in lgGamma, as the sum of NEA Eq. B.1
+            if( flagSelf == 1 && i1 != NComp-1 && !noZero( z[i1] ) )
+                sumSIT[i1] += ( E0[i1][i1] + E1[i1][i1]*lgI ) * m[i1];
             continue;
+        }
 
         sumSIT[i1] += ( E0[i1][i2] + E1[i1][i2]*lgI ) * m[i2];  // epsilon
         sumSIT[i2] += ( E0[i1][i2] + E1[i1][i2]*lgI ) * m[i1];  // epsilon
@@ -228,9 +232,11 @@ long int TSIT::MixMod()
                     for( long int q = 0; q < NPar; q++ )
                     {
                         const long int a1 = aIPx[q*MaxOrd], a2 = aIPx[q*MaxOrd+1];
-                        if( a1 == a2 || a1 == NComp-1 || a2 == NComp-1 )
+                        if( a1 == NComp-1 || a2 == NComp-1 )
                             continue;
-                        pairs += ( E0[a1][a2] + E1[a1][a2]*lgI ) * m[a1] * m[a2];
+                        if( a1 == a2 && !( flagSelf == 1 && !noZero( z[a1] ) ) )
+                            continue;   // a self pair counts only for a neutral species
+                        pairs += ( a1 == a2 ? 0.5 : 1. ) * ( E0[a1][a2] + E1[a1][a2]*lgI ) * m[a1] * m[a2];   // self pair: eps m^2 / 2
                     }
                     const double y = 1.5 * sqI;
                     const double lgaw = ( 1. / Nw ) * ( - mt / lg_to_ln
@@ -425,7 +431,11 @@ template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
         const long int i1 = aIPx[ip*MaxOrd];
         const long int i2 = aIPx[ip*MaxOrd+1];
         if( i1 == i2 )
+        {   // a neutral species with itself (eps = 2 lambda(n,n) / ln 10): eps m in lgGamma
+            if( flagSelf == 1 && i1 != w && !noZero( z[i1] ) )
+                sumSIT[(size_t)i1] += ( E0[i1][i1] + E1[i1][i1] * lgI ) * mm[i1];
             continue;
+        }
         const R eps = E0[i1][i2] + E1[i1][i2] * lgI;
         sumSIT[(size_t)i1] += eps * mm[i2];
         sumSIT[(size_t)i2] += eps * mm[i1];
@@ -446,9 +456,11 @@ template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
         for( long int ip = 0; ip < NPar; ip++ )
         {
             const long int i1 = aIPx[ip*MaxOrd], i2 = aIPx[ip*MaxOrd+1];
-            if( i1 == i2 || i1 == w || i2 == w )
+            if( i1 == w || i2 == w )
                 continue;
-            pairs += ( E0[i1][i2] + E1[i1][i2] * lgI ) * mm[i1] * mm[i2];
+            if( i1 == i2 && !( flagSelf == 1 && !noZero( z[i1] ) ) )
+                continue;   // a self pair counts only for a neutral species
+            pairs += ( i1 == i2 ? 0.5 : 1. ) * ( E0[i1][i2] + E1[i1][i2] * lgI ) * mm[i1] * mm[i2];   // self pair: eps m^2 / 2
         }
         const R lgaw = ( 1. / Nw ) * ( - mt / lg_to_ln
             + 2. * A / ( 1.5 * 1.5 * 1.5 ) * ( 1. + y - 1. / ( 1. + y ) - 2. * log( 1. + y ) ) - pairs );

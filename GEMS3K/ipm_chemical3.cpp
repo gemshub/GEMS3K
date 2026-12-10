@@ -764,6 +764,7 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         {
                 TSIT* myPT = new TSIT( &sd, aM, aZ, pm.denW, pm.epsW );
                 myPT->setWaterActivity( base_param()->SitWaterActivity );   // pa_SitWaterActivity
+                myPT->setNeutralSelf( base_param()->SitNeutralSelf );   // pa_SitNeutralSelf
                 mySM = myPT;
                 break;
         }
@@ -820,6 +821,7 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         case SM_AQDAV:  // Davies aqueous electrolyte model (in NEA TDB version)
         {
                 TDavies* myPT = new TDavies( &sd, aM, aZ, pm.denW, pm.epsW );
+                myPT->setWaterActivity( base_param()->DaviesWaterActivity );   // pa_DaviesWaterActivity
                 mySM = myPT;
         	break;
         }
