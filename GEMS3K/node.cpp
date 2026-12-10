@@ -358,12 +358,25 @@ std::string TNode::FixedAmountError() const
     if( !multi_ptr()->GetControlConditions().empty() )
         return "";
     const double minB = multi_ptr()->base_param()->DB;
+#ifdef USE_OPTIMA_SOLVER
+    // pa_NoWaterLogO2: a system without water and with a free redox level gets an O2 target in the solver, which can supply oxygen
+    const bool o2Auto = multi_ptr()->NoWaterRedoxFree();
+#else
+    const bool o2Auto = false;
+#endif
     std::string list;
     for( long int i = 0; i < CSD->nICb; i++ )
     {
         const long int ich = IC_xDB_to_xCH( i );
         if( CSD->ccIC[ich] == IC_CHARGE )
             continue;
+        if( o2Auto )
+        {
+            std::string nm = CSD->ICNL[ich];
+            nm.erase( nm.find_last_not_of( " \t" ) + 1 );
+            if( nm == "O" )
+                continue;   // the solver decides for oxygen
+        }
         double need = 0.;
         bool negative = false;
         std::string by;
@@ -869,6 +882,8 @@ long int TNode::GEM_run( bool uPrimalSol )
         {
             st += 1;   // the BAD status of the same mode
             CNode->NodeStatusCH = st;
+            // the result record was written before this check: this record supersedes its status
+            native_trace_decide( "statusfinal status=%ld was=%ld why=aqrange", st, st - 1 );
         }
         ipmlog_error = ipmlog_error.empty() ? why : why + "; " + ipmlog_error;
         node_logger->warn( "GEM_run(): {}", why );
@@ -1676,9 +1691,18 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
     const bool netDefer = false;   // no Optima part in this build
 #endif
     DbrCopy lsBefore;
+    // a warm SIA call with uPrimalSol = false starts from the solution kept in MULTI, not from the node data: keep that seed too
+    const bool keepSeed = !uPrimalSol && requested == NEED_GEM_SIA;
+    std::vector<double> seedY, seedX, seedXF, seedYF, seedU, seedLnGam;
     if( lsRetryArmed || escRetryArmed || netDefer )
     {
         lsBefore = CopyNodeData();
+        if( keepSeed )
+        {
+            const long int L = pmm->L, FI = pmm->FI, N = pmm->N;
+            seedY.assign( pmm->Y, pmm->Y + L ); seedX.assign( pmm->X, pmm->X + L ); seedLnGam.assign( pmm->lnGam, pmm->lnGam + L );
+            seedXF.assign( pmm->XF, pmm->XF + FI ); seedYF.assign( pmm->YF, pmm->YF + FI ); seedU.assign( pmm->U, pmm->U + N );
+        }
     }
     // pa_IpmLevelStart: keep the inputs of a call with a native part, in case its start from the leveled solution fails.
     DbrCopy lvlBefore;
@@ -1713,6 +1737,13 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
             const std::string failedError = ipmlog_error;
             long int itf = pmm->ITF, itg = pmm->ITG; double seconds = CalcTime;
             RestoreNodeData( lsBefore );                  // the first attempt's INPUTS
+            if( keepSeed && (long int)seedY.size() == pmm->L )   // and its warm seed
+            {
+                std::copy( seedY.begin(), seedY.end(), pmm->Y ); std::copy( seedX.begin(), seedX.end(), pmm->X );
+                std::copy( seedLnGam.begin(), seedLnGam.end(), pmm->lnGam );
+                std::copy( seedXF.begin(), seedXF.end(), pmm->XF ); std::copy( seedYF.begin(), seedYF.end(), pmm->YF );
+                std::copy( seedU.begin(), seedU.end(), pmm->U );
+            }
             CNode->NodeStatusCH = requested;
             if( lsRetryArmed ) g_optimaLineSearchRetry = true; else g_optimaLSEscapeOff = true;
             const long int second = GEM_run_single( uPrimalSol );

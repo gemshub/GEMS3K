@@ -62,7 +62,7 @@
 #include <sstream>
 
 // pa_OptimaWaterGuard: weight of the water term -w ln n(H2O) in the cold objective; not 0 only during the guarded retry
-static double g_waterGuardWeight = 0.;
+thread_local double g_waterGuardWeight = 0.;   // per thread: concurrent solves do not share it
 
 // pa_OptimaCgSeed is a second attempt: the column-generation seed is used only while TNode
 // arms it for the retry of a cold AOP call that failed from the ordinary LP-feasibility seed.
@@ -4675,7 +4675,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         options.convergence.check = [stallWatch]( Optima::ConvergenceCheckArgs const& ) -> bool
             { if( CalculationCancelled() ) { stallWatch->timedOut = true; return true; } return false; };
         if( stallWatch->window > 0 || stallWatch->maxSeconds > 0. || earlyTrendN > 0
-            || earlyCapN > 0 || g_optimaIterBudget >= 0 )
+            || earlyCapN > 0 || g_optimaIterBudget >= 0 || kDryIdx >= 0       // the dry-trap check needs the full callback
+            || pa_p->OptimaPolishGiveUp > 0 )                                 // so does the polish give-up (the polish reuses these options)
             options.convergence.check =
                 [stallWatch, earlyTrendN, kEarlyTrendDropRatio, kEarlyTrendDualSettled,
                  kEarlyTrendMinRate,
@@ -5395,16 +5396,25 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             const double w0 = state.x[kDryIdx];
             *earlyCapArmed = false; *earlyCap = false; *earlyTrend = false;
             stallWatch->reset(); stallWatch->stalled = false;
-            g_waterGuardWeight = kWaterGuard;
-            Optima::Solver solverWB; solverWB.setOptions( options );
-            Optima::Result rb = timed_solve( solverWB, problem, state );
-            g_waterGuardWeight = 0.;
+            Optima::Result rb;
+            {
+                // the weight is cleared on every exit from this scope, also when the solve throws
+                struct WeightScope { explicit WeightScope( double w ) { g_waterGuardWeight = w; } ~WeightScope() { g_waterGuardWeight = 0.; } } ws( kWaterGuard );
+                Optima::Solver solverWB; solverWB.setOptions( options );
+                rb = timed_solve( solverWB, problem, state );
+            }
             const bool okB = rb.succeeded && !stallWatch->timedOut && !stallWatch->stalled;
+            const bool outOfBudget = stallWatch->timedOut;   // time or iteration budget used up, or cancelled: no free solve
             const double wB = state.x[kDryIdx];
-            stallWatch->reset(); stallWatch->stalled = false;
-            Optima::Solver solverWF; solverWF.setOptions( options );
-            Optima::Result rf = timed_solve( solverWF, problem, state );
-            const bool okF = rf.succeeded && !stallWatch->timedOut && !stallWatch->stalled;
+            Optima::Result rf = rb;
+            bool okF = false;
+            if( !outOfBudget )
+            {
+                stallWatch->reset(); stallWatch->stalled = false;
+                Optima::Solver solverWF; solverWF.setOptions( options );
+                rf = timed_solve( solverWF, problem, state );
+                okF = rf.succeeded && !stallWatch->timedOut && !stallWatch->stalled;
+            }
             native_trace_decide( "waterguard weight=%.3e start=%.3e guard_it=%ld guard_ok=%d water_g=%.3e free_it=%ld free_ok=%d water=%.3e",
                                  kWaterGuard, w0, (long)rb.iterations, okB ? 1 : 0, wB, (long)rf.iterations, okF ? 1 : 0, state.x[kDryIdx] );
             result = rf;
@@ -5556,6 +5566,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 Optima::State trial = state;
                 for( long int j = 0; j < L; j++ ) trial.x[j] = trialX[(size_t)j];
                 const long int stallAt0 = stallWatch->stallAt;
+                // the first solve's dry-out state, which reset() clears
+                const bool dryStop0 = stallWatch->dryStop, dryOut0 = stallWatch->dryOut;
+                const long int dryRun0 = stallWatch->dryRun, dryOutAt0 = stallWatch->dryOutAt; const double dryOutW0 = stallWatch->dryOutW;
                 Optima::Solver solverSR; solverSR.setOptions( options );
                 stallWatch->reset();
                 Optima::Result srRes = timed_solve( solverSR, problem, trial );
@@ -5569,7 +5582,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                    srOk ? "converged" : "did not converge" );
                 const long int it0 = (long int)result.iterations;
                 if( srOk ) { state = trial; result = srRes; }
-                else { stallWatch->stalled = !earlyCapHit; stallWatch->stallAt = stallAt0; }   // the first solve keeps its stall state
+                else
+                {   // the first solve keeps its stall and dry-out state. The tail phases stay those of the rejected repeat on
+                    // purpose: the repeat shows which vanished phase is in the way. The first solve's tail phase is the one the
+                    // reseed found wants to form, and a tail pin cannot hold such a phase at its floor.
+                    stallWatch->stalled = !earlyCapHit; stallWatch->stallAt = stallAt0;
+                    stallWatch->dryStop = dryStop0; stallWatch->dryOut = dryOut0; stallWatch->dryRun = dryRun0;
+                    stallWatch->dryOutAt = dryOutAt0; stallWatch->dryOutW = dryOutW0;
+                }
                 result.iterations = it0 + srRes.iterations;
             }
             else

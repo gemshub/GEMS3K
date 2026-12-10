@@ -1674,18 +1674,19 @@ long int TMultiBase::OptimaTwinLabel( bool nativeCall )
         return 0;
     const long int N = pm.N, FIs = pm.FIs;
     // first species and first index of each phase's parameter blocks, as CalculateActivityCoefficients() counts them
-    std::vector<long int> st( (size_t)FIs + 1, 0 ), ip( (size_t)FIs, 0 ), jp( (size_t)FIs, 0 ), jd( (size_t)FIs, 0 ), jq( (size_t)FIs, 0 );
-    long int ipe = 0, jpe = 0, jde = 0, jqe = 0;
+    std::vector<long int> st( (size_t)FIs + 1, 0 ), ip( (size_t)FIs, 0 ), jp( (size_t)FIs, 0 ), jd( (size_t)FIs, 0 ), jq( (size_t)FIs, 0 ), jm( (size_t)FIs, 0 );
+    long int ipe = 0, jpe = 0, jde = 0, jqe = 0, jme = 0;
     for( long int k = 0; k < FIs; k++ )
     {
         st[(size_t)k+1] = st[(size_t)k] + pm.L1[k];
-        ip[(size_t)k] = ipe; jp[(size_t)k] = jpe; jd[(size_t)k] = jde; jq[(size_t)k] = jqe;
+        ip[(size_t)k] = ipe; jp[(size_t)k] = jpe; jd[(size_t)k] = jde; jq[(size_t)k] = jqe; jm[(size_t)k] = jme;
         if( pm.L1[k] == 1 && !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID ) )
             continue;
         ipe += pm.LsMod[k*3]*pm.LsMod[k*3+1];
         jpe += pm.LsMod[k*3]*pm.LsMod[k*3+2];
         jde += pm.LsMdc[k*3]*pm.L1[k];
         if( pm.LsMdc2 ) jqe += pm.LsMdc2[k*3]*pm.L1[k];
+        jme += pm.LsMdc[k*3+1]*pm.LsMdc[k*3+2]*pm.L1[k];
     }
     auto isMajor = [&]( long int j ) { return pm.DCC[j] == DC_SOL_MAJOR || pm.DCC[j] == DC_SOL_MAJDEP; };
     auto same = []( double x, double y ) { return std::fabs( x - y ) <= 1e-12 * ( 1. + std::fabs( x ) ); };
@@ -1710,12 +1711,16 @@ long int TMultiBase::OptimaTwinLabel( bool nativeCall )
             {
                 for( long int r = 0; r < N && ok; r++ ) ok = pm.A[ r + (ja+i)*N ] == pm.A[ r + (jb+i)*N ];
                 ok = ok && same( pm.G0[ja+i], pm.G0[jb+i] ) && same( pm.DUL[ja+i], pm.DUL[jb+i] ) && same( pm.DLL[ja+i], pm.DLL[jb+i] )
+                     && ( !pm.lnGmM || same( pm.lnGmM[ja+i], pm.lnGmM[jb+i] ) )   // the fixed energy corrections stay with each species
                      && ( pm.DUL[ja+i] > 0. ) == ( pm.DUL[jb+i] > 0. ) && ( pm.DLL[ja+i] > 0. ) == ( pm.DLL[jb+i] > 0. );   // a switched-off member matches only a switched-off one
             }
             const long int nIP = pm.LsMod[a*3]*pm.LsMod[a*3+1], nPM = pm.LsMod[a*3]*pm.LsMod[a*3+2], nDM = pm.LsMdc[a*3]*n;
             for( long int q = 0; q < nIP && ok; q++ ) ok = pm.IPx[ip[(size_t)a]+q] == pm.IPx[ip[(size_t)b]+q];
             for( long int q = 0; q < nPM && ok; q++ ) ok = same( pm.PMc[jp[(size_t)a]+q], pm.PMc[jp[(size_t)b]+q] );
             for( long int q = 0; q < nDM && ok; q++ ) ok = same( pm.DMc[jd[(size_t)a]+q], pm.DMc[jd[(size_t)b]+q] );
+            // the site multiplicities stay with each slot: a swap must not pair amounts with another copy's sites
+            const long int nMS = pm.LsMdc[a*3+1]*pm.LsMdc[a*3+2]*n;
+            for( long int q = 0; q < nMS && ok && pm.MoiSN; q++ ) ok = same( pm.MoiSN[jm[(size_t)a]+q], pm.MoiSN[jm[(size_t)b]+q] );
             // the DQF terms also set the end-member energies
             if( pm.LsMdc2 )
             {
