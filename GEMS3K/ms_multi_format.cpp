@@ -296,7 +296,10 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_DaviesWaterActivity", 0 , 0, 0, "# pa_DaviesWaterActivity: Davies aqueous model: 1 = water term -0.3 A I^2 of the 0.3 I part (Gibbs-Duhem), 0 = old term { 1 }" },
     { "pa_SitNeutralSelf", 0 , 0, 0, "# pa_SitNeutralSelf: SIT aqueous model: 1 = a neutral species with itself counts as Pitzer lambda(n,n), 0 = skipped { 1 }" },
     { "pa_SitMolalScale", 0 , 0, 0, "# pa_SitMolalScale: SIT aqueous model: 1 = molal convention of the Pitzer model (no non-log term), 0 = asymmetric convention { 1 }" },
-    { "pa_SystemWaterMass", 0 , 0, 0, "# pa_SystemWaterMass: aqueous models: 1 = molar mass of water of the system (as the molalities), 0 = constant 18.01528 { 1 }" }
+    { "pa_SystemWaterMass", 0 , 0, 0, "# pa_SystemWaterMass: aqueous models: 1 = molar mass of water of the system (as the molalities), 0 = constant 18.01528 { 1 }" },
+    { "pa_OptimaTailTraceTpd", 0 , 0, 0, "# pa_OptimaTailTraceTpd: Optima solver, tail-stop answer: 1 = a mixed solid with a trace amount also gets the stability search, 0 = only a mixed solid with all members on their floor { 1 }" },
+    { "pa_OptimaDryTrapStall", 0 , 0, 0, "# pa_OptimaDryTrapStall: Optima solver, retry after the dry trap: 1 = a stage stopped by the stall check counts as failed, 0 = only its own result counts { 1 }" },
+    { "pa_OptimaWaterGuard", 0 , 0, 0, "# pa_OptimaWaterGuard: Optima solver, retry after the dry trap: weight of the water term -w ln n(H2O) in a solve from the last step before the water fell; 0 = off { 1 }" }
 };
 
 
@@ -315,7 +318,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 210, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 213, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -744,6 +747,12 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_SitMolalScale, pa_p->SitMolalScale, _comment, false  );
     if( pa_p->SystemWaterMass != pa_p_.SystemWaterMass )
         prar.writeField(f_pa_SystemWaterMass, pa_p->SystemWaterMass, _comment, false  );
+    if( pa_p->OptimaTailTraceTpd != pa_p_.OptimaTailTraceTpd )
+        prar.writeField(f_pa_OptimaTailTraceTpd, pa_p->OptimaTailTraceTpd, _comment, false  );
+    if( pa_p->OptimaDryTrapStall != pa_p_.OptimaDryTrapStall )
+        prar.writeField(f_pa_OptimaDryTrapStall, pa_p->OptimaDryTrapStall, _comment, false  );
+    if( pa_p->OptimaWaterGuard != pa_p_.OptimaWaterGuard )
+        prar.writeField(f_pa_OptimaWaterGuard, pa_p->OptimaWaterGuard, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1149,7 +1158,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 210, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 213, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1826,6 +1835,12 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_SitMolalScale: rddar.readArray("pa_SitMolalScale" , &pa_p->SitMolalScale, 1);
             break;
         case f_pa_SystemWaterMass: rddar.readArray("pa_SystemWaterMass" , &pa_p->SystemWaterMass, 1);
+            break;
+        case f_pa_OptimaTailTraceTpd: rddar.readArray("pa_OptimaTailTraceTpd" , &pa_p->OptimaTailTraceTpd, 1);
+            break;
+        case f_pa_OptimaDryTrapStall: rddar.readArray("pa_OptimaDryTrapStall" , &pa_p->OptimaDryTrapStall, 1);
+            break;
+        case f_pa_OptimaWaterGuard: rddar.readArray("pa_OptimaWaterGuard" , &pa_p->OptimaWaterGuard, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
