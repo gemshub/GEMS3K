@@ -845,7 +845,7 @@ bool TMultiBase::AqueousExactColumns( const std::vector<long int>& cols, std::ve
         return false;
     // Every aqueous model except Pitzer adds the non-log term 1 - x_w to the solute potentials and
     // t + 1 - 1/(1 - t) to the solvent's (PrimalChemicalPotentials())
-    const bool asym = pm.sMod[0][SPHAS_TYP] != SM_AQPITZ;
+    const bool asym = AqNonLogTerm( 0 );
     const double XFt = pm.XF[0], xw = pm.XFA[0] / XFt;
 
     const double thr = std::min( pm.DcMinM, pm.lowPosNum );
@@ -896,7 +896,7 @@ bool TMultiBase::AqueousSecantColumns( const std::vector<long int>& cols, const 
     if( phSolMod[0]->MolalitySecants( D, h, nc, G ) != 0 || (long int)G.size() != n*nc )
         return false;
     // the non-log term of the models other than Pitzer, over the same step (see AqueousExactColumns())
-    const bool asym = pm.sMod[0][SPHAS_TYP] != SM_AQPITZ;
+    const bool asym = AqNonLogTerm( 0 );
     const double XFt = pm.XF[0], xw0 = pm.XFA[0] / XFt;
     auto tW = []( double x ) { return ( 1. - x ) + 1. - 1. / x; };
     const double thr = std::min( pm.DcMinM, pm.lowPosNum );

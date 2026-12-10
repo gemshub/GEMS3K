@@ -153,12 +153,22 @@ TMultiBase::PhaseSpecificGamma( long int j, long int jb, long int je, long int k
     return PhaseSpecificGamma( j, k, DirFlag, PhaseGammaTermsOf( k ) );
 }
 
+/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, and SIT with pa_SitMolalScale,
+/// use the molal convention (no non-log term).
+bool TMultiBase::AqNonLogTerm( long int k ) const
+{
+    if( k >= pm.FIs )
+        return true;
+    const char m = pm.sMod[k][SPHAS_TYP];
+    return m != SM_AQPITZ && !( m == SM_AQSIT && base_param()->SitMolalScale > 0 );
+}
+
 /// The asymmetry terms of phase k: they depend only on the phase amounts, so a loop over the species computes them once.
 TMultiBase::PhaseGammaTerms TMultiBase::PhaseGammaTermsOf( long int k ) const
 {
     double NonLogTerm = 0., NonLogTermW = 0., NonLogTermS = 0.;//, MMC = 0.;
 
-    if( k>=pm.FIs || pm.sMod[k][SPHAS_TYP] != SM_AQPITZ)
+    if( AqNonLogTerm( k ) )
     {
         switch( pm.PHC[k] )
         {
