@@ -14,6 +14,8 @@
 #include <vector>
 #include "ms_multi.h"
 
+#ifdef USE_OPTIMA_SOLVER   // the function below is declared only in Optima builds
+
 extern thread_local bool g_tpdStrongSearch;   // defined in ipm_main.cpp
 extern thread_local bool g_tpdTrialThrew;     // defined in ipm_main.cpp
 
@@ -142,3 +144,5 @@ long int TMultiBase::OptimaStallReseedPick( const double* x, const double* ye, c
     }
     return best;
 }
+
+#endif   // USE_OPTIMA_SOLVER
