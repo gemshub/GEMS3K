@@ -299,7 +299,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_SystemWaterMass", 0 , 0, 0, "# pa_SystemWaterMass: aqueous models: 1 = molar mass of water of the system (as the molalities), 0 = constant 18.01528 { 1 }" },
     { "pa_OptimaTailTraceTpd", 0 , 0, 0, "# pa_OptimaTailTraceTpd: Optima solver, tail-stop answer: 1 = a mixed solid with a trace amount also gets the stability search, 0 = only a mixed solid with all members on their floor { 1 }" },
     { "pa_OptimaDryTrapStall", 0 , 0, 0, "# pa_OptimaDryTrapStall: Optima solver, retry after the dry trap: 1 = a stage stopped by the stall check counts as failed, 0 = only its own result counts { 1 }" },
-    { "pa_OptimaWaterGuard", 0 , 0, 0, "# pa_OptimaWaterGuard: Optima solver, retry after the dry trap: weight of the water term -w ln n(H2O) in a solve from the last step before the water fell; 0 = off { 1 }" }
+    { "pa_OptimaWaterGuard", 0 , 0, 0, "# pa_OptimaWaterGuard: Optima solver, retry after the dry trap: weight of the water term -w ln n(H2O) in a solve from the last step before the water fell; 0 = off { 1 }" },
+    { "pa_OptimaLowRankSolve", 0 , 0, 0, "# pa_OptimaLowRankSolve: Optima solver, Newton step: 1 = the Hessian is split into its diagonal and a few columns, and a small system is solved (fast for large aqueous phases); 0 = the dense solve { 1 }" }
 };
 
 
@@ -318,7 +319,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 213, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 214, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -753,6 +754,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaDryTrapStall, pa_p->OptimaDryTrapStall, _comment, false  );
     if( pa_p->OptimaWaterGuard != pa_p_.OptimaWaterGuard )
         prar.writeField(f_pa_OptimaWaterGuard, pa_p->OptimaWaterGuard, _comment, false  );
+    if( pa_p->OptimaLowRankSolve != pa_p_.OptimaLowRankSolve )
+        prar.writeField(f_pa_OptimaLowRankSolve, pa_p->OptimaLowRankSolve, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1158,7 +1161,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 213, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 214, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1841,6 +1844,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaDryTrapStall: rddar.readArray("pa_OptimaDryTrapStall" , &pa_p->OptimaDryTrapStall, 1);
             break;
         case f_pa_OptimaWaterGuard: rddar.readArray("pa_OptimaWaterGuard" , &pa_p->OptimaWaterGuard, 1);
+            break;
+        case f_pa_OptimaLowRankSolve: rddar.readArray("pa_OptimaLowRankSolve" , &pa_p->OptimaLowRankSolve, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

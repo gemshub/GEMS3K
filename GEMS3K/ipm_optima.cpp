@@ -106,6 +106,112 @@ extern thread_local bool g_tpdTrialThrew;     // defined in ipm_main.cpp
 static thread_local std::chrono::steady_clock::time_point g_optimaCallStart = std::chrono::steady_clock::now();
 // inside NativeOptimaFinish() or NativeOptimaRescue(): a native-mode call, so no pe 4 target is added (pa_OptimaRedoxFree = 2)
 static thread_local bool g_optimaNativeHelper = false;
+
+// pa_OptimaLowRankSolve: writes H = diag(D) + U C V^T for Optima's low-rank solve, exactly.
+// The structured part is the aqueous water coupling (rank 2) and a constant block over the present members of
+// each other phase (rank 1). Every other off-diagonal column goes in as it is (U = the column, V = a unit vector).
+// Returns false, with no factors, when more than maxCols columns are left.
+template<typename M>
+static bool build_lowrank_factors( const M& H, const long int* L1, long int FIs, long int wAq, double Xw,
+                                   long int maxCols, Optima::LowRankHessian& lr, long int& kOut )
+{
+    const long n = H.rows();
+    std::vector<long> blo( (size_t)n ), bhi( (size_t)n ), grp( (size_t)n, -1 );
+    for( long j = 0; j < n; j++ ) { blo[(size_t)j] = j; bhi[(size_t)j] = j + 1; }
+    std::vector<double> grpA;
+    std::vector<Eigen::VectorXd> tu, tv; std::vector<double> tc;
+    const double aW = wAq >= 0 ? -1.0 / Xw : 0.;
+    long j0 = 0;
+    for( long k = 0; k < FIs; k++ )
+    {
+        const long j1 = j0 + L1[k];
+        for( long j = j0; j < j1; j++ ) { blo[(size_t)j] = j0; bhi[(size_t)j] = j1; }
+        if( wAq >= j0 && wAq < j1 )
+        {
+            Eigen::VectorXd ew = Eigen::VectorXd::Zero( n ), one = Eigen::VectorXd::Zero( n );
+            ew[wAq] = 1.;
+            for( long j = j0; j < j1; j++ ) if( j != wAq ) one[j] = 1.;
+            tu.push_back( ew ); tv.push_back( one ); tc.push_back( aW );
+            tu.push_back( one ); tv.push_back( ew ); tc.push_back( aW );
+        }
+        else if( j1 - j0 > 1 )
+        {
+            std::vector<long> P;
+            for( long j = j0; j < j1; j++ )
+            {
+                bool nz = false;
+                for( long i = j0; i < j1 && !nz; i++ ) nz = ( i != j && H(i,j) != 0. );
+                if( nz ) P.push_back( j );
+            }
+            if( P.size() > 1 )
+            {
+                const double a = H( P[0], P[1] );
+                bool same = true;
+                for( long i : P ) for( long j : P ) if( i != j && H(i,j) != a ) same = false;
+                if( same )
+                {
+                    Eigen::VectorXd u = Eigen::VectorXd::Zero( n );
+                    for( long j : P ) { u[j] = 1.; grp[(size_t)j] = (long)grpA.size(); }
+                    grpA.push_back( a );
+                    tu.push_back( u ); tv.push_back( u ); tc.push_back( a );
+                }
+            }
+        }
+        j0 = j1;
+    }
+    // the structured value at (r, c), r != c
+    auto sval = [&]( long r, long c ) -> double {
+        double v = 0.;
+        if( wAq >= 0 && blo[(size_t)r] == blo[(size_t)wAq] && blo[(size_t)c] == blo[(size_t)wAq] && ( r == wAq || c == wAq ) ) v += aW;
+        if( grp[(size_t)r] >= 0 && grp[(size_t)r] == grp[(size_t)c] ) v += grpA[(size_t)grp[(size_t)r]];
+        return v; };
+    // true if column c has off-diagonal entries beyond the structured part (off-diagonal entries lie inside phase blocks)
+    auto colDiffers = [&]( long c ) -> bool {
+        const long b0 = blo[(size_t)c], b1 = bhi[(size_t)c];
+        const double* col = &H( 0, c );
+        if( c == wAq )
+        {
+            for( long r = b0; r < b1; r++ ) if( r != c && col[r] != aW ) return true;
+            return false;
+        }
+        if( wAq >= 0 && b0 == blo[(size_t)wAq] )
+        {
+            if( col[wAq] != aW ) return true;
+            auto segMax = [&]( long lo, long hi ) -> double {
+                return hi > lo ? Eigen::Map<const Eigen::VectorXd>( col + lo, hi - lo ).cwiseAbs().maxCoeff() : 0.; };
+            const long a1 = std::min( c, wAq ), a2 = std::max( c, wAq );
+            return segMax( b0, a1 ) != 0. || segMax( a1 + 1, a2 ) != 0. || segMax( a2 + 1, b1 ) != 0.;
+        }
+        const long g = grp[(size_t)c];
+        for( long r = b0; r < b1; r++ )
+            if( r != c && col[r] != ( g >= 0 && grp[(size_t)r] == g ? grpA[(size_t)g] : 0. ) ) return true;
+        return false; };
+    std::vector<long> cols;
+    for( long c = 0; c < n; c++ )
+        if( bhi[(size_t)c] - blo[(size_t)c] > 1 && colDiffers( c ) )
+        {
+            cols.push_back( c );
+            if( (long)cols.size() > maxCols ) return false;
+        }
+    const long nt = (long)tc.size(), k = nt + (long)cols.size();
+    lr.U.resize( n, k ); lr.V.resize( n, k ); lr.C = Eigen::MatrixXd::Zero( k, k );
+    for( long t = 0; t < nt; t++ ) { lr.U.col(t) = tu[(size_t)t]; lr.V.col(t) = tv[(size_t)t]; lr.C(t,t) = tc[(size_t)t]; }
+    for( size_t q = 0; q < cols.size(); q++ )
+    {
+        const long t = nt + (long)q, c = cols[q];
+        lr.U.col(t).setZero();
+        for( long r = blo[(size_t)c]; r < bhi[(size_t)c]; r++ ) if( r != c ) lr.U( r, t ) = H(r,c) - sval( r, c );
+        lr.V.col(t).setZero(); lr.V( c, t ) = 1.; lr.C(t,t) = 1.;
+    }
+    lr.Hdiag = H.diagonal();
+    lr.active = true;
+    kOut = k;
+    return true;
+}
+
+// pa_OptimaLowRankSolve: per-call counts of the factored Hessians, for the DECIDE line
+struct LowRankCount { long int hessians = 0, factored = 0, toomany = 0, ksum = 0; };
+static thread_local LowRankCount g_lowRank;
 // set by NoWaterNativeHandOff(): the O2 target applies although the call is native (pa_NoWaterLogO2)
 static thread_local bool g_noWaterHandOff = false;
 struct NativeHelperScope {
@@ -2848,6 +2954,27 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                      g_exactActivity.hessians, g_exactActivity.exact, g_exactActivity.secant );
         }
     } exactActivityGuard;
+    // pa_OptimaLowRankSolve: factors on for this call; one DECIDE per call with how the Newton steps were solved
+    struct LowRankGuard {
+        bool on;
+        explicit LowRankGuard( bool o ) : on( o ) {
+            auto& lr = Optima::lowRankHessian();
+            lr.enabled = on; lr.active = false; lr.nUsed = lr.nStale = lr.nNonFinite = 0;
+            g_lowRank = LowRankCount();
+        }
+        ~LowRankGuard() {
+            auto& lr = Optima::lowRankHessian();
+            if( on && g_lowRank.hessians > 0 )
+            {
+                const double km = g_lowRank.factored ? double( g_lowRank.ksum ) / g_lowRank.factored : 0.;
+                native_trace_decide( "lowranksolve hessians=%ld factored=%ld toomany=%ld kmean=%.1f used=%ld stale=%ld nonfinite=%ld",
+                                     g_lowRank.hessians, g_lowRank.factored, g_lowRank.toomany, km, lr.nUsed, lr.nStale, lr.nNonFinite );
+                ipm_logger->debug( "Optima: low-rank Newton solve on {} of {} steps (mean rank {:.1f}, {} dense for too many columns, {} for non-finite numbers)",
+                                   lr.nUsed, lr.nUsed + lr.nStale + lr.nNonFinite, km, lr.nStale, lr.nNonFinite );
+            }
+            lr.enabled = false; lr.active = false;
+        }
+    } lowRankGuard( base_param()->OptimaLowRankSolve > 0 && !referenceMode );
     optima_dndb.clear(); optima_dndb_rows = optima_dndb_cols = 0;   // no sensitivity is left from an earlier call
     phase_floor_parked.clear();   // set again below only for an accepted answer
     optima_soft_unconverged = false;
@@ -4196,6 +4323,19 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 res.fx[pm.LO] -= g_waterGuardWeight / Xw;
                 if( opts.eval.fxx ) res.fxx( pm.LO, pm.LO ) += g_waterGuardWeight / ( Xw * Xw );
             }
+            // pa_OptimaLowRankSolve: factors of the finished Hessian; too many columns leave Optima's dense solve
+            if( opts.eval.fxx && Optima::lowRankHessian().enabled )
+            {
+                auto& lr = Optima::lowRankHessian();
+                lr.active = false;
+                const long int maxCols = std::max( 60L, (long int)res.fxx.rows() / 3 );
+                long int k = 0;
+                g_lowRank.hessians++;
+                if( build_lowrank_factors( res.fxx, pm.L1, pm.FIs, hasAq ? pm.LO : -1L, std::max( pm.X[pm.LO], dcFloor ), maxCols, lr, k ) )
+                    { g_lowRank.factored++; g_lowRank.ksum += k; }
+                else
+                    g_lowRank.toomany++;
+            }
             res.succeeded = true;
         };
         memoize_objective_if_linesearch( problem, pa_p->OptimaLineSearch );
@@ -4268,6 +4408,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             // pa_OptimaJumpAhead: a longer step when steps shrink at a steady ratio; never across a bound.
             options.jumpahead = pa_p->OptimaJumpAhead > 0;
             native_trace_decide( "optimajumpahead on=%d", options.jumpahead ? 1 : 0 );
+            // pa_OptimaLowRankSolve: the Newton step uses the factors written with each Hessian
+            if( pa_p->OptimaLowRankSolve > 0 )
+                options.newtonstep.linearsolver.method = Optima::LinearSolverMethod::RangespaceLowRank;
             apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
                              pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
             apply_optima_lu( options, pa_p->OptimaPartialPivLU );
@@ -5025,7 +5168,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                      ts.solve, pm.Tc, pm.P * 1e5, (long)dims.x, (long)L, (long)R, (long)dims.p, (long)N, 0L,
                      (long)L, (long)pm.FI, nipps );
             const char* lsm = options.newtonstep.linearsolver.method == Optima::LinearSolverMethod::Nullspace ? "nullspace"
-                            : options.newtonstep.linearsolver.method == Optima::LinearSolverMethod::Rangespace ? "rangespace" : "fullspace";
+                            : options.newtonstep.linearsolver.method == Optima::LinearSolverMethod::Rangespace ? "rangespace"
+                            : options.newtonstep.linearsolver.method == Optima::LinearSolverMethod::RangespaceLowRank ? "lowrank" : "fullspace";
             fprintf( tfp, "SET   solve=%ld epsilon=%.3e logarithm_barrier_factor=%.3e tau=%.3e warmstart=%d hessian=%s use_ideal_activity_models=0"
                           " tolerance=%.3e maxiters=%u check_used=%d linsolver=%s fix_and_accept=%d linesearch=%s errorstatus_inc=%.3g errorstatus_dec=%.3g"
                           " epsilon_src=%s tau_src=pa_LogBarrierTau fd_hessian_src=pa_OptimaFDHessian=%ld\n",
