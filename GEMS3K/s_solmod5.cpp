@@ -2545,6 +2545,22 @@ long int TPitzer::MolalityDirectionalDerivatives( const std::vector<double>& D, 
     for( ia=0; ia<Na; ia++ )
         za[ia] = aZ[xax[ia]];
 
+    // At zero ionic strength, a direction that adds ions has an infinite Debye-Hueckel slope: that is a failure
+    {
+        double I0 = 0.;
+        for( ic=0; ic<Nc; ic++ ) I0 += zc[ic]*zc[ic]*aM[xcx[ic]];
+        for( ia=0; ia<Na; ia++ ) I0 += za[ia]*za[ia]*aM[xax[ia]];
+        if( I0 == 0. )
+            for( long int k = 0; k < nDir; k++ )
+            {
+                double dI = 0.;
+                for( ic=0; ic<Nc; ic++ ) dI += zc[ic]*zc[ic]*D[(size_t)( k*NComp + xcx[ic] )];
+                for( ia=0; ia<Na; ia++ ) dI += za[ia]*za[ia]*D[(size_t)( k*NComp + xax[ia] )];
+                if( dI > 0. )
+                    return -2;
+            }
+    }
+
     Out.assign( (size_t)( NComp*nDir ), 0. );
     std::vector<Dual8> mc( (size_t)Nc ), ma( (size_t)Na ), mn( (size_t)Nn ), lnG( (size_t)NComp );
     std::vector<Dual8> pB, pC;
