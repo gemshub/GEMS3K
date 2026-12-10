@@ -1588,6 +1588,7 @@ class TSIT: public TSolMod
 		double IonicStrength();
         /// lnGamma of the solutes and ln a(H2O) from the molalities alone, for a number type R (double or gems3k::Dual8)
         template<class R> void lnGammaFromMolalitiesT( const R* mm, R* out ) const;
+        long int flagH2O = 1;   ///< 1: water activity from the SIT osmotic coefficient (NEA TDB), 0: ideal water
 		void alloc_internal();
 		void free_internal();
 
@@ -1601,6 +1602,9 @@ class TSIT: public TSolMod
 
         /// Constructor
                 TSIT( SolutionData *sd, double *arM, double *arZ, double *dW, double *eW );
+
+        /// 1: the activity of water from the SIT osmotic coefficient (NEA TDB); 0: ideal water
+        void setWaterActivity( long int flag ) { flagH2O = flag; }
 
         /// Destructor
 		~TSIT();

@@ -214,11 +214,29 @@ long int TSIT::MixMod()
                 lnGamma[j] = lgGam * lg_to_ln;
             }
 
-            // water solvent (osmotic coefficient not yet considered)
+            // water solvent: activity from the SIT osmotic coefficient (NEA TDB), or ideal (flagH2O = 0)
             else
             {
                 lgGam = 0.;
                 lnGamma[j] = lgGam * lg_to_ln;
+                if( flagH2O == 1 )
+                {
+                    const double Nw = 1000./18.01528;
+                    double mt = 0., pairs = 0.;
+                    for( long int k = 0; k < NComp-1; k++ )
+                        mt += m[k];
+                    for( long int q = 0; q < NPar; q++ )
+                    {
+                        const long int a1 = aIPx[q*MaxOrd], a2 = aIPx[q*MaxOrd+1];
+                        if( a1 == a2 || a1 == NComp-1 || a2 == NComp-1 )
+                            continue;
+                        pairs += ( E0[a1][a2] + E1[a1][a2]*lgI ) * m[a1] * m[a2];
+                    }
+                    const double y = 1.5 * sqI;
+                    const double lgaw = ( 1. / Nw ) * ( - mt / lg_to_ln
+                        + 2. * A / ( 1.5*1.5*1.5 ) * ( 1. + y - 1. / ( 1. + y ) - 2. * log( 1. + y ) ) - pairs );
+                    lnGamma[j] = lgaw * lg_to_ln - log( x[j] );   // mole-fraction scale
+                }
             }
         }
     } // j
@@ -418,6 +436,23 @@ template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
         if( noZero( z[j] ) )
             lgGam += ( - A * z[j] * z[j] * sqI ) / ( 1. + 1.5 * sqI );
         out[j] = lgGam * lg_to_ln;
+    }
+    // ln a(H2O) from the SIT osmotic coefficient (NEA TDB), as in MixMod()
+    if( flagH2O == 1 )
+    {
+        const double Nw = 1000./18.01528;
+        const R y = 1.5 * sqI;
+        R pairs( 0. );
+        for( long int ip = 0; ip < NPar; ip++ )
+        {
+            const long int i1 = aIPx[ip*MaxOrd], i2 = aIPx[ip*MaxOrd+1];
+            if( i1 == i2 || i1 == w || i2 == w )
+                continue;
+            pairs += ( E0[i1][i2] + E1[i1][i2] * lgI ) * mm[i1] * mm[i2];
+        }
+        const R lgaw = ( 1. / Nw ) * ( - mt / lg_to_ln
+            + 2. * A / ( 1.5 * 1.5 * 1.5 ) * ( 1. + y - 1. / ( 1. + y ) - 2. * log( 1. + y ) ) - pairs );
+        out[w] = lgaw * lg_to_ln;
     }
 }
 

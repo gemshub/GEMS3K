@@ -291,7 +291,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaNetDefer", 0 , 0, 0, "# pa_OptimaNetDefer: Optima part of an AIA/SIA call without an aqueous phase: the last re-solve after a stall runs only in a second try of the call, made when the call fails. 0 = off { 1 }" },
     { "pa_OptimaStallReseed", 0 , 0, 0, "# pa_OptimaStallReseed: Optima, cold start: when the first solve stalls, a nearly empty non-ideal solid solution that would lower G at another composition is put there and solved again at once. 0 = off { 1 }" },
     { "pa_OptimaTwinProbe", 0 , 0, 0, "# pa_OptimaTwinProbe: Optima, cold start, no aqueous phase, two non-ideal solid solutions with the same end-members: the first solve stops at this step for the check of pa_OptimaStallReseed. 0 = off { 50 }" },
-    { "pa_OptimaFinishSkip", 0 , 0, 0, "# pa_OptimaFinishSkip: Optima: after a converged solve with a free species at trace level, the finish is skipped when the reduced gradient of every such species is below this value; 0 = off { 1e-6 }" }
+    { "pa_OptimaFinishSkip", 0 , 0, 0, "# pa_OptimaFinishSkip: Optima: after a converged solve with a free species at trace level, the finish is skipped when the reduced gradient of every such species is below this value; 0 = off { 1e-6 }" },
+    { "pa_SitWaterActivity", 0 , 0, 0, "# pa_SitWaterActivity: SIT aqueous model: 1 = water activity from the SIT osmotic coefficient (NEA TDB), 0 = ideal water { 1 }" }
 };
 
 
@@ -310,7 +311,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 205, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 206, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -729,6 +730,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaTwinProbe, pa_p->OptimaTwinProbe, _comment, false  );
     if( pa_p->OptimaFinishSkip != pa_p_.OptimaFinishSkip )
         prar.writeField(f_pa_OptimaFinishSkip, pa_p->OptimaFinishSkip, _comment, false  );
+    if( pa_p->SitWaterActivity != pa_p_.SitWaterActivity )
+        prar.writeField(f_pa_SitWaterActivity, pa_p->SitWaterActivity, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1134,7 +1137,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 205, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 206, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1801,6 +1804,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaTwinProbe: rddar.readArray("pa_OptimaTwinProbe" , &pa_p->OptimaTwinProbe, 1);
             break;
         case f_pa_OptimaFinishSkip: rddar.readArray("pa_OptimaFinishSkip" , &pa_p->OptimaFinishSkip, 1);
+            break;
+        case f_pa_SitWaterActivity: rddar.readArray("pa_SitWaterActivity" , &pa_p->SitWaterActivity, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

@@ -763,6 +763,7 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         case SM_AQSIT:  // SIT aqueous electrolyte model (multicomponent)
         {
                 TSIT* myPT = new TSIT( &sd, aM, aZ, pm.denW, pm.epsW );
+                myPT->setWaterActivity( base_param()->SitWaterActivity );   // pa_SitWaterActivity
                 mySM = myPT;
                 break;
         }
