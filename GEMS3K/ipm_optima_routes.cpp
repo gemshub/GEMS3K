@@ -14,8 +14,6 @@
 #include <vector>
 #include "ms_multi.h"
 
-#ifdef USE_OPTIMA_SOLVER   // the function below is declared only in Optima builds
-
 extern thread_local bool g_tpdStrongSearch;   // defined in ipm_main.cpp
 extern thread_local bool g_tpdTrialThrew;     // defined in ipm_main.cpp
 
@@ -80,6 +78,8 @@ long int optima_twinprobe_at( const MULTI& pm, const BASE_PARAM* pa, bool warmLe
     }
     return 0;
 }
+
+#ifdef USE_OPTIMA_SOLVER   // the class method below is declared only in Optima builds
 
 // The amounts x and duals ye of the stalled solve are put into pm. Each non-ideal solid solution that holds almost nothing,
 // or whose content can move to an empty copy, gets the wide phase stability search. The one with the most negative result
