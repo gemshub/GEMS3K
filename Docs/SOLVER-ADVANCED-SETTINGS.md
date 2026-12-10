@@ -56,6 +56,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_SitWaterActivity` | 1 (on) | SIT aqueous model. The activity of water comes from the SIT osmotic coefficient, as in the NEA TDB guidelines. 0 = ideal water (mole fraction), as in versions before 5.4. |
 | `pa_DaviesWaterActivity` | 1 (on) | Davies aqueous model. The activity of water uses the term that agrees with the activity coefficients of the ions (Gibbs-Duhem). 0 = the term of versions before 5.4. |
 | `pa_SitNeutralSelf` | 1 (on) | SIT aqueous model. A coefficient of a neutral species with itself is used, as in the Pitzer model. 0 = it is not used. |
+| `pa_SitMolalScale` | 1 (on) | SIT aqueous model. The activities of the dissolved species are on the molality scale, as in the NEA TDB guidelines and in the Pitzer model. 0 = the asymmetric convention of the other aqueous models, as in versions before 5.4. |
 | `pa_OptimaLSWarmTrials` | 5 (on) | On a warm calculation (SOP, SHP), the line search tries at most this number of step lengths. |
 | `pa_OptimaPartialPivLU` | 80 (on) | Optima uses a faster method for its linear equations when there are at least this number of equations. |
 | `pa_OptimaFDPureSkip` | 1 (on) | The solver sets the curvature of a pure phase to exactly zero. It does not do an activity calculation. |
