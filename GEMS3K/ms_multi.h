@@ -683,6 +683,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     double OptimaWaterGuard = 1.;
     /// pa_OptimaLowRankSolve: Optima solver, Newton step: 1 = the Hessian is split into its diagonal and a few columns, and a small system is solved (fast for large aqueous phases); 0 = the dense solve.
     long int OptimaLowRankSolve = 1;
+    /// pa_OptimaWaterGuardEarly: Optima solver, brines: 1 = after one step cut the water more than 5-fold, the solve stops as soon as the water is 100-fold lower and the water guard runs at once; 0 = it waits for the dry-trap check.
+    long int OptimaWaterGuardEarly = 1;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -1577,14 +1579,14 @@ public:
     void InitalizeGEM_IPM_Data();
     virtual void DC_LoadThermodynamicData( TNode* aNa = nullptr );
 
-#ifdef USE_OPTIMA_SOLVER
-    // Optima solver entry points (USE_OPTIMA_SOLVER builds only).
+    // The data members below exist in every build, so the class layout does not depend on USE_OPTIMA_SOLVER:
+    // a program compiled without the macro reads the same layout as the library (inline GetPM(), Get_solver_G0()).
 
     /// Request dn/db sensitivity derivatives from the Optima solver. Off by default: each
     /// costs an extra solve of the factorised system per bulk-composition column.
     /// Problem::c are mapped to the bulk composition (bec = I), so Sensitivity::xc is dn/db.
     /// In plain words: also computes how the answer would change if the bulk composition
-    /// changed slightly.
+    /// changed slightly. Used only in USE_OPTIMA_SOLVER builds.
     bool optima_want_sensitivity = false;
 
     /// dn/db from the last solve when optima_want_sensitivity was set, row-major
@@ -1593,7 +1595,9 @@ public:
     std::vector<double> optima_dndb;
     long int optima_dndb_rows = 0, optima_dndb_cols = 0;
 
-#endif   // USE_OPTIMA_SOLVER
+    /// Optima solver: copies of a solid solution and how often each was handled (USE_OPTIMA_SOLVER builds only).
+    std::vector<char> phfTwin;
+    std::vector<long int> phfFired;
     /// One flag per phase: has PhaseSelect() already re-inserted this phase at its
     /// composition ceiling rather than at the fixed pa_DFYs during this solve? Sized pm.FI
     /// and cleared in GEM_IPM(). A phase gets one budget-sized insertion; if it is lost
@@ -1719,8 +1723,6 @@ public:
     void PhaseHessianEnd();
     /// Warns about copies of a solid solution that ended with the same composition (final answer only).
     void WarnCollapsedTwins();
-    std::vector<char> phfTwin;
-    std::vector<long int> phfFired;
 
     bool DetectSolventCollapseAndReseed( const double* x, double upperBound, double& waterSeedOut );
 
@@ -2368,7 +2370,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
     f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian, f_pa_OptimaDryTrapFloor, f_pa_IpmBrineDryStart,
-    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve
+    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly
 
 } MULTI_DYNAMIC_FIELDS;
 

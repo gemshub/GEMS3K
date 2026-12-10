@@ -4660,6 +4660,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         auto kDryWet = std::make_shared<std::vector<double>>();
         auto kDryWetLast = std::make_shared<double>( 0. );   // water at the kept step
         auto kDryWetGone = std::make_shared<bool>( false );  // the water has fallen: keep no later step
+        auto kDryEarly = std::make_shared<bool>( false );    // pa_OptimaWaterGuardEarly: stopped as soon as the water fell 100-fold
+        const long int kWaterGuardEarly = pa_p->OptimaWaterGuardEarly;   // pa_OptimaWaterGuardEarly
         const long int kTailMode = pa_p->OptimaTailDryOnly;
         const bool kTailWarm = pm.pNP != 0;
         // mode 3 in a cold call only without control conditions: the hold and the stop-point check need R == 0
@@ -4679,7 +4681,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                  kEarlyTrendMinRate,
                  earlyTrend, earlyTrendArmed, earlyTrendProbeN, earlyTrendSeen,
                  earlyCapN, earlyCapWait, earlyCap, earlyCapArmed, earlyStopDwRel,
-                 aqPhaseIdxTrend, phDec, phMax, phLast, ffFrozenN, ffDivR, ffRisesN, ffCollapseR, frozenCutN, kTailTol, kTailN, kTailMode, kTailWarm, kTailCold, kVanished, solidPhaseOf, kDryIdx, kDryCap, kDryOff, kDryHit, kWaterGuard, kDryWetFrac, kDryWet, kDryWetLast, kDryWetGone]
+                 aqPhaseIdxTrend, phDec, phMax, phLast, ffFrozenN, ffDivR, ffRisesN, ffCollapseR, frozenCutN, kTailTol, kTailN, kTailMode, kTailWarm, kTailCold, kVanished, solidPhaseOf, kDryIdx, kDryCap, kDryOff, kDryHit, kWaterGuard, kDryWetFrac, kDryWet, kDryWetLast, kDryWetGone, kDryEarly, kWaterGuardEarly]
                 ( Optima::ConvergenceCheckArgs const& args ) -> bool
                 {
                     // pa_OptimaFastCollapse: the quick first try stops at once when its energy has grown to more
@@ -5054,6 +5056,17 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         if( *kDryWetLast >= kDryWetFrac * kDryCap && w < 0.2 * *kDryWetLast ) *kDryWetGone = true;
                         else { kDryWet->assign( args.u.x.data(), args.u.x.data() + args.u.x.size() ); *kDryWetLast = w; }
                     }
+                    // pa_OptimaWaterGuardEarly: after the drop, stop as soon as the water is 100-fold below the last wet step
+                    // (not in the quick first try, where a dry corner is rejected later anyway), and run the guard at once
+                    if( kWaterGuardEarly > 0 && kWaterGuard > 0. && !g_optimaFixAccept && !*kDryOff && *kDryWetGone && kDryIdx >= 0 && kDryIdx < (long int)args.u.x.size()
+                        && *kDryWetLast >= kDryWetFrac * kDryCap && args.u.x[kDryIdx] < 0.01 * *kDryWetLast )
+                    {
+                        native_trace_decide( "waterguardearly it=%ld water=%.3e last_wet=%.3e", (long)args.result.iterations,
+                                             (double)args.u.x[kDryIdx], *kDryWetLast );
+                        stallWatch->stalled = true;
+                        *kDryOff = true; *kDryHit = true; *kDryEarly = true;
+                        return true;
+                    }
                     if( !*kDryOff && kDryIdx >= 0 && args.result.iterations > 0 && args.result.iterations % 100 == 0
                         && kDryIdx < (long int)args.u.x.size() && args.u.x[kDryIdx] < 1e-6 * kDryCap && args.E.error() > kTailTol )
                     {
@@ -5356,7 +5369,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // Arm the cap here and nowhere earlier: late arming scopes it to the first attempt.
         *earlyCapArmed = ( earlyCapN > 0 );
         *kDryOff = ( kDryIdx < 0 ) || wantSens;
-        kDryWet->clear(); *kDryWetLast = 0.; *kDryWetGone = false;
+        kDryWet->clear(); *kDryWetLast = 0.; *kDryWetGone = false; *kDryEarly = false;
         *kDryHit = false;
         Optima::Result result = wantSens ? timed_solve( solver, problem, state, sensitivity )
                                          : timed_solve( solver, problem, state );
@@ -5373,7 +5386,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // pa_OptimaWaterGuard: after the dry trap, solve again from the last step before the water fell, with the water
         // term -w ln n(H2O) in the objective (a box floor would hold the water on the floor), then once without the term.
         // If that fails, the later retry tiers start from the beginning (the floor retry below then does not apply).
-        if( kWaterGuard > 0. && kDryIdx >= 0 && !wantSens && !result.succeeded && state.x[kDryIdx] < 1e-6 * kDryCap
+        if( kWaterGuard > 0. && kDryIdx >= 0 && !wantSens && !result.succeeded && ( state.x[kDryIdx] < 1e-6 * kDryCap || *kDryEarly )
             && kDryWet->size() == (size_t)state.x.size() && (*kDryWet)[kDryIdx] >= kDryWetFrac * kDryCap )   // only from a wet step
         {
             const long int it0 = (long int)result.iterations;
