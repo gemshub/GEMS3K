@@ -53,6 +53,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_OptimaLevelFinish` | 1 (on) | The leveled start of a cold-start calculation can hold mixed phases. Then the finishing step first runs on that start. |
 | `pa_OptimaFinishStall` | 15 (on) | The finishing step stops after this number of steps without progress. |
 | `pa_OptimaFinishSkip` | 1e-6 (on) | Optima can finish with some species at trace level. The final step then does not run if those species are already at their best amounts. The check compares their energy slopes with this value. 0 = off. |
+| `pa_SitWaterActivity` | 1 (on) | SIT aqueous model. The activity of water comes from the SIT osmotic coefficient, as in the NEA TDB guidelines. 0 = ideal water (mole fraction), as in versions before 5.4. |
 | `pa_OptimaLSWarmTrials` | 5 (on) | On a warm calculation (SOP, SHP), the line search tries at most this number of step lengths. |
 | `pa_OptimaPartialPivLU` | 80 (on) | Optima uses a faster method for its linear equations when there are at least this number of equations. |
 | `pa_OptimaFDPureSkip` | 1 (on) | The solver sets the curvature of a pure phase to exactly zero. It does not do an activity calculation. |
