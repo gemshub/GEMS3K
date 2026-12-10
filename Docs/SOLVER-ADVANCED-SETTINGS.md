@@ -13,7 +13,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 |---|---|---|
 | `pa_OptimaFinish` | 1 (on) | Optima can stop just short of convergence. Then a final step finishes the job on the phases that Optima found. The final step uses the exact derivatives of the activity model, if the model gives them. |
 | `pa_OptimaTpdAccept` | 1e-6 (on) | Accepts a result that is not fully converged when a direct check shows that no missing phase must be present (within this tolerance). |
-| `pa_OptimaStallWindow` | 200 (on) | Stops a calculation that does not improve for this number of iterations. A new try can then start sooner. |
+| `pa_OptimaStallWindow` | 100 (on) | Stops a calculation that does not improve for this number of iterations. A new try can then start sooner. |
 | `pa_OptimaLineSearch` | 1.5 | A step can make the result worse by more than this factor. Then the solver tries a shorter step. |
 | `pa_OptimaLSStallEscape` | 10 (on) | Shorter steps can fail this number of times in a row. Then the solver takes one full step to get out. |
 | `pa_OptimaLSRejectWorse` | 0 (off) | If a shorter step does not help, the solver uses the full step. |
@@ -31,7 +31,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_OptimaTailStop` | 100 (on) | Stops a calculation when its energy does not change for this number of iterations and the remaining error is only on trace amounts. The solver checks the stop point for phase stability. If the check passes, the solver takes the point as the result. |
 | `pa_OptimaTailStopWarm` | 10 (on) | The same, for a warm calculation (SOP, SHP). |
 | `pa_OptimaTailTraceTpd` | 1 (on) | When the solver takes a stop point as the result, it also checks a mixed solid with only a trace amount for phase stability. If that solid can form, the stop point is not the result. 0 = it checks only a mixed solid that is absent. |
-| `pa_OptimaTailDryOnly` | 2 (on) | Sets where the tail stop acts. |
+| `pa_OptimaTailDryOnly` | 4 (on) | Sets where the tail stop acts. 0 = in every calculation. 1 = only after the water phase was taken out. 2 = also in a warm calculation with errors only on vanished solid solutions. 3 = as 2, also in a cold calculation. 4 = as 3, and the solver also holds the vanished phases after a phase-selection calculation. |
 | `pa_OptimaWaterKeep` | 2 (on) | The value 1: the solver keeps a converged result when the new try with more water fails. |
 | `pa_OptimaDryTrapStall` | 1 (on) | Concentrated brines. In the new calculation after the water ran out, a stage that the stall check stopped is a failed stage. 0 = only the result of the stage counts. |
 | `pa_OptimaWaterGuard` | 1 (on) | Concentrated brines. After the water ran out, the solver starts again from the last iteration before the water fell. In this calculation, a term with this weight keeps water in the system. Then the solver calculates once more without the term. 0 = off. |
@@ -50,7 +50,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_OptimaCollapseCheck` | 1 (on) | When the solver checks a result, it judges a phase that disappeared by its pure species. A phase that must come back is then not accepted as correctly absent. A pure solid below the presence limit (`pa_DS`) is judged by its chemical potential. A water phase that has almost vanished is judged as absent. |
 | `pa_OptimaTpdVeto` | 1 (on) | The direct check that accepts a result that is not fully converged (`pa_OptimaTpdAccept`) cannot overrule the phase stability check. This is for a mixed phase that the direct check cannot test, for example a water phase that disappeared. |
 | `pa_OptimaTwinReadmit` | 1 (on) | The solver can switch off a mixed phase because a second copy of it took over. After the calculation, the solver tries that phase again if the phase stability check says that it must form. |
-| `pa_OptimaTwinLabel` | 1 (on) | Two copies of one solid solution can be present at two different compositions. After an Optima calculation, each composition goes into the copy whose major end-members (class M) it holds most. This is done only when the two copies have the same species, standard energies, limits and mixing parameters. G does not change. 0 = off. |
+| `pa_OptimaTwinLabel` | 2 (on) | Two copies of one solid solution can be present at two different compositions. After an Optima calculation, each composition goes into the copy whose major end-members (class M) it holds most. This is done only when the two copies have the same species, standard energies, limits and mixing parameters. G does not change. 0 = off. The value 2: the solver also does this when only one copy is present. |
 | `pa_OptimaFloorCurvature` | 3 (on) | Uses the exact curvature of the logarithm term for each species in a mixed phase. The numerical estimate is too low for very small amounts. |
 | `pa_OptimaEmptySolvent` | 1 (on) | If the water in a cold-start calculation is at or below its minimum amount, the solver adds water. This is the case when the dissolved amounts are larger than the water. |
 | `pa_OptimaDryRetry` | 0 (off) | A calculation can end with almost no liquid water while the bulk can form much more. Then the solver solves again from a start that first puts hydrogen and oxygen into water. |
