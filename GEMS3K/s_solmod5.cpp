@@ -2523,6 +2523,7 @@ long int TPitzer::MolalitySecants( const std::vector<double>& D, const std::vect
         for( long int a = 0; a < NComp; a++ )
             Out[(size_t)( a*nDir + k )] = ( g1[(size_t)a] - g0[(size_t)a] ) / hk;
     }
+    for( double v : Out ) if( !std::isfinite( v ) ) return -2;   // a result that is not finite is a failure
     return 0;
 }
 
@@ -2569,6 +2570,7 @@ long int TPitzer::MolalityDirectionalDerivatives( const std::vector<double>& D, 
             for( long int k = 0; k < kn; k++ )
                 Out[(size_t)( a*nDir + k0 + k )] = lnG[(size_t)a].d[(size_t)k];
     }
+    for( double v : Out ) if( !std::isfinite( v ) ) return -2;   // a result that is not finite is a failure
     return 0;
 }
 
