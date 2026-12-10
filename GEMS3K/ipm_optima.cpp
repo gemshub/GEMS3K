@@ -5423,9 +5423,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 okF = rf.succeeded && !stallWatch->timedOut && !stallWatch->stalled;
             }
             native_trace_decide( "waterguard weight=%.3e start=%.3e guard_it=%ld guard_ok=%d water_g=%.3e free_it=%ld free_ok=%d water=%.3e",
-                                 kWaterGuard, w0, (long)rb.iterations, okB ? 1 : 0, wB, (long)rf.iterations, okF ? 1 : 0, state.x[kDryIdx] );
+                                 kWaterGuard, w0, (long)rb.iterations, okB ? 1 : 0, wB, outOfBudget ? 0L : (long)rf.iterations, okF ? 1 : 0, state.x[kDryIdx] );
             result = rf;
-            result.iterations = it0 + (long int)rb.iterations + (long int)rf.iterations;
+            result.iterations = it0 + (long int)rb.iterations + ( outOfBudget ? 0L : (long int)rf.iterations );   // rf is rb when the free solve is skipped
             result.succeeded = okF;
             if( !okF ) state = initialState;   // the later retry tiers start from the beginning
         }
