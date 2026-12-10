@@ -170,6 +170,7 @@ template<class F> long int molality_directional_derivatives( F f, const double* 
             for( long int k = 0; k < kn; k++ )
                 Out[(size_t)( a*nDir + k0 + k )] = lnG[(size_t)a].d[(size_t)k];
     }
+    for( double v : Out ) if( !std::isfinite( v ) ) return -2;   // a result that is not finite is a failure
     return 0;
 }
 
@@ -194,6 +195,7 @@ template<class F> long int molality_secants( F f, const double* m, long int n, c
         for( long int a = 0; a < n; a++ )
             Out[(size_t)( a*nDir + k )] = ( f1[(size_t)a] - f0[(size_t)a] ) / hk;
     }
+    for( double v : Out ) if( !std::isfinite( v ) ) return -2;   // a result that is not finite is a failure
     return 0;
 }
 
@@ -220,6 +222,7 @@ template<class F> long int mole_fraction_directional_derivatives( F f, const dou
             for( long int k = 0; k < kn; k++ )
                 Out[(size_t)( a*nDir + k0 + k )] = lnG[(size_t)a].d[(size_t)k];
     }
+    for( double v : Out ) if( !std::isfinite( v ) ) return -2;   // a result that is not finite is a failure
     return 0;
 }
 
@@ -385,7 +388,7 @@ class TSolMod
         /// Exact directional derivatives of the activity terms in molality space, for aqueous models.
         /// D holds nDir directions, D[k*NComp+b] = dm_b for direction k (the solvent entry is not read).
         /// Out[a*nDir+k] is the change of lnGamma_a along direction k; for the solvent row it is the change of ln a(solvent).
-        /// Returns 0 on success; a model without this function returns -1.
+        /// Returns 0 on success, -2 if a result is not finite; a model without this function returns -1.
         virtual long int MolalityDirectionalDerivatives( const std::vector<double>& /*D*/, long int /*nDir*/,
                                                          std::vector<double>& /*Out*/ )
         {
@@ -394,7 +397,7 @@ class TSolMod
 
         /// Exact directional derivatives of lnGamma in mole-fraction space, for solid and liquid solutions.
         /// D[k*NComp+l] = dx_l for direction k; Out[a*nDir+k] is the change of lnGamma_a along direction k.
-        /// Returns 0 on success; a model without this function returns -1.
+        /// Returns 0 on success, -2 if a result is not finite; a model without this function returns -1.
         virtual long int MoleFractionDirectionalDerivatives( const std::vector<double>& /*D*/, long int /*nDir*/,
                                                              std::vector<double>& /*Out*/ )
         {
@@ -403,7 +406,7 @@ class TSolMod
 
         /// Secants of the activity terms in molality space: Out[a*nDir+k] = (f_a(m + h_k D_k) - f_a(m)) / h_k,
         /// with f = lnGamma, and ln a(solvent) for the solvent. D as in MolalityDirectionalDerivatives().
-        /// Returns 0 on success; a model without this function returns -1.
+        /// Returns 0 on success, -2 if a result is not finite; a model without this function returns -1.
         virtual long int MolalitySecants( const std::vector<double>& /*D*/, const std::vector<double>& /*h*/,
                                           long int /*nDir*/, std::vector<double>& /*Out*/ )
         {
@@ -434,6 +437,9 @@ class TSolMod
 		long int UpdatePT ( double T_k, double P_bar );
 
         bool testSizes( SolutionData *sd );
+
+        /// Sets the molar mass of the solvent water, g/mol (0: GEMS3K_H2O_MOLAR_MASS).
+        void setSolventMolarMass( double mw ) { MwH2O = mw > 0. ? mw : GEMS3K_H2O_MOLAR_MASS; }
 
         // copy activity coefficients into provided array lngamma
 		inline void Get_lnGamma( double* lngamma )		

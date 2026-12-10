@@ -38,12 +38,29 @@
 ///    amount is zero (X[j] == 0) (is this a correct policy for zeroed-off components?)
 //
 //
+/// The node's solver settings; the defaults when there is no node.
+const BASE_PARAM* TActivity::activitySettings() const
+{
+    static const BASE_PARAM defaults{};
+    return cno ? cno->solverSettings() : &defaults;
+}
+
+/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, and SIT with pa_SitMolalScale,
+/// use the molal convention (no non-log term). The solver uses the same rule (TMultiBase::AqNonLogTerm).
+bool TActivity::AqNonLogTerm( long int k ) const
+{
+    if( k >= act.FIs )
+        return true;
+    const char m = act.sMod[k][SPHAS_TYP];
+    return m != SM_AQPITZ && !( m == SM_AQSIT && activitySettings()->SitMolalScale > 0 );
+}
+
 double
 TActivity::PhaseSpecificGamma( long int j, long int jb, long int je, long int k, long int DirFlag )
 {
     double NonLogTerm = 0., NonLogTermW = 0., NonLogTermS = 0., MMC = 0.;
 
-    if( k>=act.FIs || ( act.sMod[k][SPHAS_TYP] != SM_AQPITZ && act.sMod[k][SPHAS_TYP] != SM_AQSIT ))   // Pitzer and SIT: molal convention
+    if( AqNonLogTerm( k ) )
     {
     switch( act.PHC[k] )
     {
@@ -479,8 +496,9 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
     SolutionData sd;
 
     sd.NSpecies = act.L1[k];          // Number of components (end members) in the phase
-    // the models use the molar mass of the system's water, as the molalities do
-    sd.MwH2O = ( act.LO >= 0 && act.LO < act.L && act.MM[act.LO] > 0. ) ? act.MM[act.LO] : 0.;
+    // pa_SystemWaterMass: the models use the molar mass of the system's water, as the molalities do
+    const BASE_PARAM* bp = activitySettings();
+    sd.MwH2O = ( bp->SystemWaterMass > 0 && act.LO >= 0 && act.LO < act.L && act.MM[act.LO] > 0. ) ? act.MM[act.LO] : 0.;
     sd.NParams = act.LsMod[k*3];      // Number of interaction parameters
     sd.NPcoefs = act.LsMod[k*3+2];    // and number of coefs per parameter in PMc table
     sd.MaxOrder =  act.LsMod[k*3+1];  // max. parameter order (cols in IPx)
@@ -500,6 +518,15 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
         if(  phSolMod[k]->testSizes( &sd ) )
     	{
                 phSolMod[k]->UpdatePT( act.Tc, act.P );
+                // the settings can change between calculations: set them again on the reused model
+                phSolMod[k]->setSolventMolarMass( sd.MwH2O );
+                if( auto* sit = dynamic_cast<TSIT*>( phSolMod[k] ) )
+                {
+                    sit->setWaterActivity( bp->SitWaterActivity );
+                    sit->setNeutralSelf( bp->SitNeutralSelf );
+                }
+                if( auto* dav = dynamic_cast<TDavies*>( phSolMod[k] ) )
+                    dav->setWaterActivity( bp->DaviesWaterActivity );
                 return; // using old allocation and setup of the solution model
     	}
 
@@ -617,6 +644,8 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
         case SM_AQSIT:  // SIT aqueous electrolyte model (multicomponent)
         {
                 TSIT* myPT = new TSIT( &sd, aM, aZ, act.denW, act.epsW );
+                myPT->setWaterActivity( bp->SitWaterActivity );   // pa_SitWaterActivity
+                myPT->setNeutralSelf( bp->SitNeutralSelf );   // pa_SitNeutralSelf
                 mySM = (TSolMod*)myPT;
                 break;
         }
@@ -673,6 +702,7 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
         case SM_AQDAV:  // Davies aqueous electrolyte model (in NEA TDB version)
         {
                 TDavies* myPT = new TDavies( &sd, aM, aZ, act.denW, act.epsW );
+                myPT->setWaterActivity( bp->DaviesWaterActivity );   // pa_DaviesWaterActivity
                 mySM = (TSolMod*)myPT;
         	break;
         }

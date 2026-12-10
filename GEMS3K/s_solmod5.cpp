@@ -253,7 +253,6 @@ long int TSIT::MixMod()
 
 long int TSIT::ExcessProp( double *Zex )
 {
-    // (under construction)
     long int j, i1, i2, ip;
     double sqI=0.0, lgI=0.0, Z2, SumSIT, lg_to_ln, g, dgt, d2gt, dgp;
     lg_to_ln = GEMS3K_LN10;
@@ -296,7 +295,11 @@ long int TSIT::ExcessProp( double *Zex )
                 i2 = aIPx[ip*MaxOrd+1];
 
                 if( i1 == i2 )
+                {   // a neutral species with itself, as in MixMod() (pa_SitNeutralSelf)
+                    if( flagSelf == 1 && i1 == j && !noZero( z[j] ) )
+                        SumSIT += ( E0[i1][i1] + E1[i1][i1]*lgI ) * m[i1];
                     continue;
+                }
 
                 if( i1 == j )
                 {
@@ -316,7 +319,7 @@ long int TSIT::ExcessProp( double *Zex )
         if( noZero(z[j]) )
         {
             Z2 = z[j]*z[j];
-            LnG[j] = - ( ( A * sqI * Z2 ) / ( 1. + 1.5 * sqI ) + SumSIT ) * lg_to_ln;
+            LnG[j] = ( - ( A * sqI * Z2 ) / ( 1. + 1.5 * sqI ) + SumSIT ) * lg_to_ln;   // as in MixMod()
             dLnGdT[j] = - ( ( dAdT * sqI * Z2 ) / ( 1. + 1.5 * sqI ) ) * lg_to_ln;
             d2LnGdT2[j] = - ( ( d2AdT2 * sqI * Z2 ) / ( 1. + 1.5 * sqI ) ) * lg_to_ln;
             dLnGdP[j] = - ( ( dAdP * sqI * Z2 ) / ( 1. + 1.5 * sqI ) ) * lg_to_ln;
@@ -334,13 +337,37 @@ long int TSIT::ExcessProp( double *Zex )
                 dLnGdP[j] = 0.;
             }
 
-            // water solvent (osmotic coefficient not yet considered)
+            // water solvent: the SIT osmotic coefficient as in MixMod() (pa_SitWaterActivity), or ideal water
             else
             {
                 LnG[j] = 0.;
                 dLnGdT[j] = 0.;
                 d2LnGdT2[j] = 0.;
                 dLnGdP[j] = 0.;
+                if( flagH2O == 1 )
+                {
+                    const double Nw = 1000./MwH2O;
+                    double mt = 0., pairs = 0.;
+                    for( long int k = 0; k < NComp-1; k++ )
+                        mt += m[k];
+                    for( long int q = 0; q < NPar; q++ )
+                    {
+                        const long int a1 = aIPx[q*MaxOrd], a2 = aIPx[q*MaxOrd+1];
+                        if( a1 == NComp-1 || a2 == NComp-1 )
+                            continue;
+                        if( a1 == a2 && !( flagSelf == 1 && !noZero( z[a1] ) ) )
+                            continue;
+                        pairs += ( a1 == a2 ? 0.5 : 1. ) * ( E0[a1][a2] + E1[a1][a2]*lgI ) * m[a1] * m[a2];
+                    }
+                    const double y = 1.5 * sqI;
+                    const double fy = 2. / ( 1.5*1.5*1.5 ) * ( 1. + y - 1. / ( 1. + y ) - 2. * log( 1. + y ) );
+                    const double lgaw = ( 1. / Nw ) * ( - mt / lg_to_ln + A * fy - pairs );
+                    LnG[j] = lgaw * lg_to_ln - log( x[j] );   // mole-fraction scale
+                    // only A depends on T and P
+                    dLnGdT[j] = ( 1. / Nw ) * dAdT * fy * lg_to_ln;
+                    d2LnGdT2[j] = ( 1. / Nw ) * d2AdT2 * fy * lg_to_ln;
+                    dLnGdP[j] = ( 1. / Nw ) * dAdP * fy * lg_to_ln;
+                }
             }
         }
 

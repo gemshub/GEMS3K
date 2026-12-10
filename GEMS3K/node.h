@@ -711,6 +711,10 @@ public:
     TActivity* pActiv() const  /// Get pointer to TActivity class instance
     { return atp.get(); }
 
+    /// The solver settings of this node. The activity models use them as the solver does.
+    const BASE_PARAM* solverSettings() const
+    { return multi_ptr()->base_param(); }
+
     const MULTI& otherPMM() const
     { 
         if (!pmm) {

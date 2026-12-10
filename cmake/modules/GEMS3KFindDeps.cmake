@@ -28,10 +28,23 @@ if(USE_OPTIMA_SOLVER)
     #include <Optima/Optima.hpp>
     #include <Optima/Trace.hpp>
     int main() { Optima::Options o; return o.jumpahead ? 1 : 0; }" GEMS3K_OPTIMA_IS_MODIFIED)
+  # GEMS3K also needs the low-rank Newton solve (pa_OptimaLowRankSolve).
+  unset(GEMS3K_OPTIMA_HAS_LOWRANK CACHE)
+  check_cxx_source_compiles("
+    #include <Optima/LinearSolverOptions.hpp>
+    int main() {
+      Optima::LowRankHessian& lr = Optima::lowRankHessian();
+      Optima::LinearSolverMethod m = Optima::LinearSolverMethod::RangespaceLowRank;
+      return lr.active && m == Optima::LinearSolverMethod::RangespaceLowRank ? 1 : 0; }" GEMS3K_OPTIMA_HAS_LOWRANK)
   unset(CMAKE_REQUIRED_LIBRARIES)
   if(NOT GEMS3K_OPTIMA_IS_MODIFIED)
     message(FATAL_ERROR "The Optima found in ${Optima_DIR} does not have Optima/Trace.hpp or Options::jumpahead. "
                         "Use the modified Optima of gemshub: https://github.com/gemshub/optima, branch optima_develop.")
+  endif()
+  if(NOT GEMS3K_OPTIMA_HAS_LOWRANK)
+    message(FATAL_ERROR "The Optima found in ${Optima_DIR} does not have the low-rank Newton solve "
+                        "(Optima::lowRankHessian, LinearSolverMethod::RangespaceLowRank). "
+                        "Use the modified Optima of gemshub: https://github.com/gemshub/optima.")
   endif()
 endif()
 find_package(Eigen3 REQUIRED NO_MODULE)

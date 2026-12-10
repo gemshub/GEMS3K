@@ -1051,14 +1051,15 @@ long int TDavies::ExcessProp( double *Zex )
 					}
 
 					zz = zt/molT;
-					// lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - 2.*(-0.3)*A*pow(IS,2.) );
-					lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
+					// the factor of A*I^2 in the water term, as in MixMod (pa_DaviesWaterActivity)
+					const double cI2 = ( flagGD == 1 ) ? 0.3 : 2.*(-0.3/zz);
+					lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - cI2*A*pow(IS,2.) );
 					if ( flagMol == 0 )
 						lgaw += molT/(Nw)/GEMS3K_LN10 + lnxw/GEMS3K_LN10;
 					lnaw = lgaw * lg_to_ln;
-					dawdt = (1./Nw) * ( 2./3.*dAdT*sqI*sig - 2.*(-0.3/zz)*dAdT*pow(IS,2.) ) * lg_to_ln;
-					d2awdt2 = (1./Nw) * ( 2./3.*d2AdT2*sqI*sig - 2.*(-0.3/zz)*d2AdT2*pow(IS,2.) ) * lg_to_ln;
-					dawdp = (1./Nw) * ( 2./3.*dAdP*sqI*sig - 2.*(-0.3/zz)*dAdP*pow(IS,2.) ) * lg_to_ln;
+					dawdt = (1./Nw) * ( 2./3.*dAdT*sqI*sig - cI2*dAdT*pow(IS,2.) ) * lg_to_ln;
+					d2awdt2 = (1./Nw) * ( 2./3.*d2AdT2*sqI*sig - cI2*d2AdT2*pow(IS,2.) ) * lg_to_ln;
+					dawdp = (1./Nw) * ( 2./3.*dAdP*sqI*sig - cI2*dAdP*pow(IS,2.) ) * lg_to_ln;
 					LnG[j] = lnaw - lnxw;
 					dLnGdT[j] = dawdt;
 					d2LnGdT2[j] = d2awdt2;

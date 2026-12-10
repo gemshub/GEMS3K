@@ -109,7 +109,8 @@ static thread_local bool g_optimaNativeHelper = false;
 
 // pa_OptimaLowRankSolve: writes H = diag(D) + U C V^T for Optima's low-rank solve, exactly.
 // The structured part is the aqueous water coupling (rank 2) and a constant block over the present members of
-// each other phase (rank 1). Every other off-diagonal column goes in as it is (U = the column, V = a unit vector).
+// each other phase (rank 1). Every other column with off-diagonal entries goes in as it is (U = the column, V = a unit
+// vector). Entries between phases (e.g. finite-difference slopes of a sorption phase) go in the same way.
 // Returns false, with no factors, when more than maxCols columns are left.
 template<typename M>
 static bool build_lowrank_factors( const M& H, const long int* L1, long int FIs, long int wAq, double Xw,
@@ -165,10 +166,16 @@ static bool build_lowrank_factors( const M& H, const long int* L1, long int FIs,
         if( wAq >= 0 && blo[(size_t)r] == blo[(size_t)wAq] && blo[(size_t)c] == blo[(size_t)wAq] && ( r == wAq || c == wAq ) ) v += aW;
         if( grp[(size_t)r] >= 0 && grp[(size_t)r] == grp[(size_t)c] ) v += grpA[(size_t)grp[(size_t)r]];
         return v; };
-    // true if column c has off-diagonal entries beyond the structured part (off-diagonal entries lie inside phase blocks)
+    // true if column c has off-diagonal entries beyond the structured part
     auto colDiffers = [&]( long c ) -> bool {
         const long b0 = blo[(size_t)c], b1 = bhi[(size_t)c];
         const double* col = &H( 0, c );
+        {   // entries outside the phase block of c
+            auto outMax = [&]( long lo, long hi ) -> double {
+                return hi > lo ? Eigen::Map<const Eigen::VectorXd>( col + lo, hi - lo ).cwiseAbs().maxCoeff() : 0.; };
+            if( outMax( 0, b0 ) != 0. || outMax( b1, n ) != 0. ) return true;
+        }
+        if( b1 - b0 <= 1 ) return false;
         if( c == wAq )
         {
             for( long r = b0; r < b1; r++ ) if( r != c && col[r] != aW ) return true;
@@ -188,7 +195,7 @@ static bool build_lowrank_factors( const M& H, const long int* L1, long int FIs,
         return false; };
     std::vector<long> cols;
     for( long c = 0; c < n; c++ )
-        if( bhi[(size_t)c] - blo[(size_t)c] > 1 && colDiffers( c ) )
+        if( colDiffers( c ) )
         {
             cols.push_back( c );
             if( (long)cols.size() > maxCols ) return false;
@@ -200,7 +207,7 @@ static bool build_lowrank_factors( const M& H, const long int* L1, long int FIs,
     {
         const long t = nt + (long)q, c = cols[q];
         lr.U.col(t).setZero();
-        for( long r = blo[(size_t)c]; r < bhi[(size_t)c]; r++ ) if( r != c ) lr.U( r, t ) = H(r,c) - sval( r, c );
+        for( long r = 0; r < n; r++ ) if( r != c ) lr.U( r, t ) = H(r,c) - sval( r, c );
         lr.V.col(t).setZero(); lr.V( c, t ) = 1.; lr.C(t,t) = 1.;
     }
     lr.Hdiag = H.diagonal();

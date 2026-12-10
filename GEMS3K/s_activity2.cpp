@@ -336,7 +336,10 @@ void TActivity::CalculateConcentrations( double X[], double XF[], double XFA[])
             }
 //            act.VL[j] = 0.0;
             if( act.LO && XFA[0] > 0 )
-                act.Y_m[j] = X[j] * 1000./act.MM[act.LO]/XFA[0]; // molality, with the molar mass of the system's water
+            {
+                const double MMw = act.MM[act.LO] > 0. ? act.MM[act.LO] : GEMS3K_H2O_MOLAR_MASS;
+                act.Y_m[j] = X[j] * 1000./MMw/XFA[0]; // molality, with the molar mass of the system's water
+            }
 //            act.Y_w[j] = // mass % in the system
 //                1e2 * X[j] * act.MM[j] / act.MBX;
             act.Fx[j] = DC_DualChemicalPotential( act.U, act.A+j*act.N, act.NR, j );

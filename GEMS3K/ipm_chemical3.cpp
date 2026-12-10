@@ -653,6 +653,15 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         if(  phSolMod[k]->testSizes( &sd ) )
     	{
                 phSolMod[k]->UpdatePT( pm.Tc, pm.P );
+                // the settings can change between calculations: set them again on the reused model
+                phSolMod[k]->setSolventMolarMass( sd.MwH2O );
+                if( auto* sit = dynamic_cast<TSIT*>( phSolMod[k] ) )
+                {
+                    sit->setWaterActivity( base_param()->SitWaterActivity );
+                    sit->setNeutralSelf( base_param()->SitNeutralSelf );
+                }
+                if( auto* dav = dynamic_cast<TDavies*>( phSolMod[k] ) )
+                    dav->setWaterActivity( base_param()->DaviesWaterActivity );
                 return; // using old allocation and setup of the solution model
     	}
 
