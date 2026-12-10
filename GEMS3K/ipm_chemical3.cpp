@@ -632,6 +632,8 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
     SolutionData sd;
 
     sd.NSpecies = pm.L1[k];          // Number of components (end members) in the phase
+    // pa_SystemWaterMass: the models use the molar mass of the system's water, as the molalities do
+    sd.MwH2O = ( base_param()->SystemWaterMass > 0 && pm.LO >= 0 && pm.LO < pm.L && pm.MM[pm.LO] > 0. ) ? pm.MM[pm.LO] : 0.;
     sd.NParams = pm.LsMod[k*3];      // Number of interaction parameters
     sd.NPcoefs = pm.LsMod[k*3+2];    // and number of coefs per parameter in PMc table
     sd.MaxOrder =  pm.LsMod[k*3+1];  // max. parameter order (cols in IPx)

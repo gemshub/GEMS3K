@@ -156,7 +156,7 @@ long int TSIT::MixMod()
 {
     long int j, i1, i2, ip;
     double sqI=0.0, lgI=0.0, Z2, lgGam, SumSIT, lg_to_ln;
-    lg_to_ln = 2.302585093;
+    lg_to_ln = GEMS3K_LN10;
 
     I = IonicStrength();
     // this check was already performed in CalculateActivityCoefficients()
@@ -225,7 +225,7 @@ long int TSIT::MixMod()
                 lnGamma[j] = lgGam * lg_to_ln;
                 if( flagH2O == 1 )
                 {
-                    const double Nw = 1000./18.01528;
+                    const double Nw = 1000./MwH2O;
                     double mt = 0., pairs = 0.;
                     for( long int k = 0; k < NComp-1; k++ )
                         mt += m[k];
@@ -256,7 +256,7 @@ long int TSIT::ExcessProp( double *Zex )
     // (under construction)
     long int j, i1, i2, ip;
     double sqI=0.0, lgI=0.0, Z2, SumSIT, lg_to_ln, g, dgt, d2gt, dgp;
-    lg_to_ln = 2.302585093;
+    lg_to_ln = GEMS3K_LN10;
     g = 0.; dgt = 0.; d2gt = 0.; dgp = 0.;
 
     I = IonicStrength();
@@ -411,7 +411,7 @@ long int TSIT::IdealProp( double *Zid )
 template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
 {
     const long int w = NComp - 1;
-    const double lg_to_ln = 2.302585093;
+    const double lg_to_ln = GEMS3K_LN10;
     R is( 0. ), mt( 0. );
     for( long int j = 0; j < w; j++ )
     {
@@ -420,7 +420,7 @@ template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
     }
     for( long int j = 0; j < NComp; j++ )
         out[j] = R( 0. );
-    out[w] = - log( 1. + 0.0180153 * mt );
+    out[w] = - log( 1. + (MwH2O/1000.) * mt );
     if( is < 1e-6 )
         return;   // MixMod() gives zero there
     const R sqI = sqrt( is );
@@ -450,7 +450,7 @@ template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
     // ln a(H2O) from the SIT osmotic coefficient (NEA TDB), as in MixMod()
     if( flagH2O == 1 )
     {
-        const double Nw = 1000./18.01528;
+        const double Nw = 1000./MwH2O;
         const R y = 1.5 * sqI;
         R pairs( 0. );
         for( long int ip = 0; ip < NPar; ip++ )
@@ -2001,10 +2001,10 @@ R TPitzer::lnActivityH2OT( State<R>& s, double DH_term )
     if( value_of( OCmol ) > 0. )
     {
         OC = 1.+ (OCges / OCmol);
-        Lna =(-18.01528/1000.)*OC*OCmol;
+        Lna =(-MwH2O/1000.)*OC*OCmol;
     }
     else   // no solutes: same value without the division by zero
-        Lna =(-18.01528/1000.)*(OCmol + OCges);
+        Lna =(-MwH2O/1000.)*(OCmol + OCges);
 
     return Lna;
 }
@@ -2939,7 +2939,7 @@ long int TEUNIQUAC::MixMod()
 {
     long int j, i, l, k, w;
     double Mw, /*Xw,*/ b, RR, QQ, K, L, M, gamDH, gamC, gamR, lnGam;//, Gam;
-    b = 1.5; Mw = 0.01801528;
+    b = 1.5; Mw = (MwH2O/1000.);
 
     // get index of water (assumes water is last species in phase)
     w = NComp - 1;
@@ -3043,7 +3043,7 @@ long int TEUNIQUAC::ExcessProp( double *Zex )
                 dtpx, DTPX, con;
     double gDH, gCI, gRI, gCX, gRX, dg, d2g, dgRI, d2gRI,
                 dgRX, d2gRX, dgDH, d2gDH, dgDHdP;
-    b = 1.5; Mw = 0.01801528;
+    b = 1.5; Mw = (MwH2O/1000.);
 
     // get index of water (assumes water is last species in phase)
     w = NComp - 1;
@@ -3190,7 +3190,7 @@ long int TEUNIQUAC::IonicStrength()
 {
     long int j;
     double Mw, Xw;
-    IS = 0.0; Mw = 0.01801528;
+    IS = 0.0; Mw = (MwH2O/1000.);
     Xw = x[NComp-1];
 
     for (j=0; j<(NComp-1); j++)

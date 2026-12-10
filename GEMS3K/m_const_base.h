@@ -29,6 +29,12 @@
 #ifndef M_CONST_BASE_H
 #define M_CONST_BASE_H
 
+// Physical constants and conversion factors used by GEMS3K and its models. Use these names; do not repeat the values.
+constexpr double GEMS3K_LN10 = 2.302585093;            ///< ln 10
+constexpr double GEMS3K_LOG10E = 0.434294481;          ///< 1 / ln 10
+constexpr double GEMS3K_H2O_MOL_PER_KG = 55.50837344;  ///< moles of water in 1 kg
+constexpr double GEMS3K_H2O_MOLAR_MASS = 18.01528;     ///< molar mass of water, g/mol, when the system does not give it
+
 const char S_OFF = '-',
            S_ON = '+',
            S_REM = '*',

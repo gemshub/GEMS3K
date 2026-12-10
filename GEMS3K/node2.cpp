@@ -1013,7 +1013,7 @@ double TNode::Get_cDC( const long int xdc ) const
                         MMC += CSD->DCmm[jj]*CNode->xDC[H2Obr]/CNode->xPA[0];
                 }
         }
-        else MMC=0.01801528; // Assuming water-solvent
+        else MMC=GEMS3K_H2O_MOLAR_MASS/1000.; // Assuming water-solvent (kg/mol here)
         if( (CNode->xPA[0] > 1e-19) && (MMC > 1e-19) )
             Factor = 1./MMC/CNode->xPA[0]; // molality
         else Factor = 0.0;
@@ -1040,7 +1040,7 @@ double TNode::Get_mIC( const long xic ) const
     scICinH2O = DCaJI( xaq, xic ); // get stoich coeff of this IC in H2O
     nIC = CNode->bPS[ xic ]; // get amount of this IC in aq phase
     nIC -= scICinH2O * nAQ;
-    m_tot = nIC * 55.5084350618 / nAQ;
+    m_tot = nIC * GEMS3K_H2O_MOL_PER_KG / nAQ;
     return m_tot;
 }
 

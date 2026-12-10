@@ -355,7 +355,7 @@ void TMultiBase::CalculateConcentrations( double X[], double XF[], double XFA[])
             }
             pm.VL[j] = 0.0;
             if( pm.LO && XFA[0] > 0 )
-                pm.Y_m[j] = X[j] * 1000./18.01528/XFA[0]; // molality
+                pm.Y_m[j] = X[j] * 1000./pm.MM[pm.LO]/XFA[0]; // molality, with the molar mass of the system's water
             pm.Y_w[j] = // mass % in the system
                 1e2 * X[j] * pm.MM[j] / pm.MBX;
             pm.Fx[j] = DC_DualChemicalPotential( pm.U, pm.A+j*pm.N, pm.NR, j );
@@ -421,7 +421,7 @@ void TMultiBase::CalculateConcentrations( double X[], double XF[], double XFA[])
                             pm.DCC[jj] == DC_AQ_SOLVCOM )
                         MMC += pm.MM[jj]*X[jj]/XFA[k];
             }
-            else MMC=18.01528; // Assuming water-solvent
+            else MMC=GEMS3K_H2O_MOLAR_MASS; // Assuming water-solvent
 //            if( (XFA[k] > pm.lowPosNum) && (MMC > pm.lowPosNum) )
             if( (XFA[k] > pm.XwMinM) && (MMC > pm.lowPosNum) )
                 Factor = 1000./MMC/XFA[k]; // molality

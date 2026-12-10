@@ -85,6 +85,7 @@ enum tp_codes {  /// codes for fluid subroutines in EoS models (see v_mod.h)
 /// (c) March 2007 DK/TW
 struct SolutionData {
     std::string phaseName;
+    double MwH2O = 0.;    ///< molar mass of the solvent water in the system, g/mol (0: GEMS3K_H2O_MOLAR_MASS)
     long int NSpecies=1;  ///< Number of species (end members) in the phase
     long int NParams=0;   ///< Total number of non-zero interaction parameters
     long int NPcoefs=0;   ///< Number of coefficients per interaction parameter
@@ -253,6 +254,7 @@ class TSolMod
 //   long int (*PhLin)[2];  ///< new: indexes of linked phase and link type codes [NlPhs][2] read-only
 
         double R_CONST; ///< R constant
+        double MwH2O = GEMS3K_H2O_MOLAR_MASS;   ///< molar mass of the solvent water, g/mol (the system's value when known)
         double Tk;    	///< Temperature, K
         double Pbar;  	///< Pressure, bar
 

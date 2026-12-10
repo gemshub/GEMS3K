@@ -43,9 +43,9 @@ const double R_CONSTANT = 8.31451,
 // Conversion factors
                       cal_to_J = 4.184,
                         C_to_K = 273.15,
-                          lg_to_ln = 2.302585093,
-                            ln_to_lg = 0.434294481,
-                             H2O_mol_to_kg = 55.50837344,
+                          lg_to_ln = GEMS3K_LN10,
+                            ln_to_lg = GEMS3K_LOG10E,
+                             H2O_mol_to_kg = GEMS3K_H2O_MOL_PER_KG,
                                Min_phys_amount = 1.66e-24;
 
 //===================================================================
@@ -295,7 +295,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_SitWaterActivity", 0 , 0, 0, "# pa_SitWaterActivity: SIT aqueous model: 1 = water activity from the SIT osmotic coefficient (NEA TDB), 0 = ideal water { 1 }" },
     { "pa_DaviesWaterActivity", 0 , 0, 0, "# pa_DaviesWaterActivity: Davies aqueous model: 1 = water term -0.3 A I^2 of the 0.3 I part (Gibbs-Duhem), 0 = old term { 1 }" },
     { "pa_SitNeutralSelf", 0 , 0, 0, "# pa_SitNeutralSelf: SIT aqueous model: 1 = a neutral species with itself counts as Pitzer lambda(n,n), 0 = skipped { 1 }" },
-    { "pa_SitMolalScale", 0 , 0, 0, "# pa_SitMolalScale: SIT aqueous model: 1 = molal convention of the Pitzer model (no non-log term), 0 = asymmetric convention { 1 }" }
+    { "pa_SitMolalScale", 0 , 0, 0, "# pa_SitMolalScale: SIT aqueous model: 1 = molal convention of the Pitzer model (no non-log term), 0 = asymmetric convention { 1 }" },
+    { "pa_SystemWaterMass", 0 , 0, 0, "# pa_SystemWaterMass: aqueous models: 1 = molar mass of water of the system (as the molalities), 0 = constant 18.01528 { 1 }" }
 };
 
 
@@ -314,7 +315,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 209, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 210, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -741,6 +742,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_SitNeutralSelf, pa_p->SitNeutralSelf, _comment, false  );
     if( pa_p->SitMolalScale != pa_p_.SitMolalScale )
         prar.writeField(f_pa_SitMolalScale, pa_p->SitMolalScale, _comment, false  );
+    if( pa_p->SystemWaterMass != pa_p_.SystemWaterMass )
+        prar.writeField(f_pa_SystemWaterMass, pa_p->SystemWaterMass, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1146,7 +1149,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 209, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 210, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1821,6 +1824,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_SitNeutralSelf: rddar.readArray("pa_SitNeutralSelf" , &pa_p->SitNeutralSelf, 1);
             break;
         case f_pa_SitMolalScale: rddar.readArray("pa_SitMolalScale" , &pa_p->SitMolalScale, 1);
+            break;
+        case f_pa_SystemWaterMass: rddar.readArray("pa_SystemWaterMass" , &pa_p->SystemWaterMass, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

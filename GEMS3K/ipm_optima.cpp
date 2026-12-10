@@ -337,7 +337,7 @@ bool SymEigFloorInPlace( std::vector<double>& a, int n, double ratio, bool* inde
 // Molality<->mole-fraction scale correction for the pH formula
 // (ipm_chemical2.cpp's lnFmol = log(1000/MMC)), hardcoded for the common
 // single/dominant-water-solvent case (MMC = water's molar mass)
-const double kLnFmol = std::log(1000.0 / 18.01528);
+const double kLnFmol = std::log(1000.0 / GEMS3K_H2O_MOLAR_MASS);
 
 // The system size Optima's default boxes are scaled by (species upper bounds with no DUL,
 // the solvent-reseed ceiling, the control-condition titrant bound). With rescaling
@@ -5225,7 +5225,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             {
                 double sol = 0.;
                 for( long int j = j0Aq; j < j1Aq; j++ ) if( j != kDryIdx ) sol += std::max( state.x[j], 0. );
-                const double f1 = std::max( sol / ( 0.018015 * 20. ), lo0 );
+                const double f1 = std::max( sol / ( GEMS3K_H2O_MOLAR_MASS / 1000. * 20. ), lo0 );
                 if( !( f1 < 0.99 * fl ) ) break;
                 fl = f1; problem.xlower[kDryIdx] = fl;
                 Optima::Solver solverDS; solverDS.setOptions( options ); stallWatch->reset();
