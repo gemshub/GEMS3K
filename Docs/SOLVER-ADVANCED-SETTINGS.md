@@ -30,8 +30,11 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_OptimaFrozenCut` | 20 (on) | Stops a calculation when its energy and error do not change at all for this number of iterations. The finishing step and the new tries then take over. |
 | `pa_OptimaTailStop` | 100 (on) | Stops a calculation when its energy does not change for this number of iterations and the remaining error is only on trace amounts. The solver checks the stop point for phase stability. If the check passes, the solver takes the point as the result. |
 | `pa_OptimaTailStopWarm` | 10 (on) | The same, for a warm calculation (SOP, SHP). |
+| `pa_OptimaTailTraceTpd` | 1 (on) | When the solver takes a stop point as the result, it also checks a mixed solid with only a trace amount for phase stability. If that solid can form, the stop point is not the result. 0 = it checks only a mixed solid that is absent. |
 | `pa_OptimaTailDryOnly` | 2 (on) | Sets where the tail stop acts. |
 | `pa_OptimaWaterKeep` | 2 (on) | The value 1: the solver keeps a converged result when the new try with more water fails. |
+| `pa_OptimaDryTrapStall` | 1 (on) | Concentrated brines. In the new calculation after the water ran out, a stage that the stall check stopped is a failed stage. 0 = only the result of the stage counts. |
+| `pa_OptimaWaterGuard` | 1 (on) | Concentrated brines. After the water ran out, the solver starts again from the last iteration before the water fell. In this calculation, a term with this weight keeps water in the system. Then the solver calculates once more without the term. 0 = off. |
 | `pa_OptimaSnapLeaving` | 2 (on) | In a warm restart, a species that goes to zero can limit the step many times in a row. After this number of steps, the solver puts the species on its floor. The species then does not become smaller a little at a time. |
 | `pa_OptimaFastFirst` | 60 (on) | A cold-start calculation (AOP) first tries a quick solve that takes full steps. If the quick solve does not end well, the normal calculation runs from the same start. If the quick solve ends OK and the normal calculation still runs, GEMS3K keeps the result with the lower energy. |
 | `pa_OptimaFastFrozen` | 3 (on) | The quick first try stops when this number of steps in a row change almost nothing. |
