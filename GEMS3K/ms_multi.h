@@ -697,6 +697,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int PsscLimitBounds = 1;
     /// pa_IpmMolalEnergy: GEMS3K IPM solver: for an aqueous phase on the molality scale (Pitzer, SIT), the step-length search uses the Gibbs energy of that scale and the convergence test is 10 times tighter; 0 = the energy of the asymmetric scale.
     long int IpmMolalEnergy = 1;
+    /// pa_OptimaIdealExact: Optima Hessian: an ideal solid solution or ideal gas mixture gets its exact column (ideal mixing) instead of finite differences; 0 = finite differences.
+    long int OptimaIdealExact = 1;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -2387,7 +2389,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
     f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian, f_pa_OptimaDryTrapFloor, f_pa_IpmBrineDryStart,
-    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly, f_pa_WarmFloorSeed, f_pa_IpmTraceSolidWeight, f_pa_IpmWaterLost, f_pa_AqActivityPrimal, f_pa_PsscLimitBounds, f_pa_IpmMolalEnergy
+    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly, f_pa_WarmFloorSeed, f_pa_IpmTraceSolidWeight, f_pa_IpmWaterLost, f_pa_AqActivityPrimal, f_pa_PsscLimitBounds, f_pa_IpmMolalEnergy, f_pa_OptimaIdealExact
 
 } MULTI_DYNAMIC_FIELDS;
 

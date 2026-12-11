@@ -37,6 +37,7 @@
 //-------------------------------------------------------------------
 //
 
+#include <map>
 #include "gems3k_timing.h"
 #include <chrono>
 #include "ms_multi.h"
@@ -884,7 +885,7 @@ double TMultiBase::RedoxShift( const RedoxFreeCheck& rf, long int j ) const
 // d m_b / d X_i = delta_bi 1000 / (M_w X_w) - delta_iw m_b / X_w.
 // Use of the exact aqueous columns in one Optima call (pa_OptimaExactActivity), for its DECIDE record
 namespace {
-struct ExactActivityCount { long int mode = 0, hessians = 0, exact = 0, secant = 0; };
+struct ExactActivityCount { long int mode = 0, hessians = 0, exact = 0, secant = 0, fd = 0, fdmix = 0, ideal = 0; std::map<std::string, long int> fdPhases; };
 thread_local ExactActivityCount g_exactActivity;
 }
 
@@ -2956,9 +2957,22 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
     struct ExactActivityGuard {
         ExactActivityGuard() { g_exactActivity = ExactActivityCount(); }
         ~ExactActivityGuard() {
-            if( g_exactActivity.hessians > 0 )
-                native_trace_decide( "exactactivity mode=%ld hessians=%ld exact=%ld secant=%ld", g_exactActivity.mode,
-                                     g_exactActivity.hessians, g_exactActivity.exact, g_exactActivity.secant );
+            if( g_exactActivity.hessians > 0 || g_exactActivity.fd > 0 )
+            {
+                // the solution phases whose Hessian columns still come from finite differences (name:columns)
+                std::string fdph;
+                for( const auto& e : g_exactActivity.fdPhases )
+                {
+                    std::string nm = e.first;
+                    nm.erase( nm.find_last_not_of( ' ' ) + 1 );
+                    fdph += ( fdph.empty() ? "" : "," ) + nm + ":" + std::to_string( e.second );
+                }
+                native_trace_decide( "exactactivity mode=%ld hessians=%ld exact=%ld secant=%ld fd=%ld fdmix=%ld ideal=%ld fdphases=%s", g_exactActivity.mode,
+                                     g_exactActivity.hessians, g_exactActivity.exact, g_exactActivity.secant,
+                                     g_exactActivity.fd, g_exactActivity.fdmix, g_exactActivity.ideal, fdph.empty() ? "-" : fdph.c_str() );
+                if( !fdph.empty() )
+                    ipm_logger->debug( "Optima: Hessian columns from finite differences in {}", fdph );
+            }
         }
     } exactActivityGuard;
     // pa_OptimaLowRankSolve: factors on for this call; one DECIDE per call with how the Newton steps were solved
@@ -4072,6 +4086,30 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                 res.fxx(ssJb[(size_t)ssK]+r,i) = ssB[(size_t)ssK][(size_t)( r*nc + c )];
                             continue;
                         }
+                        {   // pa_OptimaIdealExact: a present ideal single-site solution or gas mixture has no activity coefficients,
+                            // so its column is the ideal-mixing derivative; no finite differences are needed
+                            if( base_param()->OptimaIdealExact > 0 && i < pm.Ls && pm.DCCW[i] == DC_SYMMETRIC )
+                            {
+                                long int kk = 0, jj = 0;
+                                while( kk < pm.FIs && i >= jj + pm.L1[kk] ) jj += pm.L1[kk++];
+                                if( kk < pm.FIs && pm.XF[kk] > pm.DSM && pm.sMod[kk][SPHAS_TYP] == SM_IDEAL && pm.sMod[kk][SGM_MODE] == SM_IDEAL
+                                    && ( pm.PHC[kk] == PH_SINCOND || pm.PHC[kk] == PH_SINDIS || pm.PHC[kk] == PH_LIQUID || pm.PHC[kk] == PH_GASMIX ) )
+                                {
+                                    {   // the ideal-mixing column over the same step h as the finite differences: the secant of ln X_i
+                                        // and of ln X_F, and the exact 1/X_i where pa_OptimaFloorCurvature asks for it
+                                        const double Xf = pm.XF[kk];
+                                        for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
+                                        if( Xf > 0. && Xi > 0. )
+                                        {
+                                            const double dF = -std::log1p( h / Xf ) / h;
+                                            for( long int j = jj; j < jj + pm.L1[kk]; j++ )
+                                                res.fxx(j,i) = dF;
+                                            res.fxx(i,i) += kFloorCurvature ? 1.0 / Xi : std::log1p( h / Xi ) / h;
+                                        }
+                                    }
+                                    g_exactActivity.ideal++; continue; }
+                            }
+                        }
                         const long int secC = ( i < L ) ? secColOf[(size_t)i] : -1;
                         if( useMode1 && secC >= 0 && std::fabs( secH[(size_t)secC] - h ) <= 1e-12 * h )
                         {   // the model secant replaces the full recomputation; the corrections below still apply
@@ -4098,6 +4136,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         }
                         else
                         {
+                        g_exactActivity.fd++;
+                        if( i < pm.Ls )
+                        {   // a solution species whose column has no exact derivatives: counted per phase for the trace
+                            g_exactActivity.fdmix++;
+                            long int kk = 0, jj = 0;
+                            while( kk < pm.FI && i >= jj + pm.L1[kk] ) jj += pm.L1[kk++];
+                            if( kk < pm.FI ) g_exactActivity.fdPhases[ char_array_to_string( pm.SF[kk] + MAXSYMB, MAXPHNAME ) ]++;
+                        }
                         pm.X[i] = Xi + h;
                         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
                         CalculateActivityCoefficients( LINK_UX_MODE );

@@ -307,7 +307,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmWaterLost", 0 , 0, 0, "# pa_IpmWaterLost: GEMS3K IPM solver, phase check: an aqueous phase with less water than the minimum is put back if liquid water would form; 0 = off { 1 }" },
     { "pa_AqActivityPrimal", 0 , 0, 0, "# pa_AqActivityPrimal: GEMS3K IPM solver: when the activities of dissolved species disagree with molality times activity coefficient, the activities and the pH are taken from the amounts; 0 = off { 1 }" },
     { "pa_PsscLimitBounds", 0 , 0, 0, "# pa_PsscLimitBounds: GEMS3K IPM solver, phase check: a species limit bounds the amount of its phase; a phase with a lower limit above 0 is put in with at least that amount; 0 = such phases are not inserted { 1 }" },
-    { "pa_IpmMolalEnergy", 0 , 0, 0, "# pa_IpmMolalEnergy: GEMS3K IPM solver: for an aqueous phase on the molality scale (Pitzer, SIT), the step-length search uses the Gibbs energy of that scale and the convergence test is 10 times tighter; 0 = the energy of the asymmetric scale { 1 }" }
+    { "pa_IpmMolalEnergy", 0 , 0, 0, "# pa_IpmMolalEnergy: GEMS3K IPM solver: for an aqueous phase on the molality scale (Pitzer, SIT), the step-length search uses the Gibbs energy of that scale and the convergence test is 10 times tighter; 0 = the energy of the asymmetric scale { 1 }" },
+    { "pa_OptimaIdealExact", 0 , 0, 0, "# pa_OptimaIdealExact: Optima Hessian: an ideal solid solution or ideal gas mixture gets its exact column (ideal mixing) instead of finite differences; 0 = finite differences { 1 }" }
 };
 
 
@@ -326,7 +327,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 221, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 222, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -777,6 +778,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_PsscLimitBounds, pa_p->PsscLimitBounds, _comment, false  );
     if( pa_p->IpmMolalEnergy != pa_p_.IpmMolalEnergy )
         prar.writeField(f_pa_IpmMolalEnergy, pa_p->IpmMolalEnergy, _comment, false  );
+    if( pa_p->OptimaIdealExact != pa_p_.OptimaIdealExact )
+        prar.writeField(f_pa_OptimaIdealExact, pa_p->OptimaIdealExact, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1182,7 +1185,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 221, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 222, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1881,6 +1884,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_PsscLimitBounds: rddar.readArray("pa_PsscLimitBounds" , &pa_p->PsscLimitBounds, 1);
             break;
         case f_pa_IpmMolalEnergy: rddar.readArray("pa_IpmMolalEnergy" , &pa_p->IpmMolalEnergy, 1);
+            break;
+        case f_pa_OptimaIdealExact: rddar.readArray("pa_OptimaIdealExact" , &pa_p->OptimaIdealExact, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
