@@ -44,7 +44,7 @@ if(USE_OPTIMA_SOLVER)
   if(NOT GEMS3K_OPTIMA_HAS_LOWRANK)
     message(FATAL_ERROR "The Optima found in ${Optima_DIR} does not have the low-rank Newton solve "
                         "(Optima::lowRankHessian, LinearSolverMethod::RangespaceLowRank). "
-                        "Use the modified Optima of gemshub: https://github.com/gemshub/optima.")
+                        "Use the modified Optima of gemshub: https://github.com/gemshub/optima, branch optima_develop.")
   endif()
 endif()
 find_package(Eigen3 REQUIRED NO_MODULE)
