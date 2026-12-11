@@ -305,7 +305,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_WarmFloorSeed", 0 , 0, 0, "# pa_WarmFloorSeed: GEMS3K IPM solver, warm start: 1 = species that the last Optima answer set to 0 start from their floor amount; 0 = they start at 0; 2 = as 1, but a pure phase far from saturation (index -1 or lower) starts at 0 { 2 }" },
     { "pa_IpmTraceSolidWeight", 0 , 0, 0, "# pa_IpmTraceSolidWeight: GEMS3K IPM solver: a present pure solid that still tends to grow is weighted as if it held at least this fraction of the total amount, so a trace amount reaches saturation; 0 = off { 1e-5 }" },
     { "pa_IpmWaterLost", 0 , 0, 0, "# pa_IpmWaterLost: GEMS3K IPM solver, phase check: an aqueous phase with less water than the minimum is put back if liquid water would form; 0 = off { 1 }" },
-    { "pa_AqActivityPrimal", 0 , 0, 0, "# pa_AqActivityPrimal: GEMS3K IPM solver: when the activities of dissolved species disagree with molality times activity coefficient, the activities and the pH are taken from the amounts; 0 = off { 1 }" }
+    { "pa_AqActivityPrimal", 0 , 0, 0, "# pa_AqActivityPrimal: GEMS3K IPM solver: when the activities of dissolved species disagree with molality times activity coefficient, the activities and the pH are taken from the amounts; 0 = off { 1 }" },
+    { "pa_PsscLimitBounds", 0 , 0, 0, "# pa_PsscLimitBounds: GEMS3K IPM solver, phase check: a species limit bounds the amount of its phase; a phase with a lower limit above 0 is put in with at least that amount; 0 = such phases are not inserted { 1 }" }
 };
 
 
@@ -324,7 +325,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 219, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 220, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -771,6 +772,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_IpmWaterLost, pa_p->IpmWaterLost, _comment, false  );
     if( pa_p->AqActivityPrimal != pa_p_.AqActivityPrimal )
         prar.writeField(f_pa_AqActivityPrimal, pa_p->AqActivityPrimal, _comment, false  );
+    if( pa_p->PsscLimitBounds != pa_p_.PsscLimitBounds )
+        prar.writeField(f_pa_PsscLimitBounds, pa_p->PsscLimitBounds, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1176,7 +1179,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 219, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 220, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1871,6 +1874,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_IpmWaterLost: rddar.readArray("pa_IpmWaterLost" , &pa_p->IpmWaterLost, 1);
             break;
         case f_pa_AqActivityPrimal: rddar.readArray("pa_AqActivityPrimal" , &pa_p->AqActivityPrimal, 1);
+            break;
+        case f_pa_PsscLimitBounds: rddar.readArray("pa_PsscLimitBounds" , &pa_p->PsscLimitBounds, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

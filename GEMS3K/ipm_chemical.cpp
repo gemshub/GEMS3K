@@ -1387,6 +1387,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
     double CutoffDistortionMBR = 0.1 * pm.DHBM;
     bool KinConstrDC, KinConstrPh;
     bool aqLost = false;   // pa_IpmWaterLost: the aqueous phase lost its water
+    bool limForced = false;
     bool MassBalanceViolation = false;
     bool NeedToImproveMassBalance = false;
     long int L1k, L1kZeroDCs, k, j, jb = 0, status,
@@ -1484,6 +1485,32 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                KinConstrPh = true;
           } //  j
  //      }
+       // pa_PsscLimitBounds: a limit bounds the amount; it does not hold the phase out of the phase check. Not held out:
+       // a phase whose every species can be above zero (upper limit above 0). A lower limit above 0 makes the phase present:
+       // an absent one is inserted with at least that amount.
+       limForced = false;   // an absent phase with a lower limit: insert it whatever its index
+       {
+           if( pa_p->PsscLimitBounds > 0 && KinConstrPh && pm.PHC[k] != PH_SORPTION && pm.PHC[k] != PH_POLYEL )
+           {
+               bool canForm = true; double dllSum = 0.;
+               for( long int jj = jb; jj < jb + L1k; jj++ )
+               {
+                   if( !( pm.DUL[jj] > pm.DLL[jj] ) && !( pm.DLL[jj] > 0. ) ) canForm = false;   // held at zero
+                   if( pm.DLL[jj] > 0. ) dllSum += pm.DLL[jj];
+               }
+               if( canForm )
+               {
+                   KinConstrPh = false;
+                   limForced = dllSum > 0. && pm.XF[k] < pm.DSM;
+                   if( pm.XF[k] < pm.DSM && ( limForced || pm.Falp[k] >= pa_p->DF ) )
+                   {
+                       native_trace_decide( "psscbounds phase=%s forced=%d logSI=%.3e", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(),
+                                            limForced ? 1 : 0, pm.Falp[k] );
+                       ipm_logger->debug( "Phase check: {} has limits; it is inserted within them", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) );
+                   }
+               }
+           }
+       }
        if( pm.PHC[k] == PH_SORPTION || pm.PHC[k] == PH_POLYEL
                || KinConstrPh == true )
        {
@@ -1529,6 +1556,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
           trAction = "ZERO_NEGLIGIBLE";   // stable, but present below DSM
           goto NextPhase;
        }
+       if( limForced && logSI < pa_p->DF ) logSI = pa_p->DF;   // pa_PsscLimitBounds: forced by its lower limit
        if( logSI >= pa_p->DF )  // 2 - INSERTION CASE
        {  // this phase is stable or over-stable
            if( PhaseAmount < pm.DSM || aqLost ) // pm.DFYsM );
@@ -1560,6 +1588,11 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                // get the insertion amount on the first member
                if( L1k == 1 || !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID ) )
                   pm.Y[jb] = insAmt; // pa_DFYs for a major phase, the composition ceiling for a trace one
+               // pa_PsscLimitBounds: every species of the inserted phase within its limits
+               if( pa_p->PsscLimitBounds > 0 )
+                  for( long int jj = jb; jj < jb + L1k; jj++ )
+                  {   if( pm.DUL[jj] < 1e6 && pm.Y[jj] > 0.5 * pm.DUL[jj] ) pm.Y[jj] = 0.5 * pm.DUL[jj];
+                      if( pm.DLL[jj] > 0. && pm.Y[jj] < pm.DLL[jj] ) pm.Y[jj] = pm.DLL[jj]; }
                DCinserted += L1k;
                PHinserted++;
                kfr = k;
