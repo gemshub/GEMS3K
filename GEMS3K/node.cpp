@@ -2322,6 +2322,34 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) && CNode->dt <= 0. )
                 CalcTime += multi_ptr()->NativeOptimaFinish( NumIterFIA, NumIterIPM );
 #endif
+            // pa_AqActivityPrimal: when the activities of dissolved species still disagree with their molality times
+            // activity coefficient, the activities and the pH are taken from the amounts of the answer
+            {
+                MULTI& pm = *multi_ptr()->GetPM();
+                if( multi_ptr()->base_param()->AqActivityPrimal > 0 && !pm.MK && !pm.PZ && pm.FIs > 0 && pm.PHC[0] == PH_AQUEL && pm.Y_la && pm.Y_m && pm.Gamma )
+                {
+                    long int nOff = 0; double worst = 0.;
+                    for( long int j = 0; j < pm.L1[0]; j++ )
+                    {
+                        if( pm.DCC[j] == DC_AQ_SOLVENT || pm.DCC[j] == DC_AQ_ELECTRON || !( pm.Y_m[j] > 1e-20 ) || !( pm.Gamma[j] > 0. ) ) continue;
+                        const double d = std::fabs( pm.Y_la[j] - std::log10( pm.Y_m[j] * pm.Gamma[j] ) );
+                        if( d > 0.01 ) { nOff++; worst = std::max( worst, d ); }
+                    }
+                    if( nOff )
+                    {
+                        const double pH0 = pm.pH;
+                        for( long int j = 0; j < pm.L1[0]; j++ )
+                        {
+                            if( pm.DCC[j] == DC_AQ_SOLVENT || pm.DCC[j] == DC_AQ_ELECTRON || !( pm.Y_m[j] > 0. ) || !( pm.Gamma[j] > 0. ) ) continue;
+                            pm.Y_la[j] = std::log10( pm.Y_m[j] * pm.Gamma[j] );
+                            if( pm.DCC[j] == DC_AQ_PROTON ) pm.pH = -pm.Y_la[j];
+                        }
+                        native_trace_decide( "aqactivityprimal species=%ld worst=%.3e pH=%.6f pH_dual=%.6f", nOff, worst, pm.pH, pH0 );
+                        TNode::node_logger->debug( "Activities of {} dissolved species taken from their amounts (pH {:.6f}, from the potentials {:.6f})",
+                                                   nOff, pm.pH, pH0 );
+                    }
+                }
+            }
             // pa_IpmTwinLabel: name the copies of one solid solution by their major end-members
             if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA )
                 && !multi_ptr()->GetPM()->MK && !multi_ptr()->GetPM()->PZ )

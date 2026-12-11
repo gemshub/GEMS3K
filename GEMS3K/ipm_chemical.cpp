@@ -1386,6 +1386,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
     double YFcleaned, Yj, YjDiff, YjCleaned=0., MjuPrimal, MjuDual, MjuDiff;
     double CutoffDistortionMBR = 0.1 * pm.DHBM;
     bool KinConstrDC, KinConstrPh;
+    bool aqLost = false;   // pa_IpmWaterLost: the aqueous phase lost its water
     bool MassBalanceViolation = false;
     bool NeedToImproveMassBalance = false;
     long int L1k, L1kZeroDCs, k, j, jb = 0, status,
@@ -1492,6 +1493,26 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
 
        PhaseAmount = pm.XF[k];
        logSI = pm.Falp[k];
+       // pa_IpmWaterLost: the aqueous phase with less water than the solver's own minimum is lost if
+       // liquid water would form: allowed (upper limit above 0) and mu(H2O) from the dual above its G0 by more than pa_GAS.
+       // Its own index cannot tell: a cold start writes -1 for an empty mixture, and a trace amount gives a rough value.
+       {
+           const long int w = pm.LO;
+           aqLost = false;
+           if( pa_p->IpmWaterLost > 0 && pm.PHC[k] == PH_AQUEL && pm.XFA && k < pm.FIs && pm.XFA[k] < pm.XwMinM
+               && w >= jb && w < jb + L1k && pm.DUL[w] > 0. )
+           {
+               double mu = 0.;
+               for( long int i = 0; i < pm.N; i++ ) mu += pm.U[i] * pm.A[i + w*pm.N];
+               const double excess = mu - ( pm.G0[w] + ( pm.fDQF ? pm.fDQF[w] : 0. ) );
+               aqLost = excess > pa_p->GAS;
+               native_trace_decide( "waterlost water=%.3e min=%.3e excess=%.3e logSI=%.3e lost=%d", pm.XFA[k], pm.XwMinM,
+                                    excess, logSI, aqLost ? 1 : 0 );
+               if( aqLost )
+                   ipm_logger->debug( "Phase check: the aqueous phase lost its water, but liquid water would form; it is put back" );
+               if( aqLost && logSI < pa_p->DF ) logSI = pa_p->DF;   // enter the insertion case below
+           }
+       }
        if( logSI > -pa_p->DFM && logSI < pa_p->DF && PhaseAmount < pm.DSM )
        {  // Phase is stable and present in zero or less than DS amount - zeroing off
           bool RemFlagDC = false;
@@ -1510,7 +1531,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
        }
        if( logSI >= pa_p->DF )  // 2 - INSERTION CASE
        {  // this phase is stable or over-stable
-           if( PhaseAmount < pm.DSM ) // pm.DFYsM );
+           if( PhaseAmount < pm.DSM || aqLost ) // pm.DFYsM );
            {  // phase appears to be lost - insertion of all components of the phase.
               // Feasibility check first: pm.DFYsM (= pa_DFYs) is a fixed amount, so for a
               // phase whose limiting IC the system barely contains, the insertion would
