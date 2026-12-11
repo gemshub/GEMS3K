@@ -301,7 +301,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaDryTrapStall", 0 , 0, 0, "# pa_OptimaDryTrapStall: Optima solver, retry after the dry trap: 1 = a stage stopped by the stall check counts as failed, 0 = only its own result counts { 1 }" },
     { "pa_OptimaWaterGuard", 0 , 0, 0, "# pa_OptimaWaterGuard: Optima solver, retry after the dry trap: weight of the water term -w ln n(H2O) in a solve from the last step before the water fell; 0 = off { 1 }" },
     { "pa_OptimaLowRankSolve", 0 , 0, 0, "# pa_OptimaLowRankSolve: Optima solver, Newton step: 1 = the Hessian is split into its diagonal and a few columns, and a small system is solved (fast for large aqueous phases); 0 = the dense solve { 1 }" },
-    { "pa_OptimaWaterGuardEarly", 0 , 0, 0, "# pa_OptimaWaterGuardEarly: Optima solver, brines: 1 = after one step cut the water more than 5-fold, stop as soon as the water is 100-fold lower and run the water guard at once; 0 = wait for the dry-trap check { 1 }" }
+    { "pa_OptimaWaterGuardEarly", 0 , 0, 0, "# pa_OptimaWaterGuardEarly: Optima solver, brines: 1 = after one step cut the water more than 5-fold, stop as soon as the water is 100-fold lower and run the water guard at once; 0 = wait for the dry-trap check { 1 }" },
+    { "pa_WarmFloorSeed", 0 , 0, 0, "# pa_WarmFloorSeed: GEMS3K IPM solver, warm start: 1 = species that the last Optima answer set to 0 start from their floor amount; 0 = they start at 0; 2 = as 1, but a pure phase far from saturation (index -1 or lower) starts at 0 { 2 }" }
 };
 
 
@@ -320,7 +321,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 215, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 216, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -759,6 +760,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaLowRankSolve, pa_p->OptimaLowRankSolve, _comment, false  );
     if( pa_p->OptimaWaterGuardEarly != pa_p_.OptimaWaterGuardEarly )
         prar.writeField(f_pa_OptimaWaterGuardEarly, pa_p->OptimaWaterGuardEarly, _comment, false  );
+    if( pa_p->WarmFloorSeed != pa_p_.WarmFloorSeed )
+        prar.writeField(f_pa_WarmFloorSeed, pa_p->WarmFloorSeed, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1164,7 +1167,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 215, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 216, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1851,6 +1854,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaLowRankSolve: rddar.readArray("pa_OptimaLowRankSolve" , &pa_p->OptimaLowRankSolve, 1);
             break;
         case f_pa_OptimaWaterGuardEarly: rddar.readArray("pa_OptimaWaterGuardEarly" , &pa_p->OptimaWaterGuardEarly, 1);
+            break;
+        case f_pa_WarmFloorSeed: rddar.readArray("pa_WarmFloorSeed" , &pa_p->WarmFloorSeed, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

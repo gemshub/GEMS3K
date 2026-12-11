@@ -633,6 +633,20 @@ try{
   if( base_param()->DG > 1e-5 )
        RescaleSystemFromInternal(  ScFact );
 //  to_text_file( "MultiDump3.txt" );   // Debugging
+  if( FILE* fsp = floorseed_probe_file(); fsp && !g_floorSeedProbe.empty() )
+  {
+      fprintf( fsp, "END T=%.6f b=", pm.TCc );
+      for( long int i = 0; i < pm.N; i++ ) fprintf( fsp, "%s%.10g", i ? "," : "", pm.B[i] );
+      fprintf( fsp, " itf=%ld itg=%ld pz=%ld", (long)pm.ITF, (long)pm.ITG, (long)pm.PZ );
+      for( long int j : g_floorSeedProbe )
+      {
+          long int k = 0, jEnd = pm.L1[0];
+          while( j >= jEnd && k + 1 < pm.FI ) { k++; jEnd += pm.L1[k]; }
+          fprintf( fsp, " j%ld:x=%.4e,xf=%.4e,falp=%.4g", j, pm.X[j], pm.XF[k], pm.Falp ? pm.Falp[k] : 0. );
+      }
+      fprintf( fsp, "\n" );
+      g_floorSeedProbe.clear();
+  }
 
   NumIterFIA = pm.ITF;
   NumIterIPM = pm.ITG;
