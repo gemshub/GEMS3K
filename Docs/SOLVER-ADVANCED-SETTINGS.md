@@ -90,6 +90,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_AqActivityPrimal` | 1 (on) | GEMS3K IPM solver. Sometimes the activities from the solver do not agree with molality times activity coefficient. Then the activities and the pH come from the amounts. 0 = off. |
 | `pa_PsscLimitBounds` | 1 (on) | GEMS3K IPM solver. The phase check also tests a phase with amount limits, if its species can be above zero. A lower limit above zero makes an absent phase form. Inserted amounts stay within the limits. 0 = off. |
 | `pa_IpmMolalEnergy` | 1 (on) | GEMS3K IPM solver. For an aqueous phase on the molality scale (Pitzer, SIT), the step-length search uses the Gibbs energy of that scale. The convergence test is then 10 times tighter. 0 = off. |
+| `pa_OptimaIdealExact` | 1 (on) | Optima solver. A present ideal solid solution or ideal gas mixture gets its exact Hessian column. Finite differences are not used for it. 0 = off. |
 | `pa_FixedAmountCheck` | 1 (on) | All modes. When the lower limits of the species need more of an element than the bulk composition contains, the call stops at once with an input error. 0 = off. |
 | `pa_NativeRescueCap` | 2000 | GEMS3K IPM solver. When it stops without progress, the first Optima attempt gets this step limit. The limit is never below `pa_NativeOptimaFinish`. 0 = `pa_NativeOptimaFinish`. |
 | `pa_OptimaStallNetFloor` | 1000 | Optima. The smallest step limit of the last solve after a stall. `pa_OptimaStallNetFactor` sets the limit as a multiple of the stall step. |
