@@ -775,10 +775,27 @@ double TMultiBase::DC_GibbsEnergyContribution(
 ///  just copies vector Y[] into X[].
 ///  \return of G(X) in moles.
 //
+// pa_IpmMolalEnergy: the water term per mole of water in the energy of the molality scale, from the start point of the step
+static thread_local bool s_molalOn = false;
+static thread_local double s_molalW = 0.;
+
 double TMultiBase::GX( double LM  )
 {
     g_solverWork.gx++;
     long int i;
+    // pa_IpmMolalEnergy: on the molality scale, the slope of the energy along the step must equal the chemical potentials
+    // that give the step. The solute terms use ln(n/n_w) - 1; the water term is linear, from the start point of the step.
+    s_molalOn = false;
+    if( MolalEnergyOn() )
+    {
+        double yw = 0., ya = 0.;
+        for( i = 0; i < pm.L1[0]; i++ )
+        {   ya += pm.Y[i];
+            if( pm.DCCW[i] == DC_ASYM_CARRIER ) yw += pm.Y[i]; }
+        if( yw >= pm.XwMinM && ya > yw )
+        {   s_molalOn = true;
+            s_molalW = log( yw / ya ) + ( ya - yw ) / yw; }
+    }
 //    double const1= pm.lowPosNum*10.,
 //           const2 = pm.lowPosNum*1000.;
 
@@ -798,7 +815,9 @@ double TMultiBase::GX( double LM  )
         }
     // calculate new total quantities of phases
     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-    return GXofX();
+    const double FX = GXofX();
+    s_molalOn = false;
+    return FX;
 }
 
 /// G(X) of the amounts pm.X with the phase totals pm.XF and pm.XFA, using the solver's rules for which phases and species
@@ -849,10 +868,15 @@ double TMultiBase::GibbsSumOfX()
             {
             case DC_ASYM_SPECIES:
                 Gi = x * ( Gj + log(x) - logXw );
+                if( Trial && s_molalOn && k == 0 )
+                    Gi -= x;   // pa_IpmMolalEnergy
                 break;
             case DC_ASYM_CARRIER:
             case DC_SYMMETRIC:
-                Gi = x * ( Gj + log(x) - logYFk );
+                if( Trial && s_molalOn && k == 0 && pm.DCCW[j] == DC_ASYM_CARRIER )
+                    Gi = x * ( Gj + s_molalW );   // pa_IpmMolalEnergy
+                else
+                    Gi = x * ( Gj + log(x) - logYFk );
                 break;
             case DC_SINGLE:
                 Gi = Gj * x;

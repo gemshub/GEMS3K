@@ -163,6 +163,12 @@ bool TMultiBase::AqNonLogTerm( long int k ) const
     return m != SM_AQPITZ && !( m == SM_AQSIT && base_param()->SitMolalScale > 0 );
 }
 
+/// pa_IpmMolalEnergy: true if the step-length search uses the Gibbs energy of the molality scale for the aqueous phase.
+bool TMultiBase::MolalEnergyOn() const
+{
+    return base_param()->IpmMolalEnergy > 0 && pm.FIs > 0 && pm.PHC[0] == PH_AQUEL && !AqNonLogTerm( 0 );
+}
+
 /// The asymmetry terms of phase k: they depend only on the phase amounts, so a loop over the species computes them once.
 TMultiBase::PhaseGammaTerms TMultiBase::PhaseGammaTermsOf( long int k ) const
 {
