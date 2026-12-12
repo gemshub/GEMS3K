@@ -20,7 +20,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_OptimaCgSeed` | 1e-6 (on) | A better start for a new try with a cold start. It uses the phases that are likely to be stable. |
 | `pa_OptimaPreSolveFirstIters` | 6000 | Sets the iteration limit for each pass of the reduced first solve. The solver stops a pass that does not progress. |
 | `pa_OptimaEarlyStabilityAt` | 0 (automatic) | Lets Optima find early that a phase must disappear. Without it, the phase becomes smaller slowly. |
-| `pa_OptimaDcFloor` | 0 (automatic) | Sets the smallest amount that Optima can represent for an absent species. |
+| `pa_OptimaDcFloor` | 0 (automatic) | Sets the smallest amount that Optima can represent for an absent species. The value 0 takes `pa_DHB`, but not more than 1e-10. |
 | `pa_PhaseHessianFloor` | 0.01 (on) | Keeps the curvature of mixed phases in a good range. |
 | `pa_OptimaFDHessian` | 1 (on) | Calculates a more exact curvature for non-ideal phases. This costs more time. |
 | `pa_OptimaFDHessianDelay` | 0 | Uses the cheaper approximate curvature for this number of first iterations. |

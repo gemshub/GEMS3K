@@ -2216,7 +2216,7 @@ public:
     /// True when ordinary IC i (not a charge row) is numerically trace on the Optima path:
     /// one floor amount does not fit inside its own mass-balance tolerance,
     /// B_i*pa_DHB < floor, the floor being optima_dc_floor(), in internal
-    /// units. With pa_DG > 1e-5 this is B_i/sum(B) < 1/pa_DG; otherwise B_i < 1 mol.
+    /// units. With pa_DG > 1e-5 and pa_DHB up to 1e-10 this is B_i/sum(B) < 1/pa_DG; otherwise B_i < 1 mol.
     /// GEM_trace_regimes() keeps its own chemical rule and does not use this.
     /// In plain words: tells whether an element is so dilute that the Optima solver treats
     /// its balance as approximate.
