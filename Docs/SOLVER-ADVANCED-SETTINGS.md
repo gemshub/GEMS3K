@@ -92,6 +92,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_IpmMolalEnergy` | 1 (on) | GEMS3K IPM solver. For an aqueous phase on the molality scale (Pitzer, SIT), the step-length search uses the Gibbs energy of that scale. The convergence test is then 10 times tighter. 0 = off. |
 | `pa_OptimaIdealExact` | 1 (on) | Optima solver. A present ideal solid solution or ideal gas mixture gets its exact Hessian column. Finite differences are not used for it. 0 = off. |
 | `pa_OptimaSolutionSecant` | 1 (on) | Optima solver. An end-member near zero in a solid solution with exact derivatives gets its Hessian column from the model of its phase only. A full activity calculation is not used for it. 0 = off. |
+| `pa_IpmTraceSolidStop` | 1e-5 (on) | GEMS3K IPM solver. The solve stops only when every present pure solid that tends to grow has log10 SI below this value. The amount of the solid does not matter. 0 = off. |
 | `pa_FixedAmountCheck` | 1 (on) | All modes. When the lower limits of the species need more of an element than the bulk composition contains, the call stops at once with an input error. 0 = off. |
 | `pa_NativeRescueCap` | 2000 | GEMS3K IPM solver. When it stops without progress, the first Optima attempt gets this step limit. The limit is never below `pa_NativeOptimaFinish`. 0 = `pa_NativeOptimaFinish`. |
 | `pa_OptimaStallNetFloor` | 1000 | Optima. The smallest step limit of the last solve after a stall. `pa_OptimaStallNetFactor` sets the limit as a multiple of the stall step. |
