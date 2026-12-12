@@ -567,8 +567,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// 1e-5 = default; 0 = off.
     double TracePolish = 1e-5;
     /// pa_IpmWarmAbsent: after a warm GEMS3K IPM call, an absent solid solution is checked with its exact stability
-    /// index; if it is supersaturated, the call is solved again cold. 1 = on (default), 0 = off.
-    long int IpmWarmAbsent = 1;
+    /// index; if it is supersaturated, the call is solved again cold. 2 = on, with a grid scan of a two- or three-member phase,
+    /// and after a change of T or P any index above 1e-5 (default); 1 = on, index above pa_DF; 0 = off.
+    long int IpmWarmAbsent = 2;
     /// pa_IpmFullStep: IPM solver: when the convergence criterion falls below this value and no amount limits the step,
     /// the step-length search is not done and the full step is taken. 1e-4 = default; 0 = off.
     double IpmFullStep = 1e-4;

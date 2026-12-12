@@ -1588,6 +1588,30 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
             std::vector<double> lw( (size_t)n );
             const bool alone = PhaseModelAlone( k );
             const char smod = pm.sMod[k][SPHAS_TYP];
+            // pa_IpmWarmAbsent 2: a phase of two or three members is first scanned on a grid, one evaluation per point; the best
+            // point leads the starts (the iterated starts can use up the budget in a two-cycle and miss a minimum between them)
+            if( base_param()->IpmWarmAbsent >= 2 && ( n == 2 || n == 3 ) && alone )
+            {
+                const int g = n == 2 ? 20 : 8;
+                double bestG = 1e300; std::vector<double> yBest;
+                for( int i1 = 1; i1 < g; i1++ )
+                    for( int i2 = ( n == 3 ? 1 : 0 ); i2 <= ( n == 3 ? g - i1 - 1 : 0 ); i2++ )
+                    {
+                        std::vector<double> v( (size_t)n );
+                        v[0] = (double)i1 / g;
+                        if( n == 2 ) v[1] = 1. - v[0];
+                        else { v[1] = (double)i2 / g; v[2] = 1. - v[0] - v[1]; }
+                        restoreBase();
+                        for( long int a = 0; a < n; a++ ) { pm.Wx[p0+a] = v[(size_t)a]; pm.lnGam[p0+a] = 0.; }
+                        SolModActCoeff( k, smod );
+                        evals++;
+                        double tpd = 0.;
+                        for( long int a = 0; a < n; a++ ) tpd += v[(size_t)a] * ( log( v[(size_t)a] ) + pm.lnGam[p0+a] - c0[(size_t)a] );
+                        best = std::max( best, -tpd );
+                        if( tpd < bestG ) { bestG = tpd; yBest = v; }
+                    }
+                if( !yBest.empty() ) starts.insert( starts.begin(), yBest );
+            }
             for( std::vector<double> y : starts )
                 for( int it = 0; it < 100 && evals < phaseEnd; it++, evals++ )
                 {
@@ -1870,7 +1894,11 @@ long int TMultiBase::WarmAbsentSolutionCheck()
     // a zero count means only that no index needed a new value; the scan below still reads them all
     ReportAbsentPhaseIndexes();
     long int kWorst = -1;
-    double worst = base_param()->DF;
+    // pa_IpmWarmAbsent 2: the index from the phase's own best composition is exact, so a small positive value already means the
+    // phase lowers G (near a phase boundary the drive is small although the amount can be large)
+    // Only after a change of temperature or pressure: then a phase boundary may have been crossed.
+    extern thread_local bool g_tpChangedCall;
+    double worst = ( base_param()->IpmWarmAbsent >= 2 && g_tpChangedCall ) ? std::min( base_param()->DF, 1e-5 ) : base_param()->DF;
     WarmRedox redox( *this );
     for( long int k = 0, p0 = 0; k < pm.FIs; p0 += pm.L1[k], k++ )
     {

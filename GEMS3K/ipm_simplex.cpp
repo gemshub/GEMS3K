@@ -32,6 +32,7 @@
 #include "activities.h"
 #include "kinetics.h"
 #include "v_service.h"
+thread_local bool g_tpChangedCall = false;   // this call has new temperature or pressure (or a new system)
 
 /// Calculation of LPP-based automatic initial approximation of the primal vector x.
 /// Use the modified simplex method with two-side constraints on x
@@ -893,6 +894,7 @@ void TMultiBase::InitalizeGEM_IPM_Data() // Reset internal data formerly MultiIn
 
    initalizeGEM_IPM_Data_GUI();
 
+   g_tpChangedCall = pm.pTPD < 2;   // read by the warm-absent check (pa_IpmWarmAbsent 2)
    if( pm.pTPD < 2 )
     {
         //  pm.pTPD == 0 => changed T or P;   pm.pTPD == 1 => changed system;
