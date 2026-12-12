@@ -343,4 +343,60 @@ void TMultiBase::CopyDefinitionWarning( const double* g0 )
                          "standard energies): {}. Try: if the larger phase has the same mixing parameters for these end-members, "
                          "switch the smaller phase off. Both phases make the result depend on the starting point and cost extra iterations.",
                          m, subs );
+    // The same compound in two solid phases: a species whose formula is a positive multiple of a species in another solid phase,
+    // with the standard energy scaled by the same factor (a pure phase that is also an end-member, or an end-member per 1/3 formula
+    // unit). This is normal modelling, so it is only traced. Moving amount between such species costs almost no energy, so a phase
+    // that holds one can leave the equilibrium very slowly.
+    std::vector<long int> phOf( (size_t)pm.L, -1 ), stAll( (size_t)pm.FI + 1, 0 );
+    for( long int k = 0; k < pm.FI; k++ ) stAll[(size_t)k+1] = stAll[(size_t)k] + pm.L1[k];
+    for( long int k = 0; k < pm.FI; k++ ) for( long int j = stAll[(size_t)k]; j < stAll[(size_t)k+1]; j++ ) phOf[(size_t)j] = k;
+    auto solidAny = [&]( long int k ) { return pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS; };
+    auto multiple = [&]( long int j, long int q, double& r ) -> bool {   // A_q = r A_j, r > 0, and G_q = r G_j
+        r = 0.;
+        for( long int i = 0; i < N; i++ )
+        {
+            const double aj = pm.A[j*N+i], aq = pm.A[q*N+i];
+            if( ( aj == 0. ) != ( aq == 0. ) ) return false;
+            if( aj == 0. ) continue;
+            const double ri = aq / aj;
+            if( ri <= 0. ) return false;
+            if( r == 0. ) r = ri; else if( std::fabs( ri - r ) > 1e-9 * r ) return false;
+        }
+        return r > 0. && std::fabs( G[q] - r * G[j] ) <= 1e-8 * std::max( std::fabs( G[q] ), 1. );
+    };
+    auto dcName = [&]( long int j ) { std::string t = char_array_to_string( pm.SM[j], MAXDCNAME );
+                                      while( !t.empty() && ( t.back() == ' ' || t.back() == '\0' ) ) t.pop_back(); return t; };
+    auto phName = [&]( long int k ) { std::string t = char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME );
+                                      while( !t.empty() && ( t.back() == ' ' || t.back() == '\0' ) ) t.pop_back(); return t; };
+    long int nExact = 0, nScaled = 0;
+    std::string firstPairs;
+    for( long int j = 0; j < pm.L; j++ )
+    {
+        const long int a = phOf[(size_t)j];
+        if( a < 0 || !solidAny( a ) ) continue;
+        for( long int q = j + 1; q < pm.L; q++ )
+        {
+            const long int b = phOf[(size_t)q];
+            if( b < 0 || b == a || !solidAny( b ) ) continue;
+            if( a < FIs && b < FIs && pm.L1[a] == pm.L1[b] && pm.L1[a] > 1 && key( a ) == key( b ) ) continue;   // a copy phase, reported above
+            double r;
+            if( !multiple( j, q, r ) ) continue;
+            ( std::fabs( r - 1. ) <= 1e-9 ? nExact : nScaled )++;
+            if( nExact + nScaled <= 3 )
+                firstPairs += ( firstPairs.empty() ? "" : ", " ) + dcName( q ) + " (" + phName( b ) + ") = " + fmt::format( "{:g}", r ) + " x "
+                              + dcName( j ) + " (" + phName( a ) + ")";
+            if( nExact + nScaled > 20 ) continue;
+            native_trace_decide( "sharedem a=%s:%s b=%s:%s ratio=%.6g", trace_safe_name( phName( a ) ).c_str(), trace_safe_name( dcName( j ) ).c_str(),
+                                 trace_safe_name( phName( b ) ).c_str(), trace_safe_name( dcName( q ) ).c_str(), r );
+            ipm_logger->debug( "Same compound in two solid phases: {} ({}) = {} x {} ({})", dcName( q ), phName( b ), r, dcName( j ), phName( a ) );
+        }
+    }
+    if( nExact + nScaled > 0 )
+    {
+        native_trace_decide( "sharedem-sum exact=%ld scaled=%ld", nExact, nScaled );
+        ipm_logger->log( first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "sharedem" ) ? spdlog::level::info : spdlog::level::debug,
+                         "The system has {} pair(s) of species that are the same compound in two solid phases ({} with the same formula, "
+                         "{} at another formula scale), for example: {}. This is normal modelling. A phase that holds such a species "
+                         "can leave the equilibrium slowly and cost extra iterations.", nExact + nScaled, nExact, nScaled, firstPairs );
+    }
 }
