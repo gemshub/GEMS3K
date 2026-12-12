@@ -1642,6 +1642,8 @@ public:
     std::vector<char> pssInserted, pssUndone;
     /// CopyDefinitionWarning() has run for the system now loaded.
     bool copyDefChecked = false;
+    /// A newly loaded system has not had its copy-definition check yet.
+    void ClearCopyDefinitionCheck() { copyDefChecked = false; }
     /// pa_OptimaCopySwap: the last rejected trial on this node (from, to) and how many calls have skipped it since.
     long int copySwapRejFrom = -1, copySwapRejTo = -1, copySwapRejSkips = 0;
     // Control conditions (pH, Eh targets) exist only with Optima; without it the list stays empty.

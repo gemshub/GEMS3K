@@ -202,6 +202,7 @@ long int  TNode::GEM_init( const char* ipmfiles_lst_name )
 // Compares the solid solutions with the standard energies of the loaded data at the node temperature and pressure.
 void TNode::warn_copy_definitions_at_load()
 {
+    if( pmm ) multi_ptr()->ClearCopyDefinitionCheck();   // the flag belongs to the system now loaded
     try
     {
         if( !CSD || !pmm || !CNode || CSD->nDC != pmm->L ) return;

@@ -1575,6 +1575,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                if( aqLost && logSI < pa_p->DF ) logSI = pa_p->DF;   // enter the insertion case below
            }
        }
+       if( limForced && logSI < pa_p->DF ) logSI = pa_p->DF;   // pa_PsscLimitBounds: forced by its lower limit, never zeroed
        if( logSI > -pa_p->DFM && logSI < pa_p->DF && PhaseAmount < pm.DSM )
        {  // Phase is stable and present in zero or less than DS amount - zeroing off
           bool RemFlagDC = false;
@@ -1591,7 +1592,6 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
           trAction = "ZERO_NEGLIGIBLE";   // stable, but present below DSM
           goto NextPhase;
        }
-       if( limForced && logSI < pa_p->DF ) logSI = pa_p->DF;   // pa_PsscLimitBounds: forced by its lower limit
        if( logSI >= pa_p->DF )  // 2 - INSERTION CASE
        {  // this phase is stable or over-stable
            if( PhaseAmount < pm.DSM || aqLost ) // pm.DFYsM );
