@@ -3750,6 +3750,13 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
             CalculateActivityCoefficients( LINK_UX_MODE );
             native_trace_decide( "lvlfinish ok=%d", ok ? 1 : 0 );
+            // pa_OptimaLevelFinish 2: in the quick first try, a finished start goes almost straight to the check of a cut
+            // try (no missing phase may form); the quick settings would only move it away from its finished point.
+            if( ok && pa_p->OptimaLevelFinish >= 2 && g_optimaFixAccept && g_optimaIterBudget > 2 )
+            {
+                native_trace_decide( "lvlfinishquick budget=%ld", g_optimaIterBudget );
+                g_optimaIterBudget = 2;
+            }
             ipm_logger->debug( "Optima leveled start finished by Newton first: {}", ok ? "converged" : "did not converge" );
         }
         // Titrant unknowns are free in sign, bounded only generously as a numerical safety net.

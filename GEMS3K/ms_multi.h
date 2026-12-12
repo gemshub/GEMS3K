@@ -496,8 +496,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// 0 = off, 1 = on (default).
     long int OptimaFastAcceptCut = 1;
     /// pa_OptimaLevelFinish: a cold Optima call whose leveled start holds mixed phases first runs the Newton finish on that
-    /// start, and Optima starts from the finished point when it converges. 0 = off, 1 = on (default).
-    long int OptimaLevelFinish = 1;
+    /// start, and Optima starts from the finished point when it converges. 0 = off, 1 = on, 2 = on, and in the quick first
+    /// try a finished start goes almost straight to the check of a cut try (default).
+    long int OptimaLevelFinish = 2;
     /// pa_IpmNoProgress: native solver: when the energy has not improved over this many iterations, stop and let Optima take
     /// over from that state (AIA/SIA: the Optima finish, then a cold re-solve without the stop if it fails; HOP/SHP: the
     /// Optima leg, warm, then cold). 0 = off; default 500.
