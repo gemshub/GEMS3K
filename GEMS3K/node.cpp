@@ -362,7 +362,16 @@ std::string TNode::FixedAmountError() const
     // pa_NoWaterLogO2: a system without water and with a free redox level gets an O2 target in the solver, which can supply oxygen.
     // Whether the level is free depends on this call's bulk, which the solver has not read yet: so oxygen is left to the solver
     // whenever the target can apply to this system.
-    const bool o2Auto = multi_ptr()->NoWaterO2Possible();
+    bool o2Auto = false;
+    {
+        const long int jO2 = multi_ptr()->NoWaterO2Species();
+        if( jO2 >= 0 )
+        {   // the upper limit of this call: from the node input if the species is in it, else the loaded value (no call changes it)
+            const long int jb = DC_xCH_to_xDB( jO2 );
+            const double dul = jb >= 0 ? CNode->dul[jb] : multi_ptr()->GetPM()->DUL[jO2];
+            o2Auto = dul > 0.;
+        }
+    }
 #else
     const bool o2Auto = false;
 #endif

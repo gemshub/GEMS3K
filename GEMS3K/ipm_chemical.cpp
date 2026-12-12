@@ -1536,7 +1536,10 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                if( canForm )
                {
                    KinConstrPh = false;
-                   limForced = dllSum > 0. && pm.XF[k] < pm.DSM;
+                   bool belowLim = false;   // a phase whose species already hold their lower limits needs no insertion
+                   for( long int jj = jb; jj < jb + L1k && !belowLim; jj++ )
+                       if( pm.DLL[jj] > 0. && pm.Y[jj] < pm.DLL[jj] * ( 1. - 1e-9 ) ) belowLim = true;
+                   limForced = dllSum > 0. && pm.XF[k] < pm.DSM && belowLim;
                    if( pm.XF[k] < pm.DSM && ( limForced || pm.Falp[k] >= pa_p->DF ) )
                    {
                        native_trace_decide( "psscbounds phase=%s forced=%d logSI=%.3e", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(),
