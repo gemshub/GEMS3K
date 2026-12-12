@@ -255,6 +255,7 @@ template<class F> static OnScopeExit<F> onScopeExit( F f ) { return OnScopeExit<
 thread_local bool g_optimaCgSeedArmed = false;
 thread_local bool g_optimaTargetWarned = false;   // the unusual-target warning is shown once per GEM_run()
 thread_local long int g_optimaIterBudget = -1;     // Optima iterations left for this call; -1 = no limit
+thread_local long int g_optimaQuickDropped = 0;    // quick-try allowance given up unused (pa_OptimaLevelFinish 2); not charged to the call
 thread_local bool g_optimaFixAccept = false;     // Optima takes the full step, clipped to the bounds
 // pa_OptimaHydDissolve: the hydrate step ran in this call
 thread_local bool g_hydDissolveDone = false;
@@ -1612,6 +1613,7 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
         const long int budget0 = g_optimaIterBudget;
         g_optimaQuickTry = OptimaQuickTryWatch();
         g_optimaIterBudget = budget0 < 0 ? fastCap : std::min( fastCap, budget0 );
+        g_optimaQuickDropped = 0;
         const long int budgetSet = g_optimaIterBudget;
         const long int allowance0 = g_optimaCapAllowance;   // the repair allowance is not for this attempt
         g_optimaCapAllowance = 0;
@@ -1622,10 +1624,12 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
         g_optimaFixAccept = false;
         g_optimaCapAllowance = allowance0;
         *bp = saved;
-        const long int used = budgetSet - g_optimaIterBudget;
+        const long int dropped = g_optimaQuickDropped;   // given up unused: still a cut try, but not charged
+        g_optimaQuickDropped = 0;
+        const long int used = budgetSet - g_optimaIterBudget - dropped;
         // Only a quick try that finished within its cap counts; one cut at the cap goes to the normal solve,
         // unless it ended OK and no missing phase would form (pa_OptimaFastAcceptCut).
-        bool fastCut = ( used >= budgetSet );
+        bool fastCut = ( used + dropped >= budgetSet );
         bool screenFailed = false;   // a phase search of the check below stopped on an error
         if( fastCut && fast == OK_GEM_AOP && saved.OptimaFastAcceptCut > 0 )
         {

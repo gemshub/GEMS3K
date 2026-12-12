@@ -81,6 +81,7 @@ extern thread_local bool g_ipmNoProgFired;   // pa_IpmNoProgress (ipm_main.cpp)
 extern thread_local bool g_optimaCgSeedArmed;   // defined in node.cpp (needed without USE_OPTIMA_SOLVER)
 extern thread_local bool g_optimaTargetWarned;  // defined in node.cpp
 extern thread_local long int g_optimaIterBudget;  // defined in node.cpp; -1 = no limit
+extern thread_local long int g_optimaQuickDropped; // defined in node.cpp
 thread_local bool g_optimaInTrial = false;   // inside an optional post-solve trial (copy swap, reseed)
 thread_local double g_hopNativePH = std::numeric_limits<double>::quiet_NaN();   // HOP/SHP leg after a converged native leg: native's pH
 void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
@@ -3755,6 +3756,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             if( ok && pa_p->OptimaLevelFinish >= 2 && g_optimaFixAccept && g_optimaIterBudget > 2 )
             {
                 native_trace_decide( "lvlfinishquick budget=%ld", g_optimaIterBudget );
+                g_optimaQuickDropped += g_optimaIterBudget - 2;   // not charged to the call: the normal solve keeps it
                 g_optimaIterBudget = 2;
             }
             ipm_logger->debug( "Optima leveled start finished by Newton first: {}", ok ? "converged" : "did not converge" );
