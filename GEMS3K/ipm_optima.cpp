@@ -885,7 +885,7 @@ double TMultiBase::RedoxShift( const RedoxFreeCheck& rf, long int j ) const
 // d m_b / d X_i = delta_bi 1000 / (M_w X_w) - delta_iw m_b / X_w.
 // Use of the exact aqueous columns in one Optima call (pa_OptimaExactActivity), for its DECIDE record
 namespace {
-struct ExactActivityCount { long int mode = 0, hessians = 0, exact = 0, secant = 0, fd = 0, fdmix = 0, ideal = 0; std::map<std::string, long int> fdPhases; };
+struct ExactActivityCount { long int mode = 0, hessians = 0, exact = 0, secant = 0, fd = 0, fdmix = 0, ideal = 0, sssec = 0; std::map<std::string, long int> fdPhases; };
 thread_local ExactActivityCount g_exactActivity;
 }
 
@@ -2967,9 +2967,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     nm.erase( nm.find_last_not_of( ' ' ) + 1 );
                     fdph += ( fdph.empty() ? "" : "," ) + nm + ":" + std::to_string( e.second );
                 }
-                native_trace_decide( "exactactivity mode=%ld hessians=%ld exact=%ld secant=%ld fd=%ld fdmix=%ld ideal=%ld fdphases=%s", g_exactActivity.mode,
+                native_trace_decide( "exactactivity mode=%ld hessians=%ld exact=%ld secant=%ld fd=%ld fdmix=%ld ideal=%ld sssec=%ld fdphases=%s", g_exactActivity.mode,
                                      g_exactActivity.hessians, g_exactActivity.exact, g_exactActivity.secant,
-                                     g_exactActivity.fd, g_exactActivity.fdmix, g_exactActivity.ideal, fdph.empty() ? "-" : fdph.c_str() );
+                                     g_exactActivity.fd, g_exactActivity.fdmix, g_exactActivity.ideal, g_exactActivity.sssec, fdph.empty() ? "-" : fdph.c_str() );
                 if( !fdph.empty() )
                     ipm_logger->debug( "Optima: Hessian columns from finite differences in {}", fdph );
             }
@@ -4136,6 +4136,49 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         }
                         else
                         {
+                        // pa_OptimaSolutionSecant: an end-member near zero in a solution with exact derivatives: the same difference over h,
+                        // from that phase's model alone (the other phases do not depend on this amount)
+                        bool ssSec = false;
+                        if( base_param()->OptimaSolutionSecant > 0 && kAdMode != 2 && i < pm.Ls && pm.DCCW[i] == DC_SYMMETRIC && Xi > 0. )
+                        {
+                            long int kk = 0, jj = 0;
+                            while( kk < pm.FIs && i >= jj + pm.L1[kk] ) jj += pm.L1[kk++];
+                            long int sjb = 0, sje = 0;
+                            if( kk < pm.FIs && PhaseModelAlone( kk ) && SolutionExactColumnsApply( kk, sjb, sje ) )
+                            {
+                                const double XFk = pm.XF[kk];
+                                const long int n = sje - sjb;
+                                const char smod = pm.sMod[kk][SPHAS_TYP];
+                                const std::vector<double> wx0( pm.Wx + sjb, pm.Wx + sje ), lg0( pm.lnGam + sjb, pm.lnGam + sje );
+                                // the model adds to lnGamma, so the phase's entries are set to zero before each call
+                                for( long int r = 0; r < n; r++ ) { pm.Wx[sjb+r] = pm.X[sjb+r] / XFk; pm.lnGam[sjb+r] = 0.; }
+                                SolModActCoeff( kk, smod );
+                                const std::vector<double> lgB( pm.lnGam + sjb, pm.lnGam + sje );
+                                for( long int r = 0; r < n; r++ ) { pm.Wx[sjb+r] = ( pm.X[sjb+r] + ( sjb + r == i ? h : 0. ) ) / ( XFk + h ); pm.lnGam[sjb+r] = 0.; }
+                                SolModActCoeff( kk, smod );
+                                const double dF = -std::log1p( h / XFk ) / h, thr = std::min( pm.DcMinM, pm.lowPosNum );
+                                bool fin = true;
+                                for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
+                                for( long int r = 0; r < n; r++ )
+                                {
+                                    const long int j = sjb + r;
+                                    if( pm.X[j] < thr ) continue;   // F[j] is not computed for this species: its row stays zero
+                                    double d = ( pm.lnGam[j] - lgB[(size_t)r] ) / h + dF;
+                                    if( j == i ) d += std::log1p( h / Xi ) / h;
+                                    if( !std::isfinite( d ) ) fin = false;
+                                    res.fxx(j,i) = d;
+                                }
+                                std::copy( wx0.begin(), wx0.end(), pm.Wx + sjb );   // the model is left as at the base point
+                                std::fill( pm.lnGam + sjb, pm.lnGam + sje, 0. );
+                                SolModActCoeff( kk, smod );
+                                std::copy( lg0.begin(), lg0.end(), pm.lnGam + sjb );
+                                ssSec = fin;
+                            }
+                        }
+                        if( ssSec )
+                            g_exactActivity.sssec++;
+                        else
+                        {
                         g_exactActivity.fd++;
                         if( i < pm.Ls )
                         {   // a solution species whose column has no exact derivatives: counted per phase for the trace
@@ -4158,6 +4201,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             for( long int r = 0; r < n; r++ )
                                 secMaxRel = std::max( secMaxRel, std::fabs( res.fxx(adJb+r,i) - secB[(size_t)( r*ns + secC )] )
                                                                  / std::max( cmax, 1e-300 ) );
+                        }
                         }
                         }
                         if( adCol )
