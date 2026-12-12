@@ -22,6 +22,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_OptimaEarlyStabilityAt` | 0 (automatic) | Lets Optima find early that a phase must disappear. Without it, the phase becomes smaller slowly. |
 | `pa_OptimaDcFloor` | 0 (automatic) | Sets the smallest amount that Optima can represent for an absent species. The value 0 takes `pa_DHB`, but not more than 1e-10. |
 | `pa_OptimaFloorFit` | 1e-13 (on) | An element can have less material than its species need at the floor amount. Then Optima lowers the floor so that all these species fit in the mass-balance tolerance of that element. The floor does not go below this value. A floor that is already lower stays as it is. |
+| `pa_OptimaHelperTol` | 1e-8 (on) | An Optima call that serves the GEMS3K IPM solver (its finish, its rescue, the Optima leg of HOP and SHP) converges at least to this tolerance, also when `pa_OptimaTol` is larger. The value 0 uses `pa_OptimaTol` for all Optima calls. |
 | `pa_PhaseHessianFloor` | 0.01 (on) | Keeps the curvature of mixed phases in a good range. |
 | `pa_OptimaFDHessian` | 1 (on) | Calculates a more exact curvature for non-ideal phases. This costs more time. |
 | `pa_OptimaFDHessianDelay` | 0 | Uses the cheaper approximate curvature for this number of first iterations. |
