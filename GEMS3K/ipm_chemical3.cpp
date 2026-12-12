@@ -150,9 +150,31 @@ void TMultiBase::SetSmoothingFactor( long int mode )
 double
 TMultiBase::PhaseSpecificGamma( long int j, long int jb, long int je, long int k, long int DirFlag )
 {
+    return PhaseSpecificGamma( j, k, DirFlag, PhaseGammaTermsOf( k ) );
+}
+
+/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, and SIT with pa_SitMolalScale,
+/// use the molal convention (no non-log term).
+bool TMultiBase::AqNonLogTerm( long int k ) const
+{
+    if( k >= pm.FIs )
+        return true;
+    const char m = pm.sMod[k][SPHAS_TYP];
+    return m != SM_AQPITZ && !( m == SM_AQSIT && base_param()->SitMolalScale > 0 );
+}
+
+/// pa_IpmMolalEnergy: true if the step-length search uses the Gibbs energy of the molality scale for the aqueous phase.
+bool TMultiBase::MolalEnergyOn() const
+{
+    return base_param()->IpmMolalEnergy > 0 && pm.FIs > 0 && pm.PHC[0] == PH_AQUEL && !AqNonLogTerm( 0 );
+}
+
+/// The asymmetry terms of phase k: they depend only on the phase amounts, so a loop over the species computes them once.
+TMultiBase::PhaseGammaTerms TMultiBase::PhaseGammaTermsOf( long int k ) const
+{
     double NonLogTerm = 0., NonLogTermW = 0., NonLogTermS = 0.;//, MMC = 0.;
 
-    if( k>=pm.FIs || pm.sMod[k][SPHAS_TYP] != SM_AQPITZ)
+    if( AqNonLogTerm( k ) )
     {
         switch( pm.PHC[k] )
         {
@@ -192,6 +214,12 @@ TMultiBase::PhaseSpecificGamma( long int j, long int jb, long int je, long int k
     NonLogTerm = 0.0;
     NonLogTermS = 0.0;
 #endif
+    return PhaseGammaTerms{ NonLogTerm, NonLogTermW, NonLogTermS };
+}
+
+double TMultiBase::PhaseSpecificGamma( long int j, long int k, long int DirFlag, const PhaseGammaTerms& t )
+{
+    const double NonLogTerm = t.nl, NonLogTermW = t.nlw, NonLogTermS = t.nls;
     if( DirFlag == 0 )
     {	 // Converting lnGam[j] into Gamma[j]
         if( approximatelyZero(pm.X[j]) && approximatelyZero(pm.XF[k]) )   // && !pm->XF[k]  added by DK 13.04.2012
@@ -550,6 +578,7 @@ TMultiBase::CalculateActivityCoefficients( long int LinkMode  )
     END_LOOP:
         if( LinkMode == LINK_TP_MODE )  // TP mode - added 04.03.2008 by DK
         {
+            const PhaseGammaTerms gt = PhaseGammaTermsOf( k );
             for( j=jb; j<je; j++ )
             {
                 if( pm.XF[k] < pm.DSM )   // workaround 10.03.2008 DK
@@ -557,7 +586,7 @@ TMultiBase::CalculateActivityCoefficients( long int LinkMode  )
                 LnGam = pm.lnGmo[j];
                 pm.lnGam[j] = LnGam;
                 if(  fabs( LnGam ) < 84. )
-                    pm.Gamma[j] = PhaseSpecificGamma( j, jb, je, k, 0 );
+                    pm.Gamma[j] = PhaseSpecificGamma( j, k, 0, gt );
                 else pm.Gamma[j] = 1.0;
             }
         }
@@ -565,18 +594,19 @@ TMultiBase::CalculateActivityCoefficients( long int LinkMode  )
         { // Real mode for activity coefficients
             double lnGamG;
             smoothC8Phase_ = -1;   // the smoothing sum of this phase is computed again
+            const PhaseGammaTerms gt = PhaseGammaTermsOf( k );
             for( j=jb; j<je; j++ )
             {
                 if( pm.DCC[j] == DC_AQ_SURCOMP )  // Workaround for aqueous surface complexes DK 22.07.09
                 {   pm.lnGam[j] = 0.0; lnGamG = 0.0; }
                 else
-                    lnGamG = PhaseSpecificGamma( j, jb, je, k, 1 );
+                    lnGamG = PhaseSpecificGamma( j, k, 1, gt );
                 LnGam = pm.lnGam[j];
                 if( fabs( lnGamG ) > 1e-9 )
                     LnGam += lnGamG;
                 pm.lnGmo[j] = LnGam;
                 if( fabs( LnGam ) < 84. )   // before 26.02.08: < 42.
-                    pm.Gamma[j] = PhaseSpecificGamma( j, jb, je, k, 0 );
+                    pm.Gamma[j] = PhaseSpecificGamma( j, k, 0, gt );
                 else pm.Gamma[j] = 1.0;
                 if( pm.DCC[j] == DC_AQ_SURCOMP )  // bugfix 18.11.2017 by DK for K aq species
                     pm.Gamma[j] = 1.0;
@@ -608,6 +638,8 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
     SolutionData sd;
 
     sd.NSpecies = pm.L1[k];          // Number of components (end members) in the phase
+    // pa_SystemWaterMass: the models use the molar mass of the system's water, as the molalities do
+    sd.MwH2O = ( base_param()->SystemWaterMass > 0 && pm.LO >= 0 && pm.LO < pm.L && pm.MM[pm.LO] > 0. ) ? pm.MM[pm.LO] : 0.;
     sd.NParams = pm.LsMod[k*3];      // Number of interaction parameters
     sd.NPcoefs = pm.LsMod[k*3+2];    // and number of coefs per parameter in PMc table
     sd.MaxOrder =  pm.LsMod[k*3+1];  // max. parameter order (cols in IPx)
@@ -627,6 +659,15 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         if(  phSolMod[k]->testSizes( &sd ) )
     	{
                 phSolMod[k]->UpdatePT( pm.Tc, pm.P );
+                // the settings can change between calculations: set them again on the reused model
+                phSolMod[k]->setSolventMolarMass( sd.MwH2O );
+                if( auto* sit = dynamic_cast<TSIT*>( phSolMod[k] ) )
+                {
+                    sit->setWaterActivity( base_param()->SitWaterActivity );
+                    sit->setNeutralSelf( base_param()->SitNeutralSelf );
+                }
+                if( auto* dav = dynamic_cast<TDavies*>( phSolMod[k] ) )
+                    dav->setWaterActivity( base_param()->DaviesWaterActivity );
                 return; // using old allocation and setup of the solution model
     	}
 
@@ -749,6 +790,8 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         case SM_AQSIT:  // SIT aqueous electrolyte model (multicomponent)
         {
                 TSIT* myPT = new TSIT( &sd, aM, aZ, pm.denW, pm.epsW );
+                myPT->setWaterActivity( base_param()->SitWaterActivity );   // pa_SitWaterActivity
+                myPT->setNeutralSelf( base_param()->SitNeutralSelf );   // pa_SitNeutralSelf
                 mySM = myPT;
                 break;
         }
@@ -805,6 +848,7 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         case SM_AQDAV:  // Davies aqueous electrolyte model (in NEA TDB version)
         {
                 TDavies* myPT = new TDavies( &sd, aM, aZ, pm.denW, pm.epsW );
+                myPT->setWaterActivity( base_param()->DaviesWaterActivity );   // pa_DaviesWaterActivity
                 mySM = myPT;
         	break;
         }

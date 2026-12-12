@@ -37,6 +37,7 @@
 //-------------------------------------------------------------------
 //
 
+#include <map>
 #include "gems3k_timing.h"
 #include <chrono>
 #include "ms_multi.h"
@@ -61,6 +62,9 @@
 #include <set>
 #include <sstream>
 
+// pa_OptimaWaterGuard: weight of the water term -w ln n(H2O) in the cold objective; not 0 only during the guarded retry
+thread_local double g_waterGuardWeight = 0.;   // per thread: concurrent solves do not share it
+
 // pa_OptimaCgSeed is a second attempt: the column-generation seed is used only while TNode
 // arms it for the retry of a cold AOP call that failed from the ordinary LP-feasibility seed.
 // Optima's solve(), timed when GEMS3K_TIMING_FILE is set.
@@ -71,10 +75,15 @@ static Optima::Result timed_solve( S& solver, A&&... args )
     return solver.solve( std::forward<A>( args )... );
 }
 
+thread_local long int g_capPostponed = 0;   // pa_OptimaEarlyCapWait: steps the early cap waited on a falling error in this solve
+thread_local std::vector<double> g_errHist;   // Optima error per step of the current solve (pa_OptimaEarlyCapWait)
 extern thread_local bool g_ipmNoProgFired;   // pa_IpmNoProgress (ipm_main.cpp)
 extern thread_local bool g_optimaCgSeedArmed;   // defined in node.cpp (needed without USE_OPTIMA_SOLVER)
 extern thread_local bool g_optimaTargetWarned;  // defined in node.cpp
 extern thread_local long int g_optimaIterBudget;  // defined in node.cpp; -1 = no limit
+thread_local bool g_optimaInTrial = false;   // inside an optional post-solve trial (copy swap, reseed)
+thread_local double g_hopNativePH = std::numeric_limits<double>::quiet_NaN();   // HOP/SHP leg after a converged native leg: native's pH
+void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
 extern thread_local long int g_optimaCapAllowance;   // defined in node.cpp
 extern thread_local bool g_optimaDryFailed;   // defined in node.cpp
 extern thread_local bool g_optimaDryOff;      // defined in node.cpp
@@ -98,6 +107,121 @@ extern thread_local bool g_tpdTrialThrew;     // defined in ipm_main.cpp
 static thread_local std::chrono::steady_clock::time_point g_optimaCallStart = std::chrono::steady_clock::now();
 // inside NativeOptimaFinish() or NativeOptimaRescue(): a native-mode call, so no pe 4 target is added (pa_OptimaRedoxFree = 2)
 static thread_local bool g_optimaNativeHelper = false;
+
+// pa_OptimaLowRankSolve: writes H = diag(D) + U C V^T for Optima's low-rank solve, exactly.
+// The structured part is the aqueous water coupling (rank 2) and a constant block over the present members of
+// each other phase (rank 1). Every other column with off-diagonal entries goes in as it is (U = the column, V = a unit
+// vector). Entries between phases (e.g. finite-difference slopes of a sorption phase) go in the same way.
+// Returns false, with no factors, when more than maxCols columns are left.
+template<typename M>
+static bool build_lowrank_factors( const M& H, const long int* L1, long int FIs, long int wAq, double Xw,
+                                   long int maxCols, Optima::LowRankHessian& lr, long int& kOut )
+{
+    const long n = H.rows();
+    std::vector<long> blo( (size_t)n ), bhi( (size_t)n ), grp( (size_t)n, -1 );
+    for( long j = 0; j < n; j++ ) { blo[(size_t)j] = j; bhi[(size_t)j] = j + 1; }
+    std::vector<double> grpA;
+    std::vector<Eigen::VectorXd> tu, tv; std::vector<double> tc;
+    const double aW = wAq >= 0 ? -1.0 / Xw : 0.;
+    long j0 = 0;
+    for( long k = 0; k < FIs; k++ )
+    {
+        const long j1 = j0 + L1[k];
+        for( long j = j0; j < j1; j++ ) { blo[(size_t)j] = j0; bhi[(size_t)j] = j1; }
+        if( wAq >= j0 && wAq < j1 )
+        {
+            Eigen::VectorXd ew = Eigen::VectorXd::Zero( n ), one = Eigen::VectorXd::Zero( n );
+            ew[wAq] = 1.;
+            for( long j = j0; j < j1; j++ ) if( j != wAq ) one[j] = 1.;
+            tu.push_back( ew ); tv.push_back( one ); tc.push_back( aW );
+            tu.push_back( one ); tv.push_back( ew ); tc.push_back( aW );
+        }
+        else if( j1 - j0 > 1 )
+        {
+            std::vector<long> P;
+            for( long j = j0; j < j1; j++ )
+            {
+                bool nz = false;
+                for( long i = j0; i < j1 && !nz; i++ ) nz = ( i != j && H(i,j) != 0. );
+                if( nz ) P.push_back( j );
+            }
+            if( P.size() > 1 )
+            {
+                const double a = H( P[0], P[1] );
+                bool same = true;
+                for( long i : P ) for( long j : P ) if( i != j && H(i,j) != a ) same = false;
+                if( same )
+                {
+                    Eigen::VectorXd u = Eigen::VectorXd::Zero( n );
+                    for( long j : P ) { u[j] = 1.; grp[(size_t)j] = (long)grpA.size(); }
+                    grpA.push_back( a );
+                    tu.push_back( u ); tv.push_back( u ); tc.push_back( a );
+                }
+            }
+        }
+        j0 = j1;
+    }
+    // the structured value at (r, c), r != c
+    auto sval = [&]( long r, long c ) -> double {
+        double v = 0.;
+        if( wAq >= 0 && blo[(size_t)r] == blo[(size_t)wAq] && blo[(size_t)c] == blo[(size_t)wAq] && ( r == wAq || c == wAq ) ) v += aW;
+        if( grp[(size_t)r] >= 0 && grp[(size_t)r] == grp[(size_t)c] ) v += grpA[(size_t)grp[(size_t)r]];
+        return v; };
+    // true if column c has off-diagonal entries beyond the structured part
+    auto colDiffers = [&]( long c ) -> bool {
+        const long b0 = blo[(size_t)c], b1 = bhi[(size_t)c];
+        const double* col = &H( 0, c );
+        {   // entries outside the phase block of c
+            auto outMax = [&]( long lo, long hi ) -> double {
+                return hi > lo ? Eigen::Map<const Eigen::VectorXd>( col + lo, hi - lo ).cwiseAbs().maxCoeff() : 0.; };
+            if( outMax( 0, b0 ) != 0. || outMax( b1, n ) != 0. ) return true;
+        }
+        if( b1 - b0 <= 1 ) return false;
+        if( c == wAq )
+        {
+            for( long r = b0; r < b1; r++ ) if( r != c && col[r] != aW ) return true;
+            return false;
+        }
+        if( wAq >= 0 && b0 == blo[(size_t)wAq] )
+        {
+            if( col[wAq] != aW ) return true;
+            auto segMax = [&]( long lo, long hi ) -> double {
+                return hi > lo ? Eigen::Map<const Eigen::VectorXd>( col + lo, hi - lo ).cwiseAbs().maxCoeff() : 0.; };
+            const long a1 = std::min( c, wAq ), a2 = std::max( c, wAq );
+            return segMax( b0, a1 ) != 0. || segMax( a1 + 1, a2 ) != 0. || segMax( a2 + 1, b1 ) != 0.;
+        }
+        const long g = grp[(size_t)c];
+        for( long r = b0; r < b1; r++ )
+            if( r != c && col[r] != ( g >= 0 && grp[(size_t)r] == g ? grpA[(size_t)g] : 0. ) ) return true;
+        return false; };
+    std::vector<long> cols;
+    for( long c = 0; c < n; c++ )
+        if( colDiffers( c ) )
+        {
+            cols.push_back( c );
+            if( (long)cols.size() > maxCols ) return false;
+        }
+    const long nt = (long)tc.size(), k = nt + (long)cols.size();
+    lr.U.resize( n, k ); lr.V.resize( n, k ); lr.C = Eigen::MatrixXd::Zero( k, k );
+    for( long t = 0; t < nt; t++ ) { lr.U.col(t) = tu[(size_t)t]; lr.V.col(t) = tv[(size_t)t]; lr.C(t,t) = tc[(size_t)t]; }
+    for( size_t q = 0; q < cols.size(); q++ )
+    {
+        const long t = nt + (long)q, c = cols[q];
+        lr.U.col(t).setZero();
+        for( long r = 0; r < n; r++ ) if( r != c ) lr.U( r, t ) = H(r,c) - sval( r, c );
+        lr.V.col(t).setZero(); lr.V( c, t ) = 1.; lr.C(t,t) = 1.;
+    }
+    lr.Hdiag = H.diagonal();
+    lr.active = true;
+    kOut = k;
+    return true;
+}
+
+// pa_OptimaLowRankSolve: per-call counts of the factored Hessians, for the DECIDE line
+struct LowRankCount { long int hessians = 0, factored = 0, toomany = 0, ksum = 0; };
+static thread_local LowRankCount g_lowRank;
+// set by NoWaterNativeHandOff(): the O2 target applies although the call is native (pa_NoWaterLogO2)
+static thread_local bool g_noWaterHandOff = false;
 struct NativeHelperScope {
     bool prev;
     NativeHelperScope() : prev( g_optimaNativeHelper ) { g_optimaNativeHelper = true; }
@@ -106,6 +230,7 @@ struct NativeHelperScope {
 extern thread_local bool g_aqueousAbsent;     // defined in ipm_chemical2.cpp; set when the aqueous phase has no water
 extern thread_local long int g_lvlFullCalls;  // defined in node.cpp
 extern thread_local bool g_optimaFixAccept;       // defined in node.cpp
+extern thread_local bool g_hydDissolveDone;   // defined in node.cpp
 // Set by the caller when PotentialSpaceFinish() starts from a call Optima reported OK. From
 // such a start the finish may only improve: it must not raise G, worsen the mass balance or
 // drop a present phase.
@@ -121,6 +246,8 @@ extern thread_local bool g_optimaLineSearchRetry;   // defined in node.cpp (need
 // switched off (DECIDE escretry).
 extern thread_local bool g_optimaLSEscapeOff;   // defined in node.cpp (needed without USE_OPTIMA_SOLVER)
 extern thread_local bool g_optimaEscRetryNext;   // defined in node.cpp
+extern thread_local bool g_optimaNetSkipped;     // defined in node.cpp
+extern thread_local bool g_netDeferArmed;        // defined in node.cpp
 // Objective memo for the line search. Optima's line-search trigger evaluates the objective at
 // the new point, and the solver then evaluates it again at the same point. GEMS3K's objective
 // is not a pure function: CalculateActivityCoefficients(LINK_UX_MODE) accumulates lnGmo and
@@ -219,7 +346,7 @@ static void apply_optima_snap( Optima::Options& o, long int snapAfter )
 }
 
 static void apply_optima_linesearch( Optima::Options& o, double factor, long int stallEscape = 0,
-                                     long int rejectWorse = 0 )
+                                     long int rejectWorse = 0, long int skipHessian = 0 )
 {
     if( factor < 0. )
     {
@@ -238,6 +365,11 @@ static void apply_optima_linesearch( Optima::Options& o, double factor, long int
     o.linesearch.reject_if_worse = rejectWorse > 0 && !g_optimaLSEscapeOff;
 #else
     (void)rejectWorse;
+#endif
+#ifdef OPTIMA_LINESEARCH_SKIP_HESSIAN   // pa_OptimaLSSkipHessian needs an Optima build with this field
+    o.linesearch.skip_hessian_at_trials = skipHessian > 0;
+#else
+    (void)skipHessian;
 #endif
     o.linesearch.trigger_when_current_error_is_greater_than_previous_error_by_factor = factor;
 }
@@ -322,7 +454,7 @@ bool SymEigFloorInPlace( std::vector<double>& a, int n, double ratio, bool* inde
 // Molality<->mole-fraction scale correction for the pH formula
 // (ipm_chemical2.cpp's lnFmol = log(1000/MMC)), hardcoded for the common
 // single/dominant-water-solvent case (MMC = water's molar mass)
-const double kLnFmol = std::log(1000.0 / 18.01528);
+const double kLnFmol = std::log(1000.0 / GEMS3K_H2O_MOLAR_MASS);
 
 // The system size Optima's default boxes are scaled by (species upper bounds with no DUL,
 // the solvent-reseed ceiling, the control-condition titrant bound). With rescaling
@@ -425,6 +557,131 @@ void TMultiBase::SetControlCondition_Eh( double Eh_target, double tolerance )
     optima_control_conditions.push_back( c );
 }
 
+/// The gas species O2 (in a gas or fluid phase, formula O2 and nothing else), or -1.
+/// useLimits = false: a species switched off by its upper limit also counts (the limits may still be from the previous call).
+static long int O2GasSpecies( const MULTI& pm, long int xO, bool useLimits = true )
+{
+    for( long int k = 0, j0 = 0; k < pm.FI; j0 += pm.L1[k], k++ )
+    {
+        if( !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_FLUID ) ) continue;
+        for( long int j = j0; j < j0 + pm.L1[k]; j++ )
+        {
+            if( useLimits && pm.DUL && pm.DUL[j] <= 0. ) continue;   // switched off
+            bool only = pm.A[ xO + j*pm.N ] == 2.;
+            for( long int i = 0; i < pm.N && only; i++ ) if( i != xO && pm.A[ i + j*pm.N ] != 0. ) only = false;
+            if( only ) return j;
+        }
+    }
+    return -1;
+}
+
+bool TMultiBase::SetControlCondition_logO2( double logO2_target, double tolerance )
+{
+    if( node1 == nullptr )
+        Error( "E93IPM: Optima control condition: ", "SetControlCondition_logO2() requires an initialized TNode (call after GEM_init())" );
+    const long int xO = node1->IC_name_to_xCH( "O" );
+    if( xO < 0 ) return false;
+    const long int jO2 = O2GasSpecies( pm, xO );
+    if( jO2 < 0 ) return false;
+    optima_control_conditions.erase(
+        std::remove_if( optima_control_conditions.begin(), optima_control_conditions.end(),
+                         [](const EqControlCondition& c){ return c.name == "logO2"; } ),
+        optima_control_conditions.end() );
+    EqControlCondition c;
+    c.name = "logO2";
+    c.target = logO2_target;
+    c.tolerance = tolerance;
+    c.stoich = { { xO, 2.0 } };   // titrant O2
+    c.defaultToleranceFn = [this]() { return base_param()->GAS / std::log( 10. ); };
+    // ideal gas: mu(O2)/RT = G0 + ln f, f in bar. G0 of a gas already holds ln P (ConvertGj_toUniformStandardState),
+    // so that term is taken out: the target is the O2 fugacity in bar, not the mole fraction.
+    bool gasPhase = false;
+    for( long int k = 0, j0 = 0; k < pm.FI; j0 += pm.L1[k], k++ )
+        if( jO2 >= j0 && jO2 < j0 + pm.L1[k] )
+        {
+            gasPhase = pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_FLUID || pm.PHC[k] == PH_PLASMA;
+            break;
+        }
+    auto lnP = [this, gasPhase]() { return gasPhase && pm.P > 0. ? std::log( pm.P ) : 0.; };
+    c.fixedGradientFn = [this, jO2, lnP]( double target ) { return pm.G0[jO2] - lnP() + target * std::log( 10. ); };
+    c.achievedValueFn = [this, jO2, lnP]( double achievedMuj ) { return ( achievedMuj - pm.G0[jO2] + lnP() ) / std::log( 10. ); };
+    c.needsAqueousPhase = false;
+    optima_control_conditions.push_back( c );
+    return true;
+}
+
+/// The parts of NoWaterRedoxFree() that do not depend on the inputs of a call: the setting is on, there is no aqueous
+/// phase, and the system has an O2 gas species (switched on or not: its limits may still be from the previous call).
+bool TMultiBase::NoWaterO2Possible() const
+{
+    if( base_param()->NoWaterLogO2 == 0. ) return false;
+    for( long int k = 0; k < pm.FI; k++ ) if( pm.PHC[k] == PH_AQUEL ) return false;
+    if( node1 == nullptr ) return false;
+    const long int xO = node1->IC_name_to_xCH( "O" );
+    return xO >= 0 && O2GasSpecies( pm, xO, false ) >= 0;
+}
+
+bool TMultiBase::NoWaterRedoxFree()
+{
+    if( base_param()->NoWaterLogO2 == 0. ) return false;
+    for( long int k = 0; k < pm.FI; k++ ) if( pm.PHC[k] == PH_AQUEL ) return false;
+    if( node1 == nullptr ) return false;
+    const long int xO = node1->IC_name_to_xCH( "O" );
+    const long int jO2 = xO < 0 ? -1 : O2GasSpecies( pm, xO );
+    if( jO2 < 0 ) return false;
+    // O2 alone in its gas phase has the fugacity of the whole gas (mole fraction 1): a small fixed value can only be met with
+    // the gas gone, and then nothing needs it
+    {
+        long int k = 0, j0 = 0;
+        while( k < pm.FI && j0 + pm.L1[k] <= jO2 ) { j0 += pm.L1[k]; k++; }
+        long int enabledOthers = 0;   // switched-off companions do not make a mixture
+        for( long int j = j0; k < pm.FI && j < j0 + pm.L1[k]; j++ )
+            if( j != jO2 && !( pm.DUL && pm.DUL[j] <= 0. ) ) enabledOthers++;
+        if( k >= pm.FI || enabledOthers == 0 )
+        {
+            native_trace_decide( "nowater-redoxfree free=0 why=o2alone" );
+            return false;
+        }
+    }
+    const RedoxFreeCheck rf = CheckRedoxFree( true );
+    // O2 must be the only species that can take or give electrons; another one (H2, CO, a metal) fixes the level with it
+    long int other = -1;
+    if( rf.free )
+        for( long int j = 0; j < pm.L && other < 0; j++ )
+            if( j != jO2 && !( pm.DUL[j] <= 0. ) && RedoxShift( rf, j ) != 0. )   // a disabled species cannot carry electrons; NaN (an unknown valence) counts
+                other = j;
+    const bool undetermined = rf.free && other < 0;
+    if( rf.checked )
+        native_trace_decide( "nowater-redoxfree free=%d excess=%.3e rel=%.3e other=%s", (int)undetermined, rf.excess, rf.rel,
+                             other < 0 ? "-" : char_array_to_string( pm.SM[other], MAXDCNAME ).c_str() );
+    return undetermined;
+}
+
+bool TMultiBase::NoWaterNativeHandOff( long int& NumIterFIA, long int& NumIterIPM, double& seconds )
+{
+    if( !optima_control_conditions.empty() || !NoWaterRedoxFree() ) return false;
+    const long int savedPNP = pm.pNP;
+    long int fia = 0, ipm = 0;
+    bool ok = false;
+    g_noWaterHandOff = true;
+    try
+    {
+        seconds += CalculateEquilibriumStateOptima( fia, ipm, false, /* runKinetics */ false );
+        ok = !( pm.MK || pm.PZ );
+    }
+    catch( TError& ) { g_noWaterHandOff = false; pm.pNP = savedPNP; NumIterFIA += fia; NumIterIPM += ipm; throw; }
+    g_noWaterHandOff = false;
+    pm.pNP = savedPNP;
+    native_trace_decide( "nowater-handoff ok=%d fia=%ld ipm=%ld logO2=%g", ok ? 1 : 0, (long)fia, (long)ipm, base_param()->NoWaterLogO2 );
+    ipm_logger->log( first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "nowater-o2" ) ? spdlog::level::info : spdlog::level::debug,
+                     "No aqueous phase and nothing fixes the redox level: solved with the O2 fugacity at 10^{} bar (Optima path)",
+                     base_param()->NoWaterLogO2 );
+    NumIterFIA += fia; NumIterIPM += ipm;
+    // true = this call is handled here, also when the Optima leg failed (pm.MK or pm.PZ set): native has no fixed
+    // redox level in this system, so it does not retry, and the failure is reported as it is
+    return true;
+}
+
 void TMultiBase::ClearControlConditions()
 {
     optima_control_conditions.clear();
@@ -458,7 +715,7 @@ bool TMultiBase::HasAqueousPhase() const
 /// Lists the valences each element has across the allowed species (O -2, H +1; species of H and O only are
 /// left out, since H2 and O2 are what carry the redox level). The bulk is redox-free if some choice of one
 /// listed valence per element leaves it with no electrons to spare: then nothing but traces sets the redox level.
-TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree() const
+TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree( bool noWater ) const
 {
     RedoxFreeCheck r;
     const long int N = pm.N, L = pm.L;
@@ -469,13 +726,15 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree() const
         else if( pm.ICC[i] == IC_HYDROGEN && iH < 0 ) iH = i;
         else if( pm.ICC[i] == IC_CHARGE && iZ < 0 ) iZ = i;
     }
-    if( iO < 0 || iH < 0 || iZ < 0 || !HasAqueousPhase() )
+    // noWater (pa_NoWaterLogO2): a system without an aqueous phase; a missing H or charge row counts as zero
+    if( noWater ? ( iO < 0 || HasAqueousPhase() ) : ( iO < 0 || iH < 0 || iZ < 0 || !HasAqueousPhase() ) )
         return r;
+    auto bAt = [&]( long int i ) { return i >= 0 ? pm.B[i] : 0.; };
     r.checked = true;
     auto a = [&]( long int j, long int i ) { return pm.A[ i + j*N ]; };
     auto isOther = [&]( long int i ) { return i != iO && i != iH && i != iZ; };
     // the valences of a species add up to its charge: sum_e v_e a_e - 2 nO + nH = z
-    auto rest = [&]( long int j ) { return a( j, iZ ) + 2. * a( j, iO ) - a( j, iH ); };
+    auto rest = [&]( long int j ) { return ( iZ >= 0 ? a( j, iZ ) : 0. ) + 2. * a( j, iO ) - ( iH >= 0 ? a( j, iH ) : 0. ); };
     auto addVal = []( std::vector<double>& vs, double v ) {
         for( double w : vs ) if( std::fabs( w - v ) < 1e-6 ) return;
         vs.push_back( v );
@@ -531,7 +790,7 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree() const
 
     // Search one valence per element with zero excess, largest amounts first, pruned by the reachable range.
     std::vector<long int> els;
-    double scale = 2. * std::fabs( pm.B[iO] ) + std::fabs( pm.B[iH] ) + std::fabs( pm.B[iZ] );
+    double scale = 2. * std::fabs( pm.B[iO] ) + std::fabs( bAt( iH ) ) + std::fabs( bAt( iZ ) );
     r.consistent = true;
     r.determined = true;
     for( long int i = 0; i < N; i++ )
@@ -576,7 +835,16 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree() const
         }
         return false;
     };
-    r.free = search( 0, -2. * pm.B[iO] + pm.B[iH] - pm.B[iZ] );
+    r.free = search( 0, -2. * pm.B[iO] + bAt( iH ) - bAt( iZ ) );
+    // noWater: every element in one valence and the electron balance closed to input rounding (1e-6 of the scale);
+    // the O2 target then takes up the small rest
+    if( noWater && !r.free && r.consistent && r.determined )
+    {
+        double e = -2. * pm.B[iO] + bAt( iH ) - bAt( iZ );
+        for( long int i : els ) { cur[(size_t)i] = val[(size_t)i][0]; e += val[(size_t)i][0] * pm.B[i]; }
+        best = std::fabs( e ); bestE = e;
+        r.free = std::fabs( e ) <= 1e-6 * std::max( scale, 1e-300 );
+    }
     if( r.free ) r.valence = cur;
     if( visits > kMaxVisits ) r.determined = false;
     r.excess = best < 1e300 ? bestE : 0.;
@@ -622,98 +890,228 @@ double TMultiBase::RedoxShift( const RedoxFreeCheck& rf, long int j ) const
     return e;
 }
 
-/// pa_OptimaTwinLabel: for two present copies of one solid solution that are the same in every input (end-members
-/// in the same order, standard energies, bounds, model code and parameters), puts each composition into the copy
-/// whose major end-members (class M) it holds most of. Only amounts move, so G does not change.
-long int TMultiBase::OptimaTwinLabel()
-{
-    if( base_param()->OptimaTwinLabel <= 0 || pm.FIs < 2 || !pm.X || !pm.Y || !pm.DCC )
-        return 0;
-    const std::vector<char> twin = PhaseHessianTwins();
-    if( twin.size() != (size_t)pm.FIs )
-        return 0;
-    const long int N = pm.N, FIs = pm.FIs;
-    // first species and first index of each phase's parameter blocks, as CalculateActivityCoefficients() counts them
-    std::vector<long int> st( (size_t)FIs + 1, 0 ), ip( (size_t)FIs, 0 ), jp( (size_t)FIs, 0 ), jd( (size_t)FIs, 0 );
-    long int ipe = 0, jpe = 0, jde = 0;
-    for( long int k = 0; k < FIs; k++ )
-    {
-        st[(size_t)k+1] = st[(size_t)k] + pm.L1[k];
-        ip[(size_t)k] = ipe; jp[(size_t)k] = jpe; jd[(size_t)k] = jde;
-        if( pm.L1[k] == 1 && !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID ) )
-            continue;
-        ipe += pm.LsMod[k*3]*pm.LsMod[k*3+1];
-        jpe += pm.LsMod[k*3]*pm.LsMod[k*3+2];
-        jde += pm.LsMdc[k*3]*pm.L1[k];
-    }
-    auto isMajor = [&]( long int j ) { return pm.DCC[j] == DC_SOL_MAJOR || pm.DCC[j] == DC_SOL_MAJDEP; };
-    auto same = []( double x, double y ) { return std::fabs( x - y ) <= 1e-12 * ( 1. + std::fabs( x ) ); };
-    // present: above 1e-9 of the system total, as in WarmTwinSplitCheck() and WarnCollapsedTwins()
-    double sysTot = 0.;
-    for( long int j = 0; j < pm.L; j++ ) sysTot += std::max( pm.X[j], 0. );
-    const double presentMin = 1e-9 * sysTot;
-    long int nSwap = 0;
-    std::vector<char> used( (size_t)FIs, 0 );
-    for( long int a = 0; a < FIs; a++ )
-        for( long int b = a+1; b < FIs; b++ )
-        {
-            const long int n = pm.L1[a];
-            if( !twin[(size_t)a] || !twin[(size_t)b] || used[(size_t)a] || used[(size_t)b] || n != pm.L1[b] || n < 2
-                || st[(size_t)b+1] > pm.L || pm.PHC[a] != pm.PHC[b] )
-                continue;
-            const long int ja = st[(size_t)a], jb = st[(size_t)b];
-            bool ok = std::memcmp( pm.sMod[a], pm.sMod[b], sizeof( pm.sMod[a] ) ) == 0;
-            for( int q = 0; q < 3 && ok; q++ )
-                ok = pm.LsMod[a*3+q] == pm.LsMod[b*3+q] && pm.LsMdc[a*3+q] == pm.LsMdc[b*3+q];
-            for( long int i = 0; i < n && ok; i++ )
-            {
-                for( long int r = 0; r < N && ok; r++ ) ok = pm.A[ r + (ja+i)*N ] == pm.A[ r + (jb+i)*N ];
-                ok = ok && same( pm.G0[ja+i], pm.G0[jb+i] ) && same( pm.DUL[ja+i], pm.DUL[jb+i] ) && same( pm.DLL[ja+i], pm.DLL[jb+i] );
-            }
-            const long int nIP = pm.LsMod[a*3]*pm.LsMod[a*3+1], nPM = pm.LsMod[a*3]*pm.LsMod[a*3+2], nDM = pm.LsMdc[a*3]*n;
-            for( long int q = 0; q < nIP && ok; q++ ) ok = pm.IPx[ip[(size_t)a]+q] == pm.IPx[ip[(size_t)b]+q];
-            for( long int q = 0; q < nPM && ok; q++ ) ok = same( pm.PMc[jp[(size_t)a]+q], pm.PMc[jp[(size_t)b]+q] );
-            for( long int q = 0; q < nDM && ok; q++ ) ok = same( pm.DMc[jd[(size_t)a]+q], pm.DMc[jd[(size_t)b]+q] );
-            if( !ok )
-                continue;
-            // a copy parked at its floor is absent; its amounts must not move into the present copy
-            if( PhaseFloorParked( a ) || PhaseFloorParked( b ) )
-                continue;
-            double ta = 0., tb = 0.;
-            for( long int i = 0; i < n; i++ ) { ta += std::max( pm.X[ja+i], 0. ); tb += std::max( pm.X[jb+i], 0. ); }
-            if( !( ta > presentMin && tb > presentMin ) )
-                continue;
-            used[(size_t)a] = used[(size_t)b] = 1;
-            // share of each copy's major end-members, kept as is and swapped
-            double keep = 0., swap = 0.;
-            for( long int i = 0; i < n; i++ )
-            {
-                const double xa = std::max( pm.X[ja+i], 0. ) / ta, xb = std::max( pm.X[jb+i], 0. ) / tb;
-                if( isMajor( ja+i ) ) { keep += xa; swap += xb; }
-                if( isMajor( jb+i ) ) { keep += xb; swap += xa; }
-            }
-            const bool doSwap = swap > keep + 1e-9;
-            native_trace_decide( "twinlabel a=%ld b=%ld keep=%.6g swap=%.6g swapped=%d", (long)a, (long)b, keep, swap, doSwap ? 1 : 0 );
-            if( !doSwap )
-                continue;
-            for( long int i = 0; i < n; i++ )
-            {
-                const long int j1 = ja+i, j2 = jb+i;
-                for( double* v : { pm.X, pm.Y, pm.XY, pm.lnGam, pm.lnGmo, pm.Gamma, pm.Wx, pm.F, pm.Fx, pm.F0, pm.Y_la, pm.Y_w } )
-                    if( v ) std::swap( v[j1], v[j2] );
-            }
-            for( double* v : { pm.XF, pm.YF, pm.XFA, pm.YFA, pm.XFs, pm.Falps, pm.Falp, pm.FVOL, pm.FWGT } )
-                if( v ) std::swap( v[a], v[b] );
-            nSwap++;
-            ipm_logger->debug( "Optima: two copies of one solid solution swapped their amounts to match their major end-members ({} and {})",
-                               char_array_to_string( pm.SF[a]+MAXSYMB, MAXPHNAME ), char_array_to_string( pm.SF[b]+MAXSYMB, MAXPHNAME ) );
-        }
-    if( nSwap > 0 )
-        RefreshFromAmounts();
-    return nSwap;
+/// Starts the per-run record of the curvature floor: which phases are twins, none fired yet.
+// The aqueous potentials are F_j = G_j + lnGam_j + ln X_j - ln X_w for a solute and
+// F_w = G_w + ln a(H2O) for the solvent (Pitzer has no asymmetry term). The model gives
+// d lnGam / d m; the molality is m_b = 1000 X_b / (M_w X_w), so
+// d m_b / d X_i = delta_bi 1000 / (M_w X_w) - delta_iw m_b / X_w.
+// Use of the exact aqueous columns in one Optima call (pa_OptimaExactActivity), for its DECIDE record
+namespace {
+struct ExactActivityCount { long int mode = 0, hessians = 0, exact = 0, secant = 0, fd = 0, fdmix = 0, ideal = 0, sssec = 0; std::map<std::string, long int> fdPhases; };
+thread_local ExactActivityCount g_exactActivity;
 }
 
-/// Starts the per-run record of the curvature floor: which phases are twins, none fired yet.
+bool TMultiBase::AqueousExactColumnsApply( long int& jb, long int& je )
+{
+    if( !pm.LO || pm.FIs < 1 || pm.PHC[0] != PH_AQUEL || !phSolMod || !phSolMod[0] )
+        return false;
+    // The aqueous models that have exact derivatives: Pitzer, SIT, and the Helgeson and Davies Debye-Hueckel models
+    const char aqModel = pm.sMod[0][SPHAS_TYP];
+    if( ( aqModel != SM_AQPITZ && aqModel != SM_AQSIT && aqModel != SM_AQDHH && aqModel != SM_AQDAV )
+        || pm.sMod[0][SGM_MODE] != SM_STNGAM )
+        return false;
+    if( !optima_disable_smoothing )
+        return false;
+    for( long int k = 1; k < pm.FI; k++ )
+        if( pm.PHC[k] == PH_SORPTION || pm.PHC[k] == PH_POLYEL )
+            return false;
+    jb = 0;
+    je = pm.L1[0];
+    const long int n = je - jb, w = pm.LO - jb;
+    if( n < 2 || w != n - 1 )
+        return false;
+    // The model ran in the last activity call: the same test as CalculateActivityCoefficients()
+    double sumX = 0.;
+    for( long int j = jb; j < je; j++ )
+        sumX += pm.X[j];
+    if( !( sumX > pm.DSM && pm.X[pm.LO] > pm.XwMinM && pm.IC > base_param()->ICmin ) )
+        return false;
+    // The potentials were computed: the same test as PrimalChemicalPotentials()
+    if( pm.XF[0] <= pm.DSM || pm.XFA[0] < pm.XwMinM )
+        return false;
+    // Above 100 molal ionic strength the activity model is far outside its range and its exact slopes can pull
+    // Optima into an unphysical brine: the finite differences stay there. GEMS3K_AD_ICMAX overrides the limit (tests).
+    static const double kIcMax = []{ const char* e = std::getenv( "GEMS3K_AD_ICMAX" ); return e ? std::atof( e ) : 100.; }();
+    if( pm.IC > kIcMax )
+        return false;
+    for( long int j = jb; j < je; j++ )
+    {
+        if( j == pm.LO )
+        {
+            if( pm.DCC[j] != DC_AQ_SOLVENT || pm.DCCW[j] != DC_ASYM_CARRIER )
+                return false;
+        }
+        else if( ( pm.DCC[j] != DC_AQ_SPECIES && pm.DCC[j] != DC_AQ_PROTON ) || pm.DCCW[j] != DC_ASYM_SPECIES )
+            return false;
+    }
+    return true;
+}
+
+bool TMultiBase::AqueousExactColumns( const std::vector<long int>& cols, std::vector<double>& B,
+                                      long int& jb, long int& je )
+{
+    if( !AqueousExactColumnsApply( jb, je ) )
+        return false;
+    const long int n = je - jb, w = pm.LO - jb, nc = (long int)cols.size();
+    const double Xw = pm.X[pm.LO];
+    const double factor = 1000. / ( pm.MM[pm.LO] * Xw );
+    // One direction in molality space per column: a solute changes its own molality,
+    // the solvent dilutes all of them
+    std::vector<double> D( (size_t)( nc*n ), 0. ), G;
+    for( long int c = 0; c < nc; c++ )
+    {
+        const long int ci = cols[(size_t)c] - jb;
+        if( ci < 0 || ci >= n )
+            return false;
+        if( ci != w )
+            D[(size_t)( c*n + ci )] = factor;
+        else
+            for( long int b = 0; b < n; b++ )
+                if( b != w )
+                    D[(size_t)( c*n + b )] = -pm.Y_m[jb+b] / Xw;
+    }
+    if( phSolMod[0]->MolalityDirectionalDerivatives( D, nc, G ) != 0 || (long int)G.size() != n*nc )
+        return false;
+    // Every aqueous model except Pitzer adds the non-log term 1 - x_w to the solute potentials and
+    // t + 1 - 1/(1 - t) to the solvent's (PrimalChemicalPotentials())
+    const bool asym = AqNonLogTerm( 0 );
+    const double XFt = pm.XF[0], xw = pm.XFA[0] / XFt;
+
+    const double thr = std::min( pm.DcMinM, pm.lowPosNum );
+    B.assign( (size_t)( n*nc ), 0. );
+    for( long int r = 0; r < n; r++ )
+    {
+        const long int j = jb + r;
+        if( pm.X[j] < thr )
+            continue;   // F[j] is not computed for this species: its row stays zero
+        for( long int c = 0; c < nc; c++ )
+        {
+            const long int ci = cols[(size_t)c] - jb;
+            double d = G[(size_t)( r*nc + c )];
+            if( r != w )
+            {
+                if( ci == r ) d += 1. / pm.X[j];
+                if( ci == w ) d -= 1. / Xw;
+            }
+            if( asym )
+            {   // slope of the non-log term t = 1 - x_w: dx_w/dX_i = (delta_iw - x_w) / XF
+                const double dxw = ( ( ci == w ? 1. : 0. ) - xw ) / XFt;
+                d += ( r != w ) ? -dxw : ( -1. + 1. / ( xw * xw ) ) * dxw;
+            }
+            if( !std::isfinite( d ) ) return false;   // a slope that is not finite: the finite differences are used instead
+            B[(size_t)( r*nc + c )] = d;
+        }
+    }
+    return true;
+}
+
+// The secant of F_j over a step h of solute i: the model part (lnGamma(m + h dm/dX_i) - lnGamma(m)) / h, plus
+// ln(1 + h/X_i)/h on the diagonal for the ln X_i term (the caller adds pa_OptimaFloorCurvature's correction).
+bool TMultiBase::AqueousSecantColumns( const std::vector<long int>& cols, const std::vector<double>& h,
+                                       std::vector<double>& B, long int& jb, long int& je )
+{
+    if( !AqueousExactColumnsApply( jb, je ) || h.size() != cols.size() )
+        return false;
+    const long int n = je - jb, w = pm.LO - jb, nc = (long int)cols.size();
+    const double factor = 1000. / ( pm.MM[pm.LO] * pm.X[pm.LO] );
+    std::vector<double> D( (size_t)( nc*n ), 0. ), G;
+    for( long int c = 0; c < nc; c++ )
+    {
+        const long int ci = cols[(size_t)c] - jb;
+        if( ci < 0 || ci >= n || ci == w )
+            return false;
+        D[(size_t)( c*n + ci )] = factor;
+    }
+    if( phSolMod[0]->MolalitySecants( D, h, nc, G ) != 0 || (long int)G.size() != n*nc )
+        return false;
+    // the non-log term of the models other than Pitzer, over the same step (see AqueousExactColumns())
+    const bool asym = AqNonLogTerm( 0 );
+    const double XFt = pm.XF[0], xw0 = pm.XFA[0] / XFt;
+    auto tW = []( double x ) { return ( 1. - x ) + 1. - 1. / x; };
+    const double thr = std::min( pm.DcMinM, pm.lowPosNum );
+    B.assign( (size_t)( n*nc ), 0. );
+    for( long int r = 0; r < n; r++ )
+    {
+        const long int j = jb + r;
+        if( pm.X[j] < thr )
+            continue;
+        for( long int c = 0; c < nc; c++ )
+        {
+            double d = G[(size_t)( r*nc + c )];
+            if( asym )
+            {   // a solute step: x_w = X_w / (XF + h)
+                const double hc = h[(size_t)c], xw1 = pm.XFA[0] / ( XFt + hc );
+                d += ( r != w ) ? ( xw0 - xw1 ) / hc : ( tW( xw1 ) - tW( xw0 ) ) / hc;
+            }
+            if( cols[(size_t)c] == j )
+                d += std::log1p( h[(size_t)c] / pm.X[j] ) / h[(size_t)c];
+            if( !std::isfinite( d ) ) return false;   // a slope that is not finite: the finite differences are used instead
+            B[(size_t)( r*nc + c )] = d;
+        }
+    }
+    return true;
+}
+
+// A solid or liquid solution whose model gives exact derivatives in mole-fraction space; sets its species range [jb, je)
+bool TMultiBase::SolutionExactColumnsApply( long int k, long int& jb, long int& je )
+{
+    if( k < 0 || k >= pm.FIs || !phSolMod || !phSolMod[k] || !optima_disable_smoothing )
+        return false;
+    const char ph = pm.PHC[k];
+    if( ph != PH_SINCOND && ph != PH_SINDIS && ph != PH_LIQUID && ph != PH_SIMELT && ph != PH_HCARBL )
+        return false;
+    const char typ = pm.sMod[k][SPHAS_TYP];
+    if( ( typ != SM_IDEAL && typ != SM_REDKIS && typ != SM_GUGGENM && typ != SM_REGULAR && typ != SM_VANLAAR && typ != SM_BERMAN )
+        || pm.sMod[k][SGM_MODE] != SM_STNGAM )
+        return false;
+    jb = 0;
+    for( long int kk = 0; kk < k; kk++ )
+        jb += pm.L1[kk];
+    je = jb + pm.L1[k];
+    if( pm.L1[k] < 2 || je > pm.L )
+        return false;
+    // The model and the potentials were computed for this phase (CalculateActivityCoefficients(), PrimalChemicalPotentials())
+    if( !( pm.XF[k] > pm.DSM ) )
+        return false;
+    for( long int j = jb; j < je; j++ )
+        if( pm.DCCW[j] != DC_SYMMETRIC )
+            return false;
+    return true;
+}
+
+// Columns of F over the amounts of a solution phase: F_j = G_j + ln X_j - ln X_F + lnGamma_j(x), x = X / X_F.
+// dF_j/dX_i = delta_ij / X_j - 1 / X_F + sum_l dlnGamma_j/dx_l (delta_li - x_l) / X_F.
+bool TMultiBase::SolutionExactColumns( long int k, const std::vector<long int>& cols, std::vector<double>& B,
+                                       long int& jb, long int& je )
+{
+    if( !SolutionExactColumnsApply( k, jb, je ) )
+        return false;
+    const long int n = je - jb, nc = (long int)cols.size();
+    const double XF = pm.XF[k];
+    std::vector<double> D( (size_t)( nc*n ), 0. ), G;
+    for( long int c = 0; c < nc; c++ )
+    {
+        const long int ci = cols[(size_t)c] - jb;
+        if( ci < 0 || ci >= n )
+            return false;
+        for( long int l = 0; l < n; l++ )
+            D[(size_t)( c*n + l )] = ( ( l == ci ? 1. : 0. ) - pm.X[jb+l] / XF ) / XF;
+    }
+    if( phSolMod[k]->MoleFractionDirectionalDerivatives( D, nc, G ) != 0 || (long int)G.size() != n*nc )
+        return false;
+    const double thr = std::min( pm.DcMinM, pm.lowPosNum );
+    B.assign( (size_t)( n*nc ), 0. );
+    for( long int r = 0; r < n; r++ )
+    {
+        const long int j = jb + r;
+        if( pm.X[j] < thr )
+            continue;   // F[j] is not computed for this species: its row stays zero
+        for( long int c = 0; c < nc; c++ )
+            B[(size_t)( r*nc + c )] = G[(size_t)( r*nc + c )] + ( cols[(size_t)c] == j ? 1. / pm.X[j] : 0. ) - 1. / XF;
+    }
+    return true;
+}
+
 void TMultiBase::PhaseHessianBegin()
 {
     phfTwin = ( base_param()->PhaseHessianFloor > 0. ) ? PhaseHessianTwins()
@@ -1017,7 +1415,7 @@ bool TMultiBase::DetectPhaseCollapseAndReseed( const double* x,
 // pa_OptimaFinish: with the phase set fixed the problem is smooth, and an exchange Optima can
 // cycle on (a pure compound against a solution end-member of the same composition, e.g.
 // CaO(s) <-> CaO(l)) is one equation. Equality-constrained Newton on the species amounts of
-// the present phases (pure phases linear, solution phases through a finite-difference Hessian
+// the present phases (pure phases linear, solution phases through the activity model's exact Hessian, or finite differences
 // of pm.F, scaled by the amount so trace and major end-members weigh alike) with the element
 // multipliers as the dual, Levenberg-Marquardt damping, fraction-to-boundary and an Armijo
 // line search on G. Set changes are rare and tabu'd: a pure phase whose amount reaches zero
@@ -1131,6 +1529,7 @@ bool TMultiBase::PotentialSpaceFinish( double dcFloor, const std::vector<double>
     // pa_OptimaFinishStall: the lowest reduced gradient so far, the step it was reached at, and G at that step.
     const long int kStall = base_param()->OptimaFinishStall;
     double bestRed = 1e300, stallG = 0., stepMin = 0., stepMax = 0.; long int bestRedIt = 0, bestRedChanges = 0, stallSkips = 0;
+    long int nExactCols = 0, nFdCols = 0;   // Hessian columns from exact derivatives and from finite differences
     for( ; it < kMaxIt; it++ )
     {
         std::vector<long int> fr;
@@ -1151,17 +1550,49 @@ bool TMultiBase::PotentialSpaceFinish( double dcFloor, const std::vector<double>
         if( M > kMaxSize ) { why = "size"; break; }
         massResid( n, r );
 
-        // Hessian of the free species, finite differences of pm.F inside each phase that has >= 2 species
+        // Hessian of the free species inside each phase that has >= 2 species: the activity model's exact
+        // derivatives (pa_OptimaExactActivity > 0), else finite differences of pm.F
         std::vector<double> Hm( (size_t)nf * (size_t)nf, 0. );
         {
             std::vector<long int> pos( (size_t)L, -1 );
             for( long int a = 0; a < nf; a++ ) pos[(size_t)fr[(size_t)a]] = a;
+            std::vector<char> exactCol( (size_t)nf, 0 );
+            if( base_param()->OptimaExactActivity > 0 )
+            {
+                evalF( n, F );   // the exact columns are taken at the base point
+                for( long int k = 0; k < pm.FIs; k++ )
+                {
+                    if( pm.L1[k] < 2 ) continue;
+                    std::vector<long int> cols;
+                    for( long int j = phStart[(size_t)k]; j < phStart[(size_t)k+1]; j++ )
+                        if( pos[(size_t)j] >= 0 && j < pm.Ls ) cols.push_back( j );
+                    if( cols.empty() ) continue;
+                    std::vector<double> B; long int jb = 0, je = 0;
+                    const bool aq = k == 0 && ( pm.PHC[0] == PH_AQUEL );
+                    const bool ok = aq ? AqueousExactColumns( cols, B, jb, je ) : SolutionExactColumns( k, cols, B, jb, je );
+                    if( !ok ) continue;
+                    const long int nc = (long int)cols.size();
+                    for( long int c = 0; c < nc; c++ )
+                    {
+                        const long int a = pos[(size_t)cols[(size_t)c]];
+                        exactCol[(size_t)a] = 1;
+                        for( long int jr = jb; jr < je; jr++ )
+                        {
+                            const long int b = pos[(size_t)jr];
+                            if( b >= 0 ) Hm[(size_t)b*(size_t)nf + (size_t)a] = B[(size_t)( ( jr - jb )*nc + c )];
+                        }
+                    }
+                    nExactCols += nc;
+                }
+            }
             for( long int a = 0; a < nf; a++ )
             {
                 const long int j = fr[(size_t)a];
                 if( j >= pm.Ls ) continue;                 // pure phase: mu independent of its amount
+                if( exactCol[(size_t)a] ) continue;
                 const long int k = phOf[(size_t)j];
                 if( pm.L1[k] < 2 ) continue;
+                nFdCols++;
                 std::vector<double> np( n );
                 const double h = 1e-6 * n[(size_t)j];
                 np[(size_t)j] += h;
@@ -1545,6 +1976,7 @@ bool TMultiBase::PotentialSpaceFinish( double dcFloor, const std::vector<double>
             }
         }
     }
+    native_trace_decide( "finish-hessian exact=%ld fd=%ld", nExactCols, nFdCols );
     native_trace_decide( "finish ok=%d why=%s it=%ld changes=%ld entered=%ld left=%ld G0=%.12g G1=%.12g%s",
                          converged ? 1 : 0, why.c_str(), (long)it, (long)changes, (long)entered, (long)left, G0, G,
                          stallSkips ? ( " stallskips=" + std::to_string( stallSkips ) ).c_str() : "" );
@@ -1908,7 +2340,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
     options.convergence.tolerance = pa_p->OptimaTol;
     options.jumpahead = pa_p->OptimaJumpAhead > 0;   // pa_OptimaJumpAhead
     apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
-                             pa_p->OptimaLSRejectWorse );
+                             pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
     apply_optima_lu( options, pa_p->OptimaPartialPivLU );
 
         // ---- Stall / wall-clock guard for the pre-solve ----
@@ -1940,7 +2372,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
         }
     };
     auto preWatch = std::make_shared<PreStallWatch>();
-    preWatch->window     = pa_p->OptimaStallWindow;
+    preWatch->window = optima_stall_window( pa_p, pm.pNP != 0 );
     preWatch->maxSeconds = pa_p->OptimaMaxSeconds;
     preWatch->started    = g_optimaCallStart;
     preWatch->reset();
@@ -2069,6 +2501,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
                       Optima::ObjectiveOptions opts )
         {
             gems3k_timing::Scope timingObj( gems3k_timing::Obj );
+            ConcLeanScope lean;   // the objective needs only the activity coefficients
             for( long int j = 0; j < L; j++ )
                 pm.X[j] = act[(size_t)j] ? x[ jToNx[(size_t)j] ] : xlo[(size_t)j];
             TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
@@ -2093,7 +2526,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
 
             if( opts.eval.fxx )
             {
-                res.fxx.setZero();
+                // Optima's solver clears res.fxx before each call, so it is not cleared here.
                 res.diagfxx = false;
                 // Per-multicomponent-phase ideal-mixing curvature, gathered into the reduced
                 // slots; same expressions as the full path's.
@@ -2530,7 +2963,51 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                                     bool runKinetics )
 {
     gems3k_timing::Scope timing( gems3k_timing::OptimaCall );
+    gems3k_clear_tpd_memo_outside_gem_run();
     g_optimaCallStart = std::chrono::steady_clock::now();
+    // pa_OptimaExactActivity: one DECIDE per call with the number of exact and secant columns used
+    struct ExactActivityGuard {
+        ExactActivityGuard() { g_exactActivity = ExactActivityCount(); }
+        ~ExactActivityGuard() {
+            if( g_exactActivity.hessians > 0 || g_exactActivity.fd > 0 )
+            {
+                // the solution phases whose Hessian columns still come from finite differences (name:columns)
+                std::string fdph;
+                for( const auto& e : g_exactActivity.fdPhases )
+                {
+                    std::string nm = e.first;
+                    nm.erase( nm.find_last_not_of( ' ' ) + 1 );
+                    fdph += ( fdph.empty() ? "" : "," ) + nm + ":" + std::to_string( e.second );
+                }
+                native_trace_decide( "exactactivity mode=%ld hessians=%ld exact=%ld secant=%ld fd=%ld fdmix=%ld ideal=%ld sssec=%ld fdphases=%s", g_exactActivity.mode,
+                                     g_exactActivity.hessians, g_exactActivity.exact, g_exactActivity.secant,
+                                     g_exactActivity.fd, g_exactActivity.fdmix, g_exactActivity.ideal, g_exactActivity.sssec, fdph.empty() ? "-" : fdph.c_str() );
+                if( !fdph.empty() )
+                    ipm_logger->debug( "Optima: Hessian columns from finite differences in {}", fdph );
+            }
+        }
+    } exactActivityGuard;
+    // pa_OptimaLowRankSolve: factors on for this call; one DECIDE per call with how the Newton steps were solved
+    struct LowRankGuard {
+        bool on;
+        explicit LowRankGuard( bool o ) : on( o ) {
+            auto& lr = Optima::lowRankHessian();
+            lr.enabled = on; lr.active = false; lr.nUsed = lr.nStale = lr.nNonFinite = 0;
+            g_lowRank = LowRankCount();
+        }
+        ~LowRankGuard() {
+            auto& lr = Optima::lowRankHessian();
+            if( on && g_lowRank.hessians > 0 )
+            {
+                const double km = g_lowRank.factored ? double( g_lowRank.ksum ) / g_lowRank.factored : 0.;
+                native_trace_decide( "lowranksolve hessians=%ld factored=%ld toomany=%ld kmean=%.1f used=%ld stale=%ld nonfinite=%ld",
+                                     g_lowRank.hessians, g_lowRank.factored, g_lowRank.toomany, km, lr.nUsed, lr.nStale, lr.nNonFinite );
+                ipm_logger->debug( "Optima: low-rank Newton solve on {} of {} steps (mean rank {:.1f}, {} dense for too many columns, {} for non-finite numbers)",
+                                   lr.nUsed, lr.nUsed + lr.nStale + lr.nNonFinite, km, lr.nStale, lr.nNonFinite );
+            }
+            lr.enabled = false; lr.active = false;
+        }
+    } lowRankGuard( base_param()->OptimaLowRankSolve > 0 && !referenceMode );
     optima_dndb.clear(); optima_dndb_rows = optima_dndb_cols = 0;   // no sensitivity is left from an earlier call
     phase_floor_parked.clear();   // set again below only for an accepted answer
     optima_soft_unconverged = false;
@@ -2572,9 +3049,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
 
     double ScFact = 1.;
     const BASE_PARAM* pa_p = base_param();
-    // dcFloor, the species lower bound: pa_OptimaDcFloor if set, else pa_DHB.
-    const double dcFloor = pa_p->OptimaDcFloor > 0. ? pa_p->OptimaDcFloor
-                                                    : std::max( pa_p->DHB, 1e-300 );
+    // dcFloor, the species lower bound: pa_OptimaDcFloor if set, else pa_DHB up to a cap.
+    const double dcFloor = optima_dc_floor( pa_p );
+    if( !( pa_p->OptimaDcFloor > 0. ) && pa_p->DHB > kOptimaDcFloorFromDhbMax )
+        native_trace_decide( "dcfloorcap dhb=%.1e floor=%.1e", pa_p->DHB, dcFloor );
     // pa_OptimaDryRetry: the start for the dry-state retry. Same LP as LPFeasibilitySeed(),
     // but water counts against the total, so H and O go into liquid water first.
     auto waterFirstSeed = [this]( std::vector<double>& nOut ) -> bool
@@ -2660,6 +3138,26 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                       cc.end() );
         }
     } redoxTargetRemove{ this, redoxTargetAdded };
+    // pa_NoWaterLogO2: no aqueous phase and nothing fixes the redox level: fix the O2 fugacity for this call.
+    bool o2TargetAdded = false;
+    if( !referenceMode && optima_control_conditions.empty() && ( !g_optimaNativeHelper || g_noWaterHandOff ) && NoWaterRedoxFree() )
+    {
+        o2TargetAdded = SetControlCondition_logO2( pa_p->NoWaterLogO2 );
+        native_trace_decide( "nowater-o2 added=%d logO2=%g", o2TargetAdded ? 1 : 0, pa_p->NoWaterLogO2 );
+    }
+    struct O2TargetRemove {
+        TMultiBase* m; bool added;
+        ~O2TargetRemove()
+        {
+            if( !added ) return;
+            auto& cc = m->optima_control_conditions;
+            for( const auto& c : cc )
+                if( c.name == "logO2" )
+                    native_trace_decide( "nowater-o2_done titrant=%.3e achieved=%.4g target=%.4g met=%d",
+                                         c.titrantAmount, c.achievedValue, c.target, (int)c.targetMet );
+            cc.erase( std::remove_if( cc.begin(), cc.end(), []( const EqControlCondition& c ){ return c.name == "logO2"; } ), cc.end() );
+        }
+    } o2TargetRemove{ this, o2TargetAdded };
 
     if( pa_p->DG > 1e-5 )
     {
@@ -2809,7 +3307,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     const long int N = pm.N, L = pm.L;
                     std::vector<double> yd, nv;
                     auto aFn = [this,N]( long int i, long int j ) { return pm.A[ i + j*N ]; };
-                    long int nVert = 0, nCapped = 0;
+                    long int nVert = 0, nCapped = 0, nTied = 0;
                     if( LPGibbsDual( yd ) && TwoPhaseSimplexMinSum( N, L, aFn, pm.B, nv, pm.G0 ) && (long int)nv.size() == L )
                     {
                         long int j0 = 0;
@@ -2827,6 +3325,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                     double z = 0.;
                                     for( long int i = 0; i < N; i++ ) z += yd[(size_t)i] * pm.A[ i + j*N ];
                                     v = nPh * std::exp( -std::min( std::max( pm.G0[j] - z, 0. ), 700. ) );
+                                    // pa_OptimaColdTieSeed: a member whose price ties the vertex dual is a degenerate choice of the
+                                    // linear problem, not a major species; it starts at this fraction of its phase amount
+                                    if( pa_p->OptimaColdTieSeed > 0. && std::fabs( pm.G0[j] - z ) <= 1e-6 * ( 1. + std::fabs( pm.G0[j] ) )
+                                        && v > pa_p->OptimaColdTieSeed * nPh )
+                                    { v = pa_p->OptimaColdTieSeed * nPh; nTied++; }
                                     const double cap = PhaseInsertionCeiling( j );
                                     if( cap >= 0. && v > cap ) { v = cap; nCapped++; }
                                 }
@@ -2912,7 +3415,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                 }
                         }
                     }
-                    native_trace_decide( "coldlvl used=%d vertex=%ld capped=%ld", g_coldLvlUsed, nVert, nCapped );
+                    native_trace_decide( "coldlvl used=%d vertex=%ld capped=%ld tied=%ld", g_coldLvlUsed, nVert, nCapped, nTied );
                     ipm_logger->debug( "Optima cold start from the linear-Gibbs solution: {} vertex species, {} amounts capped", nVert, nCapped );
                 }
                 if( HasAqueousPhase() && pm.LO >= 0 && pm.LO < pm.L )
@@ -3272,6 +3775,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                       Optima::ObjectiveOptions opts )
         {
             gems3k_timing::Scope timingObj( gems3k_timing::Obj );
+            ConcLeanScope lean;   // the objective needs only the activity coefficients
             for( long int j = 0; j < L; j++ )
                 pm.X[j] = x[j];
             TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
@@ -3300,7 +3804,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             if( opts.eval.fxx )
             {
                 gems3k_timing::Scope timingFxx( gems3k_timing::ObjFxx );
-                res.fxx.setZero();
+                // Optima's solver clears res.fxx before each call, so it is not cleared here.
                 // Ideal-mixing curvature per multicomponent phase (j < pm.Ls). Single-species
                 // (pure) phases get no 1/X[j] term: their chemical potential does not depend on
                 // their own amount, so their only curvature is the log-barrier term (below).
@@ -3344,7 +3848,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     if( isAqueousLike )
                     {
                         const long int w = pm.LO;
-                        const double Xw = std::max( pm.X[w], dcFloor );
+                        double Xw = std::max( pm.X[w], dcFloor );
                         for( long int j = j0; j < j1; j++ )
                         {
                             if( j == w ) continue;
@@ -3428,6 +3932,119 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     // pa_OptimaFDHessian = 0 skips this loop; pa_OptimaFDHessianDelay
                     // suppresses it during the cheap-Hessian attempt (fdSuppress).
                     const bool skipFD = !kFDHessian || *fdSuppress;
+                    // GEMS3K_AD_ACTIVITY=1: an aqueous column comes from the activity model's exact derivatives
+                    // where the finite-difference step is relative (a small part of the amount); a species
+                    // near the floor keeps the finite-difference secant. =3: exact for every aqueous column.
+                    // =2: both are computed, the finite differences are kept and the difference goes to stderr.
+                    // =5: as 1 for the choice of columns, but the near-floor secants are only compared with the
+                    // finite differences (kept), and the difference goes to stderr. =6: as 1, and each
+                    // near-floor secant is also compared with the finite differences on the path of mode 1.
+                    // pa_OptimaExactActivity 1 -> mode 1, 2 -> mode 3; GEMS3K_AD_ACTIVITY, when set, overrides it (tests)
+                    static const int kAdEnv = []{ const char* e = std::getenv( "GEMS3K_AD_ACTIVITY" ); return e ? std::atoi( e ) : -1; }();
+                    const long int kAdField = base_param()->OptimaExactActivity;
+                    const int kAdMode = ( kAdEnv >= 0 ) ? kAdEnv : ( kAdField == 1 ? 1 : ( kAdField == 2 ? 3 : 0 ) );
+                    std::vector<double> adB;
+                    long int adJb = 0, adJe = 0;
+                    const double adThr = std::min( pm.DcMinM, pm.lowPosNum );
+                    std::vector<long int> adCols, adColOf( (size_t)L, -1 );
+                    std::vector<long int> secCols, secColOf( (size_t)L, -1 );
+                    std::vector<double> secH, secB;
+                    bool adOk = !skipFD && kAdMode > 0 && AqueousExactColumnsApply( adJb, adJe );
+                    const bool secMode = ( kAdMode == 1 || kAdMode == 5 || kAdMode == 6 );
+                    const bool useMode1 = ( kAdMode == 1 || kAdMode == 6 );
+                    double secMaxRel = 0.;
+                    if( adOk )
+                    {
+                        for( Optima::Index bk = 0; bk < opts.ibasicvars.size(); bk++ )
+                        {
+                            const long int i = (long int)opts.ibasicvars[bk];
+                            if( i >= L ) continue;   // a control-condition slot, not a species
+                            // the step the finite-difference loop below would take for this column
+                            const double hRel = std::fabs( pm.X[i] ) * 1e-7;
+                            double hCol = std::max( hRel, dcFloor * 10. );
+                            if( kFloorCurvature == 2 && i >= adJb && i < adJe )
+                                hCol = std::max( hCol, pm.XF[0] * 1e-7 );
+                            const bool relStep = hCol <= hRel * ( 1. + 1e-12 );
+                            if( i >= adJb && i < adJe && pm.X[i] >= adThr && adColOf[(size_t)i] < 0
+                                && ( !secMode || relStep ) && kAdMode != 5 )
+                            {
+                                adColOf[(size_t)i] = (long int)adCols.size();
+                                adCols.push_back( i );
+                            }
+                            // a solute near the floor: the same secant as the loop below, from the model alone
+                            else if( secMode && !relStep && i >= adJb && i < adJe && i != pm.LO
+                                     && pm.X[i] >= adThr && secColOf[(size_t)i] < 0 )
+                            {
+                                secColOf[(size_t)i] = (long int)secCols.size();
+                                secCols.push_back( i );
+                                secH.push_back( hCol );
+                            }
+                        }
+                        if( !secCols.empty() && !AqueousSecantColumns( secCols, secH, secB, adJb, adJe ) )
+                        {
+                            secCols.clear();
+                            std::fill( secColOf.begin(), secColOf.end(), -1 );
+                        }
+                        adOk = !adCols.empty() && AqueousExactColumns( adCols, adB, adJb, adJe );
+                        if( adOk || !secCols.empty() )
+                        {
+                            g_exactActivity.mode = kAdMode;
+                            g_exactActivity.hessians++;
+                            if( adOk && kAdMode != 2 ) g_exactActivity.exact += (long int)adCols.size();
+                            if( kAdMode == 1 || kAdMode == 6 ) g_exactActivity.secant += (long int)secCols.size();
+                        }
+                    }
+                    // Solid and liquid solutions with exact mole-fraction derivatives (same column rule as above)
+                    std::vector<long int> ssPhaseOf( (size_t)L, -1 ), ssColOf( (size_t)L, -1 );
+                    std::vector<std::vector<long int>> ssCols( (size_t)pm.FIs );
+                    std::vector<std::vector<double>> ssB( (size_t)pm.FIs );
+                    std::vector<long int> ssJb( (size_t)pm.FIs, 0 ), ssJe( (size_t)pm.FIs, 0 );
+                    bool ssAny = false;
+                    if( !skipFD && kAdMode > 0 && kAdMode != 5 )
+                    {
+                        std::vector<char> ssOk( (size_t)pm.FIs, 0 );
+                        for( long int k = 0, j0 = 0; k < pm.FIs; j0 += pm.L1[k], k++ )
+                        {
+                            long int jb = 0, je = 0;
+                            ssOk[(size_t)k] = SolutionExactColumnsApply( k, jb, je ) ? 1 : 0;
+                            for( long int j = j0; j < j0 + pm.L1[k] && j < L; j++ )
+                                ssPhaseOf[(size_t)j] = k;
+                        }
+                        for( Optima::Index bk = 0; bk < opts.ibasicvars.size(); bk++ )
+                        {
+                            const long int i = (long int)opts.ibasicvars[bk];
+                            if( i >= L || i >= pm.Ls ) continue;
+                            const long int k = ssPhaseOf[(size_t)i];
+                            if( k < 0 || !ssOk[(size_t)k] || ssColOf[(size_t)i] >= 0 ) continue;
+                            const double hRel = std::fabs( pm.X[i] ) * 1e-7;
+                            double hCol = std::max( hRel, dcFloor * 10. );
+                            if( kFloorCurvature == 2 )
+                                hCol = std::max( hCol, pm.XF[k] * 1e-7 );
+                            const bool relStep = hCol <= hRel * ( 1. + 1e-12 );
+                            if( pm.X[i] >= adThr && ( relStep || kAdMode == 3 ) )
+                            {
+                                ssColOf[(size_t)i] = (long int)ssCols[(size_t)k].size();
+                                ssCols[(size_t)k].push_back( i );
+                            }
+                        }
+                        for( long int k = 0; k < pm.FIs; k++ )
+                            if( !ssCols[(size_t)k].empty() )
+                            {
+                                if( SolutionExactColumns( k, ssCols[(size_t)k], ssB[(size_t)k], ssJb[(size_t)k], ssJe[(size_t)k] ) )
+                                {
+                                    ssAny = true;
+                                    if( kAdMode != 2 ) g_exactActivity.exact += (long int)ssCols[(size_t)k].size();
+                                }
+                                else
+                                {
+                                    for( long int i : ssCols[(size_t)k] ) ssColOf[(size_t)i] = -1;
+                                    ssCols[(size_t)k].clear();
+                                }
+                            }
+                    }
+                    double ssMaxRel = 0.; long int ssWorstCol = -1, ssWorstRow = -1; double ssWFd = 0., ssWAd = 0.;
+                    double adMaxRel = 0.; long int adWorstCol = -1, adWorstRow = -1;
+                    double adWFd = 0., adWAd = 0., adWH = 0., adWCmax = 0.;
                     std::vector<double> Fbase( L );
                     for( long int j = 0; j < L; j++ ) Fbase[j] = pm.F[j];
                     const bool traceDump = optima_trace_hessian_dump_now();
@@ -3461,12 +4078,174 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             }
                             continue;
                         }
+                        const long int adC = ( adOk && i < L ) ? adColOf[(size_t)i] : -1;
+                        const bool adCol = adC >= 0;
+                        const long int adNc = (long int)adCols.size();
+                        if( adCol && ( useMode1 || kAdMode == 3 ) )
+                        {
+                            const long int n = adJe - adJb;
+                            for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
+                            for( long int r = 0; r < n; r++ )
+                                res.fxx(adJb+r,i) = adB[(size_t)( r*adNc + adC )];
+                            continue;
+                        }
+                        const long int ssK = ( ssAny && i < L && ssColOf[(size_t)i] >= 0 ) ? ssPhaseOf[(size_t)i] : -1;
+                        if( ssK >= 0 && ( useMode1 || kAdMode == 3 ) )
+                        {
+                            const long int n = ssJe[(size_t)ssK] - ssJb[(size_t)ssK], nc = (long int)ssCols[(size_t)ssK].size();
+                            const long int c = ssColOf[(size_t)i];
+                            for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
+                            for( long int r = 0; r < n; r++ )
+                                res.fxx(ssJb[(size_t)ssK]+r,i) = ssB[(size_t)ssK][(size_t)( r*nc + c )];
+                            continue;
+                        }
+                        {   // pa_OptimaIdealExact: a present ideal single-site solution or gas mixture has no activity coefficients,
+                            // so its column is the ideal-mixing derivative; no finite differences are needed
+                            if( base_param()->OptimaIdealExact > 0 && i < pm.Ls && pm.DCCW[i] == DC_SYMMETRIC )
+                            {
+                                long int kk = 0, jj = 0;
+                                while( kk < pm.FIs && i >= jj + pm.L1[kk] ) jj += pm.L1[kk++];
+                                if( kk < pm.FIs && pm.XF[kk] > pm.DSM && pm.sMod[kk][SPHAS_TYP] == SM_IDEAL && pm.sMod[kk][SGM_MODE] == SM_IDEAL
+                                    && ( pm.PHC[kk] == PH_SINCOND || pm.PHC[kk] == PH_SINDIS || pm.PHC[kk] == PH_LIQUID || pm.PHC[kk] == PH_GASMIX ) )
+                                {
+                                    {   // the ideal-mixing column over the same step h as the finite differences: the secant of ln X_i
+                                        // and of ln X_F, and the exact 1/X_i where pa_OptimaFloorCurvature asks for it
+                                        const double Xf = pm.XF[kk];
+                                        for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
+                                        if( Xf > 0. && Xi > 0. )
+                                        {
+                                            const double dF = -std::log1p( h / Xf ) / h;
+                                            for( long int j = jj; j < jj + pm.L1[kk]; j++ )
+                                                res.fxx(j,i) = dF;
+                                            res.fxx(i,i) += kFloorCurvature ? 1.0 / Xi : std::log1p( h / Xi ) / h;
+                                        }
+                                    }
+                                    g_exactActivity.ideal++; continue; }
+                            }
+                        }
+                        const long int secC = ( i < L ) ? secColOf[(size_t)i] : -1;
+                        if( useMode1 && secC >= 0 && std::fabs( secH[(size_t)secC] - h ) <= 1e-12 * h )
+                        {   // the model secant replaces the full recomputation; the corrections below still apply
+                            const long int n = adJe - adJb, ns = (long int)secCols.size();
+                            for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
+                            for( long int r = 0; r < n; r++ )
+                                res.fxx(adJb+r,i) = secB[(size_t)( r*ns + secC )];
+                            if( kAdMode == 6 )
+                            {   // compare with the finite differences at this point; res is not changed
+                                pm.X[i] = Xi + h;
+                                TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+                                CalculateActivityCoefficients( LINK_UX_MODE );
+                                PrimalChemicalPotentials( pm.F, pm.X, pm.XF, pm.XFA );
+                                double cmax = 0., dmax = 0.;
+                                for( long int j = 0; j < L; j++ ) cmax = std::max( cmax, std::fabs( ( pm.F[j] - Fbase[j] ) / h ) );
+                                for( long int j = 0; j < L; j++ )
+                                    dmax = std::max( dmax, std::fabs( ( pm.F[j] - Fbase[j] ) / h - res.fxx(j,i) ) );
+                                secMaxRel = std::max( secMaxRel, dmax / std::max( cmax, 1e-300 ) );
+                                pm.X[i] = Xi;
+                                TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+                                CalculateActivityCoefficients( LINK_UX_MODE );
+                                PrimalChemicalPotentials( pm.F, pm.X, pm.XF, pm.XFA );
+                            }
+                        }
+                        else
+                        {
+                        // pa_OptimaSolutionSecant: an end-member near zero in a solution with exact derivatives: the same difference over h,
+                        // from that phase's model alone (the other phases do not depend on this amount)
+                        bool ssSec = false;
+                        if( base_param()->OptimaSolutionSecant > 0 && kAdMode != 2 && i < pm.Ls && pm.DCCW[i] == DC_SYMMETRIC && Xi > 0. )
+                        {
+                            long int kk = 0, jj = 0;
+                            while( kk < pm.FIs && i >= jj + pm.L1[kk] ) jj += pm.L1[kk++];
+                            long int sjb = 0, sje = 0;
+                            if( kk < pm.FIs && PhaseModelAlone( kk ) && SolutionExactColumnsApply( kk, sjb, sje ) )
+                            {
+                                const double XFk = pm.XF[kk];
+                                const long int n = sje - sjb;
+                                const char smod = pm.sMod[kk][SPHAS_TYP];
+                                const std::vector<double> wx0( pm.Wx + sjb, pm.Wx + sje ), lg0( pm.lnGam + sjb, pm.lnGam + sje );
+                                // the model adds to lnGamma, so the phase's entries are set to zero before each call
+                                for( long int r = 0; r < n; r++ ) { pm.Wx[sjb+r] = pm.X[sjb+r] / XFk; pm.lnGam[sjb+r] = 0.; }
+                                SolModActCoeff( kk, smod );
+                                const std::vector<double> lgB( pm.lnGam + sjb, pm.lnGam + sje );
+                                for( long int r = 0; r < n; r++ ) { pm.Wx[sjb+r] = ( pm.X[sjb+r] + ( sjb + r == i ? h : 0. ) ) / ( XFk + h ); pm.lnGam[sjb+r] = 0.; }
+                                SolModActCoeff( kk, smod );
+                                const double dF = -std::log1p( h / XFk ) / h, thr = std::min( pm.DcMinM, pm.lowPosNum );
+                                bool fin = true;
+                                for( long int j = 0; j < L; j++ ) res.fxx(j,i) = 0.;
+                                for( long int r = 0; r < n; r++ )
+                                {
+                                    const long int j = sjb + r;
+                                    if( pm.X[j] < thr ) continue;   // F[j] is not computed for this species: its row stays zero
+                                    double d = ( pm.lnGam[j] - lgB[(size_t)r] ) / h + dF;
+                                    if( j == i ) d += std::log1p( h / Xi ) / h;
+                                    if( !std::isfinite( d ) ) fin = false;
+                                    res.fxx(j,i) = d;
+                                }
+                                std::copy( wx0.begin(), wx0.end(), pm.Wx + sjb );   // the model is left as at the base point
+                                std::fill( pm.lnGam + sjb, pm.lnGam + sje, 0. );
+                                SolModActCoeff( kk, smod );
+                                std::copy( lg0.begin(), lg0.end(), pm.lnGam + sjb );
+                                ssSec = fin;
+                            }
+                        }
+                        if( ssSec )
+                            g_exactActivity.sssec++;
+                        else
+                        {
+                        g_exactActivity.fd++;
+                        if( i < pm.Ls )
+                        {   // a solution species whose column has no exact derivatives: counted per phase for the trace
+                            g_exactActivity.fdmix++;
+                            long int kk = 0, jj = 0;
+                            while( kk < pm.FI && i >= jj + pm.L1[kk] ) jj += pm.L1[kk++];
+                            if( kk < pm.FI ) g_exactActivity.fdPhases[ char_array_to_string( pm.SF[kk] + MAXSYMB, MAXPHNAME ) ]++;
+                        }
                         pm.X[i] = Xi + h;
                         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
                         CalculateActivityCoefficients( LINK_UX_MODE );
                         PrimalChemicalPotentials( pm.F, pm.X, pm.XF, pm.XFA );
                         for( long int j = 0; j < L; j++ )
                             res.fxx(j,i) = ( pm.F[j] - Fbase[j] ) / h;
+                        if( kAdMode == 5 && secC >= 0 )
+                        {
+                            const long int n = adJe - adJb, ns = (long int)secCols.size();
+                            double cmax = 0.;
+                            for( long int r = 0; r < n; r++ ) cmax = std::max( cmax, std::fabs( res.fxx(adJb+r,i) ) );
+                            for( long int r = 0; r < n; r++ )
+                                secMaxRel = std::max( secMaxRel, std::fabs( res.fxx(adJb+r,i) - secB[(size_t)( r*ns + secC )] )
+                                                                 / std::max( cmax, 1e-300 ) );
+                        }
+                        }
+                        }
+                        if( adCol )
+                        {   // check mode: compare with the exact column, relative to the largest entry
+                            const long int n = adJe - adJb;
+                            double cmax = 0.;
+                            for( long int r = 0; r < n; r++ ) cmax = std::max( cmax, std::fabs( res.fxx(adJb+r,i) ) );
+                            for( long int r = 0; r < n; r++ )
+                            {
+                                double fd = res.fxx(adJb+r,i);
+                                if( adJb + r == i && Xi > 0. ) fd += 1.0 / Xi - std::log1p( h / Xi ) / h;
+                                const double rel = std::fabs( fd - adB[(size_t)( r*adNc + adC )] ) / std::max( cmax, 1e-300 );
+                                if( rel > adMaxRel ) { adMaxRel = rel; adWorstCol = i; adWorstRow = adJb + r;
+                                    adWFd = fd; adWAd = adB[(size_t)( r*adNc + adC )]; adWH = h; adWCmax = cmax; }
+                            }
+                        }
+                        if( ssK >= 0 && kAdMode == 2 )
+                        {   // check mode: compare with the exact solution-phase column
+                            const long int jb = ssJb[(size_t)ssK], n = ssJe[(size_t)ssK] - jb, nc = (long int)ssCols[(size_t)ssK].size();
+                            const long int c = ssColOf[(size_t)i];
+                            double cmax = 0.;
+                            for( long int r = 0; r < n; r++ ) cmax = std::max( cmax, std::fabs( res.fxx(jb+r,i) ) );
+                            for( long int r = 0; r < n; r++ )
+                            {
+                                double fd = res.fxx(jb+r,i);
+                                if( jb + r == i && Xi > 0. ) fd += 1.0 / Xi - std::log1p( h / Xi ) / h;
+                                const double ex = ssB[(size_t)ssK][(size_t)( r*nc + c )];
+                                const double rel = std::fabs( fd - ex ) / std::max( cmax, 1e-300 );
+                                if( rel > ssMaxRel ) { ssMaxRel = rel; ssWorstCol = i; ssWorstRow = jb + r; ssWFd = fd; ssWAd = ex; }
+                            }
+                        }
                         // The difference over h gives ln(1 + h/X)/h for the ln X term, too small when h is
                         // not small next to X (near the floor); put the exact 1/X back (pa_OptimaFloorCurvature).
                         if( kFloorCurvature && i < pm.Ls && Xi > 0. )
@@ -3479,6 +4258,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         }
                         pm.X[i] = Xi;
                     }
+                    if( ( kAdMode == 5 || kAdMode == 6 ) && !secCols.empty() )
+                        fprintf( stderr, "SECCHECK maxrel=%.3e ncols=%zu\n", secMaxRel, secCols.size() );
+                    if( ssAny && kAdMode == 2 )
+                        fprintf( stderr, "SSCHECK maxrel=%.3e col=%ld row=%ld fd=%.9e ex=%.9e\n", ssMaxRel, ssWorstCol, ssWorstRow, ssWFd, ssWAd );
+                    if( adOk && kAdMode == 2 )
+                        fprintf( stderr, "ADCHECK maxrel=%.3e col=%ld row=%ld fd=%.9e ad=%.9e h=%.3e Xcol=%.6e Xrow=%.6e cmax=%.3e\n",
+                                 adMaxRel, adWorstCol, adWorstRow, adWFd, adWAd, adWH,
+                                 adWorstCol >= 0 ? pm.X[adWorstCol] : 0., adWorstRow >= 0 ? pm.X[adWorstRow] : 0., adWCmax );
                     // Exact, regularised curvature for non-aqueous multicomponent phases
                     // (pa_PhaseHessianFloor). Optima's basic set has only pm.N variables, so
                     // some phases get no exact columns from the loop above and keep the
@@ -3638,6 +4425,27 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     }
                 }
             }
+            // pa_OptimaWaterGuard: the water term of the guarded retry after the dry trap
+            if( g_waterGuardWeight > 0. && pm.LO >= 0 && pm.LO < L )
+            {
+                const double Xw = std::max( pm.X[pm.LO], dcFloor );
+                res.f -= g_waterGuardWeight * std::log( Xw );
+                res.fx[pm.LO] -= g_waterGuardWeight / Xw;
+                if( opts.eval.fxx ) res.fxx( pm.LO, pm.LO ) += g_waterGuardWeight / ( Xw * Xw );
+            }
+            // pa_OptimaLowRankSolve: factors of the finished Hessian; too many columns leave Optima's dense solve
+            if( opts.eval.fxx && Optima::lowRankHessian().enabled )
+            {
+                auto& lr = Optima::lowRankHessian();
+                lr.active = false;
+                const long int maxCols = std::max( 60L, (long int)res.fxx.rows() / 3 );
+                long int k = 0;
+                g_lowRank.hessians++;
+                if( build_lowrank_factors( res.fxx, pm.L1, pm.FIs, hasAq ? pm.LO : -1L, std::max( pm.X[pm.LO], dcFloor ), maxCols, lr, k ) )
+                    { g_lowRank.factored++; g_lowRank.ksum += k; }
+                else
+                    g_lowRank.toomany++;
+            }
             res.succeeded = true;
         };
         memoize_objective_if_linesearch( problem, pa_p->OptimaLineSearch );
@@ -3710,8 +4518,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             // pa_OptimaJumpAhead: a longer step when steps shrink at a steady ratio; never across a bound.
             options.jumpahead = pa_p->OptimaJumpAhead > 0;
             native_trace_decide( "optimajumpahead on=%d", options.jumpahead ? 1 : 0 );
+            // pa_OptimaLowRankSolve: the Newton step uses the factors written with each Hessian
+            if( pa_p->OptimaLowRankSolve > 0 )
+                options.newtonstep.linearsolver.method = Optima::LinearSolverMethod::RangespaceLowRank;
             apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
-                             pa_p->OptimaLSRejectWorse );
+                             pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
             apply_optima_lu( options, pa_p->OptimaPartialPivLU );
             // pa_OptimaLSWarmTrials: a warm call starts near the answer, where the full line search costs many
             // evaluations per step for little gain; cap its trials there.
@@ -3789,6 +4600,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             bool dryDone = false;   // pa_OptimaDryOut: the water phase was taken out; do not look again
             bool wSeenWet = false;  // pa_OptimaDryOut: water was above the threshold at some step of this call
             long int stallAt = 0;   // pa_OptimaStallNetFactor: iterations of the first solve that the watch stopped (not cleared by reset())
+            // pa_OptimaPolishGiveUp: the solve is a finish polish; it gives up when its optimality error has not halved
+            // within this many steps, and the finish answer is kept. GEMS3K_POLISH_PROBE writes each polish step.
+            bool polish = false; FILE* polishProbe = nullptr;
+            long int polishGiveUpN = 0, polishSince = 0; double polishRefEx = 0.; bool polishGiveUp = false;
             void reset() {
                 bestErr = bestComp = std::numeric_limits<double>::infinity();
                 refErr  = refComp  = std::numeric_limits<double>::infinity();
@@ -3805,7 +4620,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             }
         };
         auto stallWatch = std::make_shared<StallWatch>();
-        stallWatch->window = pa_p->OptimaStallWindow;
+        stallWatch->window = optima_stall_window( pa_p, pm.pNP != 0 );
         stallWatch->maxSeconds = pa_p->OptimaMaxSeconds;
         stallWatch->started = g_optimaCallStart;
         if( pa_p->OptimaDryOut > 0 && HasAqueousPhase() )   // pa_OptimaDryOut
@@ -3860,7 +4675,13 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             optima_earlystability_at( pa_p->OptimaEarlyStabilityAt,
                                       optima_multisite_phase_count( pm.sMod, pm.FIs ),
                                       pm.pNP != 0 );
-        const long int earlyTrendN = earlyStabilityAt < 0 ? -earlyStabilityAt : 0;
+        // pa_OptimaTwinProbe, resolved by optima_twinprobe_at() (also on the trace's EFF line): the early probe for a
+        // system that models a miscibility gap with copies and has no aqueous phase.
+        const long int twinProbeAt = earlyStabilityAt == 0 ? optima_twinprobe_at( pm, pa_p, pm.pNP != 0, referenceMode ) : 0;
+        if( twinProbeAt > 0 )
+            native_trace_decide( "twinprobe at=%ld", twinProbeAt );
+        const long int earlyStabilityAtEff = twinProbeAt > 0 ? twinProbeAt : earlyStabilityAt;
+        const long int earlyTrendN = earlyStabilityAtEff < 0 ? -earlyStabilityAtEff : 0;
         // Only a guard that the phase really is below its own running peak, not a magnitude
         // test; the consecutive-fall count is what discriminates.
         const double kEarlyTrendDropRatio = 0.999;
@@ -3877,7 +4698,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // The cap form (> 0): stop the first attempt at iteration N, provided the dual has
         // settled. Same gate and threshold as the trend form - the early look's verdict is a
         // stability index computed from the dual, so it is worth what the dual is worth.
-        const long int earlyCapN = earlyStabilityAt > 0 ? earlyStabilityAt : 0;
+        const long int earlyCapN = earlyStabilityAtEff > 0 ? earlyStabilityAtEff : 0;
+        // pa_OptimaEarlyCapWait: cold calls only; the warm cap is a short early look and must stay short
+        const long int earlyCapWait = ( pm.pNP == 0 ) ? pa_p->OptimaEarlyCapWait : 0;
+        g_capPostponed = 0;
         auto earlyCap      = std::make_shared<bool>( false );
         // Armed immediately before the primary solve, not here: the compaction probe and the
         // cheap-Hessian attempt copy `options` (and this hook), and a cap firing inside either
@@ -3921,9 +4745,37 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // pa_OptimaTailStop / pa_OptimaTailStopWarm: flat steps needed (a warm call starts next to an answer)
         const long int kTailN = pm.pNP == 1 ? pa_p->OptimaTailStopWarm : pa_p->OptimaTailStop;
         // pa_OptimaTailDryOnly: 0 = every solve, 1 = only the dry solve, 2 = also a warm call whose left-over
-        // error sits only on members of nearly vanished non-aqueous solution phases
+        // error sits only on members of nearly vanished non-aqueous solution phases, 3 = that also in a cold call,
+        // 4 = as 3, and the hold (runTailPin) also after a phase-selection solve
+        // pa_OptimaDryTrapFloor: a cold solve of a concentrated-brine system (Pitzer, UNIQUAC or ELVIS water) can sink into
+        // a corner where almost all water sits in hydrated solids and the brine is far outside the model's range. The
+        // check reads the water amount against the most water the bulk H and O can form (kDryCap).
+        long int kDryIdx = -1; double kDryCap = 0.;
+        if( pa_p->OptimaDryTrapFloor > 0. && !referenceMode && pm.pNP == 0 && R == 0 && pm.LO >= 0 && pm.LO < L )
+        {
+            bool brine = false;
+            for( long int k = 0; k < pm.FIs; k++ )
+                if( pm.PHC[k] == PH_AQUEL ) { const char c = pm.sMod[k][0]; brine = ( c == 'Z' || c == 'Q' || c == 'J' ); break; }
+            const long int xH = ic_index_by_name( pm, "H" ), xO = ic_index_by_name( pm, "O" );
+            if( brine && xH >= 0 && xO >= 0 )
+            {
+                kDryCap = std::min( 0.5 * pm.B[xH], pm.B[xO] );
+                if( kDryCap > 1. ) kDryIdx = pm.LO;
+            }
+        }
+        auto kDryOff = std::make_shared<bool>( true );    // the stop acts only while the primary solve runs
+        auto kDryHit = std::make_shared<bool>( false );   // the stop fired in that solve
+        // pa_OptimaWaterGuard: the last step of the primary solve before one step cut the water more than 5-fold
+        const double kWaterGuard = pa_p->OptimaWaterGuard, kDryWetFrac = pa_p->OptimaDryTrapFloor;
+        auto kDryWet = std::make_shared<std::vector<double>>();
+        auto kDryWetLast = std::make_shared<double>( 0. );   // water at the kept step
+        auto kDryWetGone = std::make_shared<bool>( false );  // the water has fallen: keep no later step
+        auto kDryEarly = std::make_shared<bool>( false );    // pa_OptimaWaterGuardEarly: stopped as soon as the water fell 100-fold
+        const long int kWaterGuardEarly = pa_p->OptimaWaterGuardEarly;   // pa_OptimaWaterGuardEarly
         const long int kTailMode = pa_p->OptimaTailDryOnly;
         const bool kTailWarm = pm.pNP != 0;
+        // mode 3 in a cold call only without control conditions: the hold and the stop-point check need R == 0
+        const bool kTailCold = kTailMode >= 3 && R == 0;
         const double kVanished = 1e7 * pa_p->LogBarrierTau;   // the nearly-vanished amount of pa_OptimaFloorCurvature 3
         std::vector<long int> solidPhaseOf( (size_t)L, -1 );
         for( long int k = 0; k < pm.FIs; k++ )
@@ -3933,13 +4785,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         options.convergence.check = [stallWatch]( Optima::ConvergenceCheckArgs const& ) -> bool
             { if( CalculationCancelled() ) { stallWatch->timedOut = true; return true; } return false; };
         if( stallWatch->window > 0 || stallWatch->maxSeconds > 0. || earlyTrendN > 0
-            || earlyCapN > 0 || g_optimaIterBudget >= 0 )
+            || earlyCapN > 0 || g_optimaIterBudget >= 0 || kDryIdx >= 0       // the dry-trap check needs the full callback
+            || pa_p->OptimaPolishGiveUp > 0 )                                 // so does the polish give-up (the polish reuses these options)
             options.convergence.check =
                 [stallWatch, earlyTrendN, kEarlyTrendDropRatio, kEarlyTrendDualSettled,
                  kEarlyTrendMinRate,
                  earlyTrend, earlyTrendArmed, earlyTrendProbeN, earlyTrendSeen,
-                 earlyCapN, earlyCap, earlyCapArmed, earlyStopDwRel,
-                 aqPhaseIdxTrend, phDec, phMax, phLast, ffFrozenN, ffDivR, ffRisesN, ffCollapseR, frozenCutN, kTailTol, kTailN, kTailMode, kTailWarm, kVanished, solidPhaseOf]
+                 earlyCapN, earlyCapWait, earlyCap, earlyCapArmed, earlyStopDwRel,
+                 aqPhaseIdxTrend, phDec, phMax, phLast, ffFrozenN, ffDivR, ffRisesN, ffCollapseR, frozenCutN, kTailTol, kTailN, kTailMode, kTailWarm, kTailCold, kVanished, solidPhaseOf, kDryIdx, kDryCap, kDryOff, kDryHit, kWaterGuard, kDryWetFrac, kDryWet, kDryWetLast, kDryWetGone, kDryEarly, kWaterGuardEarly]
                 ( Optima::ConvergenceCheckArgs const& args ) -> bool
                 {
                     // pa_OptimaFastCollapse: the quick first try stops at once when its energy has grown to more
@@ -4104,7 +4957,23 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     // runs. args.result.iterations is current here (Optima checks convergence
                     // before its budget test). A `>=` latch, so a hook not called at exactly
                     // iteration N cannot turn the field off.
-                    if( *earlyCapArmed
+                    // pa_OptimaEarlyCapWait: flat energy with a falling error is a solve near its end, not a dead end.
+                    // While the error is still falling (below 0.95 of its value 20 steps back) the cap waits, up to
+                    // pa_OptimaEarlyCapWait steps past N, and asks again on the next step.
+                    bool capWait = false;
+                    {
+                        const long int itNow = (long int)args.result.iterations;
+                        if( itNow + 1 < (long int)g_errHist.size() ) { g_errHist.clear(); g_capPostponed = 0; }   // a new solve
+                        if( itNow >= (long int)g_errHist.size() ) g_errHist.resize( itNow + 1, -1. );
+                        g_errHist[itNow] = args.E.error();
+                        if( earlyCapWait > 0 && *earlyCapArmed && itNow >= earlyCapN && itNow < earlyCapN + earlyCapWait
+                            && itNow >= 20 && g_errHist[itNow - 20] > 0. && g_errHist[itNow] < 0.95 * g_errHist[itNow - 20] )
+                        {
+                            capWait = true;
+                            g_capPostponed = itNow - earlyCapN + 1;
+                        }
+                    }
+                    if( !capWait && *earlyCapArmed
                         && (long int)args.result.iterations >= earlyCapN )
                     {
                         *earlyCapArmed = false;   // asked and answered, either way
@@ -4139,6 +5008,25 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     {
                         stallWatch->timedOut = true;
                         return true;   // stop now; folded back to a failure below
+                    }
+                    // pa_OptimaPolishGiveUp: a polish whose optimality error stops falling ends; the finish answer is kept
+                    if( stallWatch->polish )
+                    {
+                        if( stallWatch->polishProbe )
+                            std::fprintf( stallWatch->polishProbe, "POLISH it=%ld f=%.15e ex=%.3e ew=%.3e e=%.3e\n",
+                                          (long)args.result.iterations, args.F.result().f.f, args.E.errorx(), args.E.errorw(),
+                                          args.E.error() );
+                        if( stallWatch->polishGiveUpN > 0 )
+                        {
+                            const double exNow = args.E.errorx();
+                            if( stallWatch->polishSince == 0 || exNow < 0.5 * stallWatch->polishRefEx )
+                            { stallWatch->polishRefEx = exNow; stallWatch->polishSince = 1; }
+                            else if( ++stallWatch->polishSince > stallWatch->polishGiveUpN )
+                            {
+                                stallWatch->polishGiveUp = true;
+                                return true;   // folded to a failed polish below
+                            }
+                        }
                     }
                     // pa_OptimaDryRetry: water below 1e-3 of what the bulk could form for 100
                     // iterations ends the attempt, so the dry retry runs. Not in the safety net
@@ -4199,15 +5087,44 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             }
                         }
                     }
+                    // Does all the error left sit on species holding a negligible amount (and, if vanishedOnly,
+                    // only on members of nearly vanished solid solutions)? Collects those phases. An error counts
+                    // above the tolerance and above relCut times the largest error.
+                    auto tailCarriers = [&]( bool vanishedOnly, double relCut, std::vector<long int>& carrierPhases,
+                                             long int& nCarry, double& xCarryMax, double& xSum ) -> bool
+                    {
+                        const auto exv = args.E.ex();
+                        const auto xv = args.u.x;
+                        const long int n = std::min( (long int)exv.size(), (long int)xv.size() );
+                        xSum = 0.; nCarry = 0; xCarryMax = 0.; carrierPhases.clear();
+                        double exMax = 0.;
+                        for( long int j = 0; j < n; j++ ) { xSum += std::max( (double)xv[j], 0. ); exMax = std::max( exMax, std::fabs( (double)exv[j] ) ); }
+                        const double cut = std::max( kTailTol, relCut * exMax );
+                        for( long int j = 0; j < n; j++ )
+                            if( std::fabs( (double)exv[j] ) > cut )
+                            {
+                                nCarry++; xCarryMax = std::max( xCarryMax, (double)xv[j] );
+                                if( xv[j] > 1e-9 * xSum ) return false;
+                                if( vanishedOnly )
+                                {
+                                    const long int kp = j < (long int)solidPhaseOf.size() ? solidPhaseOf[(size_t)j] : -1;
+                                    if( kp < 0 || !( (*phLast)[(size_t)kp] >= 0. && (*phLast)[(size_t)kp] < kVanished ) )
+                                        return false;
+                                    if( std::find( carrierPhases.begin(), carrierPhases.end(), kp ) == carrierPhases.end() )
+                                        carrierPhases.push_back( kp );
+                                }
+                            }
+                        return nCarry > 0;
+                    };
                     // pa_OptimaTailStop: the energy has not moved for M steps and all the error left
                     // sits on species holding a negligible amount; stop and let the finish and the answer
                     // check decide.
                     {
                         const long int kTail = kTailN;
                         // pa_OptimaTailDryOnly: where the tail stop acts (see above)
-                        const bool vanishedOnly = kTailMode == 2 && !stallWatch->dryDone && !stallWatch->vanishedOff;
+                        const bool vanishedOnly = ( kTailMode == 2 || kTailMode == 3 || kTailMode == 4 ) && !stallWatch->dryDone && !stallWatch->vanishedOff;
                         if( kTail > 0 && stallWatch->window > 0 && !g_optimaFixAccept
-                            && ( kTailMode == 0 || stallWatch->dryDone || ( vanishedOnly && kTailWarm ) ) )
+                            && ( kTailMode == 0 || stallWatch->dryDone || ( vanishedOnly && ( kTailWarm || kTailCold ) ) ) )
                         {
                             const double fNow = args.F.result().f.f;
                             const double eNow = args.E.errorx();
@@ -4225,29 +5142,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             stallWatch->tailErrPrev = eNow;
                             if( stallWatch->tailRun >= kTail )
                             {
-                                const auto exv = args.E.ex();
-                                const auto xv = args.u.x;
-                                const long int n = std::min( (long int)exv.size(), (long int)xv.size() );
-                                double xSum = 0.;
-                                for( long int j = 0; j < n; j++ ) xSum += std::max( (double)xv[j], 0. );
-                                const double tol = kTailTol;
-                                bool onlyTrace = true; long int nCarry = 0; double xCarryMax = 0.;
+                                long int nCarry = 0; double xCarryMax = 0., xSum = 0.;
                                 std::vector<long int> carrierPhases;
-                                for( long int j = 0; j < n; j++ )
-                                    if( std::fabs( (double)exv[j] ) > tol )
-                                    {
-                                        nCarry++; xCarryMax = std::max( xCarryMax, (double)xv[j] );
-                                        if( xv[j] > 1e-9 * xSum ) { onlyTrace = false; break; }
-                                        if( vanishedOnly )
-                                        {
-                                            const long int kp = j < (long int)solidPhaseOf.size() ? solidPhaseOf[(size_t)j] : -1;
-                                            if( kp < 0 || !( (*phLast)[(size_t)kp] >= 0. && (*phLast)[(size_t)kp] < kVanished ) )
-                                            { onlyTrace = false; break; }
-                                            if( std::find( carrierPhases.begin(), carrierPhases.end(), kp ) == carrierPhases.end() )
-                                                carrierPhases.push_back( kp );
-                                        }
-                                    }
-                                if( onlyTrace && nCarry > 0 )
+                                if( tailCarriers( vanishedOnly, 0., carrierPhases, nCarry, xCarryMax, xSum ) )
                                 {
                                     char rr[96] = "";
                                     if( vanishedOnly ) std::snprintf( rr, sizeof rr, " scope=vanished ratio=%.3f..%.3f", stallWatch->tailRatioMin, stallWatch->tailRatioMax );
@@ -4261,6 +5158,35 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                 }
                             }
                         }
+                    }
+                    // pa_OptimaDryTrapFloor: every 100 steps of the primary solve, water below 1e-6 of what the bulk can form
+                    // is the dry trap; the solve stops (folded to a failure) and is redone with a water floor below.
+                    if( kWaterGuard > 0. && !*kDryOff && kDryIdx >= 0 && kDryIdx < (long int)args.u.x.size() && !*kDryWetGone )
+                    {
+                        const double w = args.u.x[kDryIdx];
+                        if( *kDryWetLast >= kDryWetFrac * kDryCap && w < 0.2 * *kDryWetLast ) *kDryWetGone = true;
+                        else { kDryWet->assign( args.u.x.data(), args.u.x.data() + args.u.x.size() ); *kDryWetLast = w; }
+                    }
+                    // pa_OptimaWaterGuardEarly: after the drop, stop as soon as the water is 100-fold below the last wet step
+                    // (not in the quick first try, where a dry corner is rejected later anyway), and run the guard at once
+                    if( kWaterGuardEarly > 0 && kWaterGuard > 0. && !g_optimaFixAccept && !*kDryOff && *kDryWetGone && kDryIdx >= 0 && kDryIdx < (long int)args.u.x.size()
+                        && *kDryWetLast >= kDryWetFrac * kDryCap && args.u.x[kDryIdx] < 0.01 * *kDryWetLast )
+                    {
+                        native_trace_decide( "waterguardearly it=%ld water=%.3e last_wet=%.3e", (long)args.result.iterations,
+                                             (double)args.u.x[kDryIdx], *kDryWetLast );
+                        stallWatch->stalled = true;
+                        *kDryOff = true; *kDryHit = true; *kDryEarly = true;
+                        return true;
+                    }
+                    if( !*kDryOff && kDryIdx >= 0 && args.result.iterations > 0 && args.result.iterations % 100 == 0
+                        && kDryIdx < (long int)args.u.x.size() && args.u.x[kDryIdx] < 1e-6 * kDryCap && args.E.error() > kTailTol )
+                    {
+                        native_trace_decide( "drytrap it=%ld water=%.3e cap=%.3e err=%.3e", (long)args.result.iterations,
+                                             (double)args.u.x[kDryIdx], kDryCap, args.E.error() );
+                        stallWatch->stalled = true;
+                        *kDryOff = true;
+                        *kDryHit = true;
+                        return true;
                     }
                     if( stallWatch->window <= 0 ) return false;
                     const double e = args.E.errorx();
@@ -4294,6 +5220,23 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                           && stallWatch->bestComp < stallWatch->refComp * ( 1. - kStallRelProgress ) );
                     if( !firstWindow && !dropped )
                     {
+                        // pa_OptimaTailDryOnly 3: a window that ends with the error (all above 1 % of the largest) on trace
+                        // members of nearly vanished solid solutions is the slow tail of those phases, not a dead end: it goes to the
+                        // tail hold and the stop-point check instead of the retries. DECIDE tailstop why=window.
+                        if( kTailMode >= 3 && ( kTailWarm || kTailCold ) && kTailN > 0 && !g_optimaFixAccept
+                            && !stallWatch->dryDone && !stallWatch->vanishedOff )
+                        {
+                            long int nCarry = 0; double xCarryMax = 0., xSum = 0.;
+                            std::vector<long int> carrierPhases;
+                            if( tailCarriers( true, 1e-2, carrierPhases, nCarry, xCarryMax, xSum ) )
+                            {
+                                native_trace_decide( "tailstop it=%ld flat=%ld carriers=%ld xmax=%.3e xsum=%.3e err=%.3e scope=vanished why=window",
+                                                     (long)args.result.iterations, stallWatch->tailRun, nCarry,
+                                                     xCarryMax, xSum, args.E.errorx() );
+                                stallWatch->tailStop = true;
+                                stallWatch->tailPhases = carrierPhases;
+                            }
+                        }
                         stallWatch->stalled = true;
                         return true;   // stop now; folded back to a failure below
                     }
@@ -4349,7 +5292,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                      ts.solve, pm.Tc, pm.P * 1e5, (long)dims.x, (long)L, (long)R, (long)dims.p, (long)N, 0L,
                      (long)L, (long)pm.FI, nipps );
             const char* lsm = options.newtonstep.linearsolver.method == Optima::LinearSolverMethod::Nullspace ? "nullspace"
-                            : options.newtonstep.linearsolver.method == Optima::LinearSolverMethod::Rangespace ? "rangespace" : "fullspace";
+                            : options.newtonstep.linearsolver.method == Optima::LinearSolverMethod::Rangespace ? "rangespace"
+                            : options.newtonstep.linearsolver.method == Optima::LinearSolverMethod::RangespaceLowRank ? "lowrank" : "fullspace";
             fprintf( tfp, "SET   solve=%ld epsilon=%.3e logarithm_barrier_factor=%.3e tau=%.3e warmstart=%d hessian=%s use_ideal_activity_models=0"
                           " tolerance=%.3e maxiters=%u check_used=%d linsolver=%s fix_and_accept=%d linesearch=%s errorstatus_inc=%.3g errorstatus_dec=%.3g"
                           " epsilon_src=%s tau_src=pa_LogBarrierTau fd_hessian_src=pa_OptimaFDHessian=%ld\n",
@@ -4358,7 +5302,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                      options.convergence.check ? 1 : 0, lsm, options.backtracksearch.apply_min_max_fix_and_accept ? 1 : 0,
                      options.linesearch.enabled ? "on" : "off", options.errorstatus.significantly_increased,
                      options.errorstatus.significantly_decreased,
-                     pa_p->OptimaDcFloor > 0. ? "pa_OptimaDcFloor" : "pa_DHB", (long)pa_p->OptimaFDHessian );
+                     pa_p->OptimaDcFloor > 0. ? "pa_OptimaDcFloor" : ( pa_p->DHB > kOptimaDcFloorFromDhbMax ? "pa_DHB-capped" : "pa_DHB" ), (long)pa_p->OptimaFDHessian );
             long nloweps = 0, nlowabove = 0, nupfinite = 0;
             double lmin = 1e300, lmax = -1e300;
             for( long int j = 0; j < L; j++ )
@@ -4535,12 +5479,118 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         Optima::Sensitivity sensitivity( dims );
         // Arm the cap here and nowhere earlier: late arming scopes it to the first attempt.
         *earlyCapArmed = ( earlyCapN > 0 );
+        *kDryOff = ( kDryIdx < 0 ) || wantSens;
+        kDryWet->clear(); *kDryWetLast = 0.; *kDryWetGone = false; *kDryEarly = false;
+        *kDryHit = false;
         Optima::Result result = wantSens ? timed_solve( solver, problem, state, sensitivity )
                                          : timed_solve( solver, problem, state );
+        const bool dryTrapHit = *kDryHit;
+        *kDryOff = true;
         // Returning true from convergence.check means "stop", and Optima reports that as
         // success, so an early stop is folded back to a failure here, before anything reads
         // result.succeeded.
-        if( *earlyTrend || *earlyCap ) result.succeeded = false;
+        if( *earlyTrend || *earlyCap || dryTrapHit ) result.succeeded = false;
+        // pa_OptimaDryTrapFloor: a primary solve that ended in the dry trap is solved again from its start with water kept
+        // at or above the floor (a box bound, carried by every later step). If the water ends on the floor, the floor is
+        // lowered to what the water model's valid molality allows (Pitzer/UNIQUAC 20 mol/kg); if even that binds, the
+        // water species are held at their floor for a dry solve. A last free solve removes the floor.
+        // pa_OptimaWaterGuard: after the dry trap, solve again from the last step before the water fell, with the water
+        // term -w ln n(H2O) in the objective (a box floor would hold the water on the floor), then once without the term.
+        // If that fails, the later retry tiers start from the beginning (the floor retry below then does not apply).
+        if( kWaterGuard > 0. && kDryIdx >= 0 && !wantSens && !result.succeeded && ( state.x[kDryIdx] < 1e-6 * kDryCap || *kDryEarly )
+            && kDryWet->size() == (size_t)state.x.size() && (*kDryWet)[kDryIdx] >= kDryWetFrac * kDryCap )   // only from a wet step
+        {
+            const long int it0 = (long int)result.iterations;
+            state = initialState;
+            for( long int j = 0; j < (long int)state.x.size(); j++ ) state.x[j] = (*kDryWet)[j];
+            const double w0 = state.x[kDryIdx];
+            *earlyCapArmed = false; *earlyCap = false; *earlyTrend = false;
+            stallWatch->reset(); stallWatch->stalled = false;
+            Optima::Result rb;
+            {
+                // the weight is cleared on every exit from this scope, also when the solve throws
+                struct WeightScope { explicit WeightScope( double w ) { g_waterGuardWeight = w; } ~WeightScope() { g_waterGuardWeight = 0.; } } ws( kWaterGuard );
+                Optima::Solver solverWB; solverWB.setOptions( options );
+                rb = timed_solve( solverWB, problem, state );
+            }
+            const bool okB = rb.succeeded && !stallWatch->timedOut && !stallWatch->stalled;
+            const bool outOfBudget = stallWatch->timedOut;   // time or iteration budget used up, or cancelled: no free solve
+            const double wB = state.x[kDryIdx];
+            Optima::Result rf = rb;
+            bool okF = false;
+            if( !outOfBudget )
+            {
+                stallWatch->reset(); stallWatch->stalled = false;
+                Optima::Solver solverWF; solverWF.setOptions( options );
+                rf = timed_solve( solverWF, problem, state );
+                okF = rf.succeeded && !stallWatch->timedOut && !stallWatch->stalled;
+            }
+            native_trace_decide( "waterguard weight=%.3e start=%.3e guard_it=%ld guard_ok=%d water_g=%.3e free_it=%ld free_ok=%d water=%.3e",
+                                 kWaterGuard, w0, (long)rb.iterations, okB ? 1 : 0, wB, outOfBudget ? 0L : (long)rf.iterations, okF ? 1 : 0, state.x[kDryIdx] );
+            result = rf;
+            result.iterations = it0 + (long int)rb.iterations + ( outOfBudget ? 0L : (long int)rf.iterations );   // rf is rb when the free solve is skipped
+            result.succeeded = okF;
+            if( !okF ) state = initialState;   // the later retry tiers start from the beginning
+        }
+        if( kDryIdx >= 0 && !wantSens && !result.succeeded && state.x[kDryIdx] < 1e-6 * kDryCap )
+        {
+            const double lo0 = problem.xlower[kDryIdx];
+            double fl = std::min( std::max( pa_p->OptimaDryTrapFloor * kDryCap, lo0 ), problem.xupper[kDryIdx] );   // never above the water's own upper bound
+            const long int it0 = (long int)result.iterations;
+            problem.xlower[kDryIdx] = fl;
+            state = initialState;
+            state.x[kDryIdx] = std::max( state.x[kDryIdx], fl );
+            *earlyCapArmed = false; *earlyCap = false; *earlyTrend = false;
+            stallWatch->reset(); stallWatch->stalled = false;
+            Optima::Solver solverDT; solverDT.setOptions( options );
+            Optima::Result rt = timed_solve( solverDT, problem, state );
+            long int itAll = it0 + (long int)rt.iterations, stages = 0; int dry = -1;
+            // pa_OptimaDryTrapStall: a stage stopped by the stall check returns 'converged' to Optima; it counts as failed
+            const bool kDryStall = pa_p->OptimaDryTrapStall > 0;
+            auto solvedOk = [&]( const Optima::Result& r ) { return r.succeeded && !stallWatch->timedOut && !( kDryStall && stallWatch->stalled ); };
+            bool ok = solvedOk( rt );
+            bool binding = state.x[kDryIdx] <= fl * ( 1. + 1e-6 );
+            long int j0Aq = 0, j1Aq = 0;
+            for( long int k = 0, jj = 0; k < pm.FI; jj += pm.L1[k], k++ )
+                if( pm.PHC[k] == PH_AQUEL ) { j0Aq = jj; j1Aq = jj + pm.L1[k]; break; }
+            for( int st = 0; st < 3 && ok && binding; st++ )
+            {
+                double sol = 0.;
+                for( long int j = j0Aq; j < j1Aq; j++ ) if( j != kDryIdx ) sol += std::max( state.x[j], 0. );
+                const double f1 = std::max( sol / ( GEMS3K_H2O_MOLAR_MASS / 1000. * 20. ), lo0 );
+                if( !( f1 < 0.99 * fl ) ) break;
+                fl = f1; problem.xlower[kDryIdx] = fl;
+                Optima::Solver solverDS; solverDS.setOptions( options ); stallWatch->reset();
+                Optima::Result rs = timed_solve( solverDS, problem, state );
+                itAll += (long int)rs.iterations; ok = solvedOk( rs ); stages++;
+                binding = state.x[kDryIdx] <= fl * ( 1. + 1e-6 );
+            }
+            problem.xlower[kDryIdx] = lo0;
+            Optima::Options freeOptions = options;
+            if( ok && binding )
+            {
+                std::vector<std::pair<long int,double>> up;
+                for( long int j = j0Aq; j < j1Aq; j++ ) { up.emplace_back( j, problem.xupper[j] ); problem.xupper[j] = problem.xlower[j]; state.x[j] = problem.xlower[j]; }
+                Optima::Solver solverDD; solverDD.setOptions( options ); stallWatch->reset();
+                Optima::Result rd = timed_solve( solverDD, problem, state );
+                itAll += (long int)rd.iterations; ok = solvedOk( rd ); dry = ok ? 1 : 0;
+                for( const auto& u : up ) problem.xupper[u.first] = u.second;
+                freeOptions.maxiters = std::min( freeOptions.maxiters, 300u );
+            }
+            long int freeIt = -1;
+            if( ok )
+            {
+                Optima::Solver solverDF; solverDF.setOptions( freeOptions ); stallWatch->reset();
+                Optima::Result rf = timed_solve( solverDF, problem, state );
+                itAll += (long int)rf.iterations; ok = solvedOk( rf ); freeIt = (long int)rf.iterations;
+                rt = rf;
+            }
+            native_trace_decide( "drytrapfloor floor=%.3e stages=%ld dry=%d free_it=%ld ok=%d water=%.3e stalled=%d stallcheck=%d",
+                                 fl, stages, dry, freeIt, ok ? 1 : 0, state.x[kDryIdx], stallWatch->stalled ? 1 : 0, kDryStall ? 1 : 0 );
+            result = rt;
+            result.iterations = itAll;
+            result.succeeded = ok;
+        }
         if( Optima::trace::file() )
         {
             // First pass = reduced pre-solve and cheap-Hessian attempt (if any) plus the first full solve.
@@ -4583,9 +5633,13 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         *earlyCapArmed   = false;
         // DECIDE record of which early-stop form fired, when, and at what dual movement.
         if( earlyCapHit )
-            native_trace_decide( "earlystop form=%s fired=1 at=%ld dwrel=%.6e",
+            native_trace_decide( "earlystop form=%s fired=1 at=%ld dwrel=%.6e waited=%ld",  // waited: pa_OptimaEarlyCapWait
                                  ( *earlyCap ? "cap" : "trend" ),
-                                 (long int)result.iterations, *earlyStopDwRel );
+                                 (long int)result.iterations, *earlyStopDwRel, g_capPostponed );
+        else if( g_capPostponed > 0 )
+            // pa_OptimaEarlyCapWait: the cap waited on a falling error and the solve ended without it.
+            native_trace_decide( "earlycapwait at=%ld waited=%ld succeeded=%d",
+                                 earlyCapN, g_capPostponed, (int)result.succeeded );
         else if( earlyCapN > 0 && *earlyStopDwRel >= 0. )
             // The cap reached N and the dual gate refused. Traced, so "did not fire" can be
             // told apart from "never reached".
@@ -4608,6 +5662,49 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // the escalation trigger.
         *fdSuppress = false;
         applyStall( result );
+        // pa_OptimaStallReseed: a cold first solve that stalled (or that the early probe stopped) is checked at once with the
+        // wide phase stability search. A solid solution that would lower G clearly at another composition is seeded there,
+        // and the solve is repeated before any retry step. A failed repeat leaves everything as it was.
+        if( pa_p->OptimaStallReseed > 0 && !referenceMode && pm.pNP == 0 && !result.succeeded
+            && ( stallWatch->stalled || earlyCapHit ) && !stallWatch->timedOut )
+        {
+            std::vector<double> trialX; long int moveTo = -1; double srTpd = 0., srAmt = 0.;
+            const long int best = OptimaStallReseedPick( state.x.data(), state.ye.data(), problem.xlower.data(), problem.xupper.data(),
+                                                         trialX, moveTo, srTpd, srAmt );
+            if( best >= 0 )
+            {
+                Optima::State trial = state;
+                for( long int j = 0; j < L; j++ ) trial.x[j] = trialX[(size_t)j];
+                const long int stallAt0 = stallWatch->stallAt;
+                // the first solve's dry-out state, which reset() clears
+                const bool dryStop0 = stallWatch->dryStop, dryOut0 = stallWatch->dryOut;
+                const long int dryRun0 = stallWatch->dryRun, dryOutAt0 = stallWatch->dryOutAt; const double dryOutW0 = stallWatch->dryOutW;
+                Optima::Solver solverSR; solverSR.setOptions( options );
+                stallWatch->reset();
+                Optima::Result srRes = timed_solve( solverSR, problem, trial );
+                applyStall( srRes );
+                const bool srOk = srRes.succeeded && !stallWatch->timedOut;
+                native_trace_decide( "stallreseed phase=%s moved_to=%s tpd=%.4e amount=%.4e ok=%d it=%ld first_it=%ld",
+                                     char_array_to_string( pm.SF[best] + MAXSYMB, MAXPHNAME ).c_str(),
+                                     moveTo >= 0 ? char_array_to_string( pm.SF[moveTo] + MAXSYMB, MAXPHNAME ).c_str() : "-",
+                                     srTpd, srAmt, srOk ? 1 : 0, (long)srRes.iterations, (long)result.iterations );
+                ipm_logger->debug( "Optima: the stalled first solve was restarted with a solid solution at a new composition: {}",
+                                   srOk ? "converged" : "did not converge" );
+                const long int it0 = (long int)result.iterations;
+                if( srOk ) { state = trial; result = srRes; }
+                else
+                {   // the first solve keeps its stall and dry-out state. The tail phases stay those of the rejected repeat on
+                    // purpose: the repeat shows which vanished phase is in the way. The first solve's tail phase is the one the
+                    // reseed found wants to form, and a tail pin cannot hold such a phase at its floor.
+                    stallWatch->stalled = !earlyCapHit; stallWatch->stallAt = stallAt0;
+                    stallWatch->dryStop = dryStop0; stallWatch->dryOut = dryOut0; stallWatch->dryRun = dryRun0;
+                    stallWatch->dryOutAt = dryOutAt0; stallWatch->dryOutW = dryOutW0;
+                }
+                result.iterations = it0 + srRes.iterations;
+            }
+            else
+                native_trace_decide( "stallreseed none=1 tpd=%.4e", srTpd );
+        }
         // Optima's iteration count, summed over every solve() this function makes, goes
         // into pm.ITG below; pm.ITF stays 0.
         long int optimaIterTotal = result.iterations + fdCheapIterations + dimReduceIters;
@@ -4651,12 +5748,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                at, result.succeeded ? 1 : 0 );
             dryJ0 = j0; dryJ1 = j1;
         }
-        // pa_OptimaTailDryOnly 2: a warm call stopped on the slow tail of nearly vanished solid solutions is solved on
+        // pa_OptimaTailDryOnly 2 (3: also a cold call): a call stopped on the slow tail of nearly vanished solid solutions is solved on
         // from the stop point with those phases held at the floor, up to three times (each round may find another such
         // phase); the answer is then checked like any other. If a round fails, or a held phase wants to form, the call goes on from the first stop
         // point with no phase held, as if there had been no stop. DECIDE tailpin.
-        if( stallWatch->tailStop && !result.succeeded && R == 0 && !stallWatch->tailPhases.empty() )
+        bool tailPinRan = false;
+        auto runTailPin = [&]()
         {
+            tailPinRan = true;
             const Optima::State stopState = state;
             std::vector<long int> pinned;
             std::vector<double> pinLo, pinHi;
@@ -4724,7 +5823,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     }
                 g_tpdStrongSearch = strongWas;
             }
-            const bool keepHeld = pinOk && !( pinTpd < -std::max( pa_p->OptimaTpdAccept, 1e-6 ) );
+            // a member whose own lower bound lies above the floor may not be held below it
+            bool pinBoundsOk = true;
+            for( size_t q = 0; q < pinned.size(); q++ )
+                if( pinLo[q] > dcFloor * ( 1. + 1e-9 ) ) pinBoundsOk = false;
+            const bool keepHeld = pinOk && pinBoundsOk && !( pinTpd < -std::max( pa_p->OptimaTpdAccept, 1e-6 ) );
             if( !keepHeld )
                 for( size_t q = 0; q < pinned.size(); q++ ) { problem.xlower[pinned[q]] = pinLo[q]; problem.xupper[pinned[q]] = pinHi[q]; }
             long int itBack = 0;
@@ -4742,7 +5845,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             }
             native_trace_decide( "tailpin rounds=%ld phases=%ld species=%ld ok=%d held=%d tpd=%.3e back=%d it_back=%ld list=%s", rounds, nPh,
                                  (long)pinned.size(), pinOk ? 1 : 0, keepHeld ? 1 : 0, pinTpd, keepHeld ? 0 : 1, itBack, names.c_str() );
-        }
+        };
+        if( stallWatch->tailStop && !result.succeeded && R == 0 && !stallWatch->tailPhases.empty() )
+            runTailPin();
         // pa_OptimaTailStop: take the stop point as it stands when no phase wants to form or go.
         // The finish is not run first: it can drop a genuine trace phase (a carrier of a trace element).
         if( stallWatch->tailStop && !result.succeeded && R == 0 )
@@ -4758,8 +5863,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             // Every absent mixed solid must also pass the composition search: a near-degenerate swap
             // (a solid solution replaced by a pure phase of almost the same energy) passes the check above.
             double tTpd = 1e300; long int tTpdPh = -1, tNtpd = 0;
+            long int tTraceTpd = 0;   // pa_OptimaTailTraceTpd: mixed solids searched because of a trace amount
             if( tWorst < 0 )
             {
+                double xAll = 0.;
+                for( long int j = 0; j < L; j++ ) xAll += std::max( pm.X[j], 0. );
                 long int jb = 0;
                 for( long int k = 0; k < pm.FIs; k++ )
                 {
@@ -4768,6 +5876,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     bool allLo = n > 1;
                     for( long int j = jb; j < jb + n && allLo; j++ )
                         if( pm.X[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) ) allLo = false;
+                    // pa_OptimaTailTraceTpd: a mixed solid with only a trace amount can still want to form
+                    if( !allLo && n > 1 && pa_p->OptimaTailTraceTpd > 0 && pm.XF[k] <= 1e-9 * xAll ) { allLo = true; tTraceTpd++; }
                     if( allLo && ph != PH_AQUEL && ph != PH_GASMIX && ph != PH_PLASMA && ph != PH_FLUID
                         && ph != PH_SORPTION && ph != PH_POLYEL && ph != PH_ADSORPT && ph != PH_IONEX )
                     {
@@ -4794,8 +5904,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     if( tpd < tTpd ) { tTpd = tpd; tTpdPh = k; }
                 }
             const bool tTpdOk = !( tTpd < -std::max( pa_p->OptimaTpdAccept, 1e-6 ) );
-            native_trace_decide( "tailaccept stable=%d worst=%ld viol=%.3e absent=%d ntpd=%ld min_tpd=%.3e tpd_phase=%s",
-                                 tWorst < 0 ? 1 : 0, tWorst, tViol, tAbsent ? 1 : 0, tNtpd, tTpd,
+            native_trace_decide( "tailaccept stable=%d worst=%ld viol=%.3e absent=%d ntpd=%ld trace_tpd=%ld min_tpd=%.3e tpd_phase=%s",
+                                 tWorst < 0 ? 1 : 0, tWorst, tViol, tAbsent ? 1 : 0, tNtpd, tTraceTpd, tTpd,
                                  tTpdPh >= 0 ? char_array_to_string( pm.SF[tTpdPh], MAXPHNAME ).c_str() : "-" );
             if( tWorst < 0 && tTpdOk ) { result.succeeded = true; tailAccepted = true; }
             ipm_logger->info( "Optima: stopped on a flat tail; the stop point was {} (pa_OptimaTailStop)",
@@ -5324,6 +6434,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             // there and put back ones that were removed by mistake.
             {
                 const int kMaxPhaseSelectLoops = 5;
+                // pa_OptimaWaterCap: when the water is outweighed by its solutes, put the water back once per call
+                // before other phases are removed.
+                const bool waterCap = pa_p->OptimaWaterCap > 0;
+                bool psWaterDone = false;
                 // Same threshold as the final check, so this loop never chases a violation
                 // that check would not report.
                 // a cancelled call starts no phase-selection solve
@@ -5352,6 +6466,90 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                 psViol, psAbsent, &psRanked, &psCensus, "phasesel" );
                     if( psRanked.empty() )
                         break;                       // assemblage is self-consistent
+
+                    // pa_OptimaWaterCap: the water is outweighed by its solutes (or gone) while the assemblage is
+                    // not consistent. The water is put back once per call, up to the amount the bulk H and O can form,
+                    // before any other phase is removed. Not in the quick first try.
+                    {
+                        double ws = 0.;
+                        if( waterCap && !psWaterDone && !g_optimaFixAccept && pm.LO >= 0 && pm.LO < L
+                            && DetectSolventCollapseAndReseed( state.x.data(), problem.xupper[pm.LO], ws )
+                            && ws > 10. * state.x[pm.LO] )
+                        {
+                            native_trace_decide( "pswater loop=%ld water=%.3e seed=%.3e", (long)psLoop, state.x[pm.LO], ws );
+                            // a failed trial gives back the candidate that entered this step
+                            const Optima::State pwKeptState = state;
+                            const Optima::Result pwKeptResult = result;
+                            const bool pwKeptStalled = stallWatch->stalled;
+                            state.x[pm.LO] = ws;
+                            psWaterDone = true;
+                            // During this solve, a solid that holds H and O may not hold more than half of the
+                            // water seed. If it converges, the limits are removed for a second, free solve.
+                            std::vector<std::pair<long int,double>> pwCapped;
+                            {
+                                const long int xH = ic_index_by_name( pm, "H" );
+                                const long int xO = ic_index_by_name( pm, "O" );
+                                long int j0 = 0;
+                                for( long int k = 0; k < pm.FI && xH >= 0 && xO >= 0; k++ )
+                                {
+                                    const long int j1 = j0 + pm.L1[k];
+                                    const char pc = pm.PHC[k];
+                                    if( pc != PH_AQUEL && pc != PH_GASMIX && pc != PH_FLUID && pc != PH_PLASMA )
+                                        for( long int j = j0; j < j1 && j < L; j++ )
+                                        {
+                                            const double nW = std::min( pm.A[j*N + xH] / 2., pm.A[j*N + xO] );
+                                            if( nW < 1. ) continue;
+                                            const double cap = std::max( 0.5 * ws / nW, problem.xlower[j] );
+                                            if( cap >= problem.xupper[j] ) continue;
+                                            pwCapped.emplace_back( j, problem.xupper[j] );
+                                            problem.xupper[j] = cap;
+                                            state.x[j] = std::min( state.x[j], cap );
+                                        }
+                                    j0 = j1;
+                                }
+                            }
+                            // Without the stall guard these two solves get their own limit of 1000 iterations
+                            Optima::Options pwOptions = options;
+                            if( stallWatch->window <= 0 )
+                                pwOptions.maxiters = std::min( pwOptions.maxiters, 1000u );
+                            Optima::Solver solverPW;
+                            solverPW.setOptions( pwOptions );
+                            stallWatch->reset();
+                            Optima::State pwState = state;
+                            Optima::Result pwResult = timed_solve( solverPW, problem, pwState );
+                            applyStall( pwResult );
+                            optimaIterTotal += pwResult.iterations;
+                            if( !pwCapped.empty() )
+                            {
+                                native_trace_decide( "pswatercap capped=%ld it=%ld ok=%d", (long)pwCapped.size(),
+                                                     (long)pwResult.iterations, pwResult.succeeded ? 1 : 0 );
+                                for( const auto& c : pwCapped )
+                                    problem.xupper[c.first] = c.second;
+                            }
+                            // a failed capped solve gives no point for the free solve
+                            if( !pwCapped.empty() && pwResult.succeeded )
+                            {
+                                Optima::Solver solverPF;
+                                solverPF.setOptions( pwOptions );
+                                stallWatch->reset();
+                                pwResult = timed_solve( solverPF, problem, pwState );
+                                applyStall( pwResult );
+                                optimaIterTotal += pwResult.iterations;
+                            }
+                            if( pwResult.succeeded )
+                            {
+                                state = pwState;
+                                result = pwResult;
+                            }
+                            else
+                            {
+                                state = pwKeptState;
+                                result = pwKeptResult;
+                                stallWatch->stalled = pwKeptStalled;
+                            }
+                            continue;
+                        }
+                    }
 
                     // Walk the ranking rather than stopping at its head: an unactionable
                     // violation (the solvent phase, or a phSelState this tier may not touch)
@@ -5484,6 +6682,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     optimaIterTotal += psResult.iterations;
                     state = psState;
                     result = psResult;
+                    // pa_OptimaTailDryOnly 4: a phase-selection solve that stopped on the slow tail of nearly vanished
+                    // solid solutions gets the same hold as the first solve.
+                    if( pa_p->OptimaTailDryOnly >= 4 && !tailPinRan && stallWatch->tailStop && !result.succeeded && R == 0
+                        && !stallWatch->tailPhases.empty() )
+                    {
+                        native_trace_decide( "tailpinps loop=%ld", (long)psLoop );
+                        runTailPin();
+                    }
                 }
             }
 
@@ -5614,6 +6820,54 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         };
 
 
+        // pa_OptimaFinishPolish: a finish can leave a small mass-balance error that is then repaired without a new
+        // solve. A short Optima solve from the finished point converges the amounts; its answer is kept only if it
+        // converges. Used where the finish answer is taken as the answer (pa_OptimaFinishFirst and pa_OptimaFinish).
+        auto runFinishPolish = [&]( const char* site )
+        {
+            if( !( pa_p->OptimaFinishPolish > 0 ) || CalculationCancelled() ) return;
+            if( g_optimaInTrial && g_optimaIterBudget == 0 ) return;   // an optional trial with nothing left
+            const long int savedWindow = stallWatch->window;
+            const long int budgetSaved = g_optimaIterBudget;
+            stallWatch->window = 0;
+            stallWatch->reset();
+            stallWatch->timedOut = false;   // set by the solve that the finish repaired
+            const bool inTrial = g_optimaInTrial && budgetSaved >= 0;
+            // its own allowance, also after a used-up budget; inside an optional trial only what the trial has left
+            if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = inTrial ? std::min( 100L, budgetSaved ) : 100;
+            const long int polishSet = g_optimaIterBudget;
+            stallWatch->polish = true;
+            stallWatch->polishGiveUpN = pa_p->OptimaPolishGiveUp; stallWatch->polishSince = 0; stallWatch->polishRefEx = 0.;
+            stallWatch->polishGiveUp = false;
+            if( const char* pf = std::getenv( "GEMS3K_POLISH_PROBE" ) ) stallWatch->polishProbe = std::fopen( pf, "a" );
+            Optima::Solver solverFP;
+            Optima::Options fpOptions = options;
+            fpOptions.maxiters = 100;
+            solverFP.setOptions( fpOptions );
+            Optima::State  fpState  = state;
+            Optima::Result fpResult;
+            bool fpThrew = false;
+            // the polish is optional: an error in it keeps the converged finish
+            try { fpResult = timed_solve( solverFP, problem, fpState ); }
+            catch( TError& ) { fpThrew = true; }
+            catch( std::exception& ) { fpThrew = true; }
+            optimaIterTotal += fpResult.iterations;
+            const bool fpOk = !fpThrew && fpResult.succeeded && !stallWatch->timedOut && !stallWatch->polishGiveUp;
+            native_trace_decide( "finpolish ok=%d it=%ld site=%s giveup=%d", fpOk ? 1 : 0, (long int)fpResult.iterations, site,
+                                 stallWatch->polishGiveUp ? 1 : 0 );
+            if( stallWatch->polishGiveUp )
+                ipm_logger->debug( "Optima: the finish polish made no progress for {} steps; the finish answer is kept",
+                                   pa_p->OptimaPolishGiveUp );
+            stallWatch->polish = false;
+            if( stallWatch->polishProbe ) { std::fclose( stallWatch->polishProbe ); stallWatch->polishProbe = nullptr; }
+            stallWatch->window = savedWindow;
+            stallWatch->timedOut = false;
+            g_optimaIterBudget = inTrial ? std::max( 0L, budgetSaved - std::max( 0L, polishSet - g_optimaIterBudget ) ) : budgetSaved;
+            if( fpOk ) state = fpState;
+            // the solve evaluated other points: put the kept answer back in either case
+            for( long int j = 0; j < L; j++ ) { pm.X[j] = pm.Y[j] = state.x[j]; }
+            for( long int i = 0; i < N; i++ ) pm.U[i] = -state.ye[i];
+        };
         // pa_OptimaFinishFirst: a stalled failed solve first tries the Newton finish on its own end point.
         // The finish keeps its phase set, so its answer is taken only if no phase then wants to form;
         // otherwise the re-solves below run as before.
@@ -5642,9 +6896,87 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 for( long int j = 0; j < L; j++ ) state.x[j] = pm.X[j];
                 for( long int i = 0; i < N; i++ ) state.ye[i] = -pm.U[i];
                 result.succeeded = true;
+                runFinishPolish( "first" );
             }
             else if( !ok )
                 finishFirstFailed = true;
+            // pa_OptimaHydDissolve: the water phase is absent but would form, and hydrated solids are present.
+            // Once per call, the smallest hydrate gives its water to the water phase and is held out for one solve.
+            // If that solve converges, its bounds are given back and a free solve follows.
+            const bool hydDissolve = pa_p->OptimaHydDissolve > 0;
+            long int aqIdx = -1;
+            for( long int k = 0; k < pm.FIs; k++ ) if( pm.PHC[k] == PH_AQUEL ) { aqIdx = k; break; }
+            if( hydDissolve && !g_hydDissolveDone && ok && ffAbsent && ffWorst >= 0 && ffWorst == aqIdx && pm.LO >= 0 && pm.LO < L )
+            {
+                const long int xH = ic_index_by_name( pm, "H" );
+                const long int xO = ic_index_by_name( pm, "O" );
+                long int hj = -1; double hW = 0., hX = 1e300;
+                long int j0 = 0;
+                for( long int k = 0; k < pm.FI && xH >= 0 && xO >= 0; k++ )
+                {
+                    const long int j1 = j0 + pm.L1[k];
+                    const char pc = pm.PHC[k];
+                    if( pc != PH_AQUEL && pc != PH_GASMIX && pc != PH_FLUID && pc != PH_PLASMA )
+                        for( long int j = j0; j < j1 && j < L; j++ )
+                        {
+                            const double nW = std::min( pm.A[j*N + xH] / 2., pm.A[j*N + xO] );
+                            // A hydrate with at least 4 water and at least 1 % of the water the bulk can form
+                            if( nW < 4. || pm.X[j] <= presenceThreshold ) continue;
+                            if( nW * pm.X[j] < 0.01 * std::min( pm.B[xH] / 2., pm.B[xO] ) ) continue;
+                            if( pm.X[j] < hX ) { hX = pm.X[j]; hj = j; hW = nW; }
+                        }
+                    j0 = j1;
+                }
+                const double fixAt = hj >= 0 ? std::max( problem.xlower[hj], dcFloor ) : 0.;
+                if( hj >= 0 && hX > fixAt )
+                {
+                    g_hydDissolveDone = true;
+                    // the trial seed is built apart: `state` changes only if the free solve succeeds
+                    Optima::State hdState = state;
+                    const bool hdKeptStalled = stallWatch->stalled;
+                    for( long int j = 0; j < L; j++ ) hdState.x[j] = pm.X[j];
+                    for( long int i = 0; i < N; i++ ) hdState.ye[i] = -pm.U[i];
+                    const double lo0 = problem.xlower[hj], hi0 = problem.xupper[hj];
+                    // only the water of the hydrate amount that leaves goes to the water phase
+                    hdState.x[pm.LO] = std::min( hdState.x[pm.LO] + hW * ( hX - fixAt ), problem.xupper[pm.LO] );
+                    hdState.x[hj] = fixAt;
+                    problem.xlower[hj] = fixAt;
+                    problem.xupper[hj] = fixAt;
+                    // Without the stall guard these two solves get their own limit of 1000 iterations
+                    Optima::Options hdOptions = options;
+                    if( stallWatch->window <= 0 )
+                        hdOptions.maxiters = std::min( hdOptions.maxiters, 1000u );
+                    Optima::Solver solverHD;
+                    solverHD.setOptions( hdOptions );
+                    stallWatch->reset();
+                    Optima::Result hdResult = timed_solve( solverHD, problem, hdState );
+                    applyStall( hdResult );
+                    optimaIterTotal += hdResult.iterations;
+                    const long int itHeld = hdResult.iterations;
+                    const bool okHeld = hdResult.succeeded;
+                    problem.xlower[hj] = lo0;
+                    problem.xupper[hj] = hi0;
+                    if( okHeld )   // a failed held solve gives no point for the free solve
+                    {
+                        Optima::Solver solverHF;
+                        solverHF.setOptions( hdOptions );
+                        stallWatch->reset();
+                        hdResult = timed_solve( solverHF, problem, hdState );
+                        applyStall( hdResult );
+                        optimaIterTotal += hdResult.iterations;
+                    }
+                    native_trace_decide( "hyddissolve species=%ld nW=%.3g amount=%.3e held_it=%ld held_ok=%d free_it=%ld free_ok=%d",
+                                         hj, hW, hX, itHeld, okHeld ? 1 : 0, (long)hdResult.iterations, hdResult.succeeded ? 1 : 0 );
+                    if( hdResult.succeeded )
+                    {
+                        state = hdState;
+                        result = hdResult;
+                        finishFirstFailed = false;
+                    }
+                    else
+                        stallWatch->stalled = hdKeptStalled;   // the incumbent keeps its own stall state
+                }
+            }
         }
 
         // ---- Last resort: the stall watch's own safety net ----------------------
@@ -5661,9 +6993,12 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         if( skipFullBudgetResolves && !result.succeeded )
             native_trace_decide( "warmfailfast stalled=%d", stallWatch->stalled ? 1 : 0 );
         // When the call will be re-run with the stall escape off (escretry), that attempt carries the net instead.
-        const bool netLeftToRetry = g_optimaEscRetryNext && !g_optimaLSEscapeOff;
+        const bool netLeftToRetry = g_optimaEscRetryNext && !g_optimaLSEscapeOff && ( !g_netDeferArmed || g_noWaterHandOff );
         if( netLeftToRetry && !result.succeeded && stallWatch->stalled && stallWatch->window > 0 )
+        {
             native_trace_decide( "stallnet skipped=escretry" );
+            g_optimaNetSkipped = true;
+        }
         if( !skipFullBudgetResolves && !netLeftToRetry && !result.succeeded && stallWatch->stalled && stallWatch->window > 0 )
         {
             ipm_logger->info( "Optima: all retries failed after a stall. Solving once more with the "
@@ -5675,9 +7010,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             Optima::Solver solverNS;     // fresh instance, per the retry-ordering note above
             // pa_OptimaStallNetFactor: the net gets a multiple of the iterations after which the first solve stalled
             Optima::Options netOptions = options;
+            // pa_OptimaStallNetFloor: the smallest net allowance
             if( pa_p->OptimaStallNetFactor > 0 && stallWatch->stallAt > 0 )
                 netOptions.maxiters = (unsigned)std::min( (long int)options.maxiters,
-                                          std::max( 2000L, pa_p->OptimaStallNetFactor * stallWatch->stallAt ) );
+                                          std::max( pa_p->OptimaStallNetFloor, pa_p->OptimaStallNetFactor * stallWatch->stallAt ) );
             solverNS.setOptions( netOptions );
             Optima::State  nsState  = initialState;
             Optima::Result nsResult = timed_solve( solverNS, problem, nsState );
@@ -5941,6 +7277,25 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 if( pm.X[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) && pm.X[j] <= 1e-11 * bSc &&
                     problem.xupper[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) )
                     finishTrace = true;
+            // pa_OptimaFinishSkip: the finish is skipped when every free trace species is already stationary
+            if( finishTrace && pa_p->OptimaFinishSkip > 0. )
+            {
+                TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+                CalculateActivityCoefficients( LINK_UX_MODE );
+                PrimalChemicalPotentials( pm.F, pm.X, pm.XF, pm.XFA );
+                double maxg = 0.; long int ntr = 0;
+                for( long int j = 0; j < L; j++ )
+                    if( pm.X[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) && pm.X[j] <= 1e-11 * bSc &&
+                        problem.xupper[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) )
+                    {
+                        double g = pm.F[j];   // reduced gradient F_j - sum_i U_i A_ij, with U = -ye
+                        for( long int i = 0; i < N; i++ ) g += state.ye[i] * pm.A[ i + j*N ];
+                        maxg = std::max( maxg, std::fabs( g ) ); ntr++;
+                    }
+                const bool skip = maxg < pa_p->OptimaFinishSkip;
+                native_trace_decide( "finishskip ntrace=%ld maxg=%.3e tol=%.1e skip=%d", ntr, maxg, pa_p->OptimaFinishSkip, skip ? 1 : 0 );
+                if( skip ) finishTrace = false;
+            }
         }
         // A finish already tried on this same failed end point is not repeated.
         if( pa_p->OptimaFinish > 0 && ( !result.succeeded || finishTrace ) && R == 0 && !CalculationCancelled()
@@ -5956,6 +7311,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 for( long int j = 0; j < L; j++ ) state.x[j] = pm.X[j];
                 for( long int i = 0; i < N; i++ ) state.ye[i] = -pm.U[i];
                 result.succeeded = true;
+                runFinishPolish( "finish" );
             }
         }
 
@@ -6613,9 +7969,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 // pa_OptimaAcceptRepair: when the test fails only on the per-IC mass balance,
                 // apply MassBalanceReproject() and re-test; restore if mb_rel stays > 1.
                 // A certified leveling start may also repair a rounding-size balance error, and so may a tail
-                // stop or the solve after it, as an answer that converged would be.
+                // stop or the solve after it, as an answer that converged would be. So may the Optima leg of HOP/SHP
+                // that starts from native's converged answer (only there is g_hopNativePH set).
                 const bool accRepair = pa_p->OptimaAcceptRepair > 0
-                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff;
+                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff
+                    || ( pa_p->HopAcceptRepair > 0 && std::isfinite( g_hopNativePH ) );   // pa_HopAcceptRepair
                 if( ok && mbRelWorst > 1. && accRepair )
                 {
                     std::vector<double> Ysave( pm.Y, pm.Y + pm.L );
@@ -6678,7 +8036,12 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         {
             CalculateConcentrations( pm.X, pm.XF, pm.XFA );
             const bool insane = !g_aqueousAbsent && ( pm.pH < -2. || pm.pH > 16. || pm.IC > 100. );
-            if( insane )
+            // The Optima leg of HOP/SHP that ends at the pH of native's converged answer: two solvers agree.
+            const bool nativeAgrees = pa_p->HopPHAgree > 0. && std::isfinite( g_hopNativePH )   // pa_HopPHAgree
+                && std::fabs( pm.pH - g_hopNativePH ) <= pa_p->HopPHAgree;
+            if( insane && nativeAgrees )
+                native_trace_decide( "aqsanity-hop pH=%.3f native=%.3f IS=%.3e kept=1", pm.pH, g_hopNativePH, pm.IC );
+            if( insane && !nativeAgrees )
             {
                 result.succeeded = false;
                 native_trace_decide( "aqsanity pH=%.3f IS=%.3e", pm.pH, pm.IC );
@@ -7191,9 +8554,16 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         // The Optima leg changes the bulk composition and the control results; keep them.
         const std::vector<double> Bsave( pm.B, pm.B + pm.N );
         const std::vector<EqControlCondition> controlsSave = optima_control_conditions;
+        // Native's verdict and the per-phase data that CalculateConcentrations() does not recompute.
+        const long int mkNative = pm.MK, pzNative = pm.PZ;
+        const std::vector<double> Csave( pm.C, pm.C + pm.N ), FalpSave( pm.Falp, pm.Falp + pm.FI );
+        const std::vector<double> zeroedFloorSave = zeroed_floor_amount;
+        const std::vector<char> floorParkedSave = phase_floor_parked;
+        const double prevScFactSave = prev_scfact;
         // Restore native's converged primal and dual, and recompute every quantity
         // derived from the primal, which the Optima leg's objective may have changed.
-        auto restoreNative = [&]( const std::string& what ) {
+        // asOk: the leg was cut by kHopLegCap after a converged native answer; that answer is then reported as OK.
+        auto restoreNative = [&]( const std::string& what, bool asOk = false ) {
             for( long int j = 0; j < pm.L; j++ ) pm.Y[j] = pm.X[j] = Ysave[(size_t)j];
             for( long int i = 0; i < pm.N; i++ ) pm.U[i] = Usave[(size_t)i];
             // pm.FX too: the Optima leg resets it to kTotalGibbsEnergyUnset. Native's value
@@ -7205,6 +8575,19 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
             CalculateActivityCoefficients( LINK_UX_MODE );
             CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+            for( long int i = 0; i < pm.N; i++ ) pm.C[i] = Csave[(size_t)i];
+            for( long int k = 0; k < pm.FI; k++ ) pm.Falp[k] = FalpSave[(size_t)k];
+            zeroed_floor_amount = zeroedFloorSave;
+            phase_floor_parked = floorParkedSave;
+            prev_scfact = prevScFactSave;
+            pm.PZ = pzNative;
+            // only a clean native answer is reported as OK
+            if( asOk && mkNative == 0 && pzNative == 0 )
+            {
+                pm.MK = 0;
+                setErrorMessage( 0, "", "" );
+                return;
+            }
             // Soft failure (pm.MK = 2, read by testMulti()): native's answer is reported.
             pm.MK = 2;
             std::string buf = std::string("Optima leg failed after a successful native solve (")
@@ -7213,13 +8596,43 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             ipm_logger->warn( "HOP: Optima leg failed after a good native solve ({}). Native's own "
                                "answer is returned as BAD_GEM_HOP. Try: AOP, or check the bulk "
                                "composition for very small amounts", what ); };
+        // native's pH, for the water check of the Optima leg (reset when the leg ends, also on a throw)
+        struct HopPH { HopPH( double v ) { g_hopNativePH = v; } ~HopPH() { g_hopNativePH = std::numeric_limits<double>::quiet_NaN(); } } hopPH( pm.pH );
+        // A leg from native's converged answer usually needs a few steps. One that has not finished after
+        // kHopLegCap steps walks a nearly flat direction; native's answer is then kept, as AIA would return it.
+        // Not with a pH or Eh target: native's answer does not meet the target.
+        const long int kHopLegCap = base_param()->HopLegCap;   // pa_HopLegCap
+        const bool capOn = kHopLegCap > 0 && controlsSave.empty();
+        struct LegBudget {
+            long int outer;
+            explicit LegBudget( long int n ) : outer( g_optimaIterBudget ) { if( n >= 0 ) g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }
+            ~LegBudget() { g_optimaIterBudget = outer; }
+        } legBudget( capOn ? kHopLegCap : -1 );
+        // the leg used all its steps (other stop rules also empty the budget, so count the steps)
+        auto capHit = [&]() { return capOn && ipmO >= kHopLegCap && ( legBudget.outer < 0 || legBudget.outer > kHopLegCap ); };
         try
         {
             calcTime += CalculateEquilibriumStateOptima( fiaO, ipmO, false,
                               /* runKinetics */ false );  // the native leg already advanced it
             // a leg that stops without converging and without an error (pa_DW = 0) gives native's answer back,
             // as a leg that throws does; a converged leg that fails a later check keeps its own answer
-            if( pm.MK == 2 && optima_soft_unconverged )
+            if( capHit() )
+            {
+                // A cut leg's end point that passed the acceptance test and has a lower G is kept;
+                // otherwise native's converged answer is kept.
+                const bool optimaLower = pm.MK == 0 && pm.FX != kTotalGibbsEnergyUnset && FXsave != kTotalGibbsEnergyUnset
+                    && pm.FX < FXsave - 1e-9 * std::max( 1., std::fabs( FXsave ) );
+                if( optimaLower )
+                    native_trace_decide( "hop-legcap cap=%ld path=returned mk=0 gopt=%.12e gnat=%.12e kept=optima status=ok",
+                                         kHopLegCap, pm.FX, FXsave );
+                else
+                {
+                    native_trace_decide( "hop-legcap cap=%ld path=returned mk=%ld gopt=%.12e gnat=%.12e restored=native status=%s",
+                                         kHopLegCap, (long)pm.MK, pm.FX, FXsave, ( mkNative || pzNative ) ? "bad" : "ok" );
+                    restoreNative( "leg cut at pa_HopLegCap", true );
+                }
+            }
+            else if( pm.MK == 2 && optima_soft_unconverged )
             {
                 native_trace_decide( "hop-softfail restored=native" );
                 restoreNative( "not converged" );
@@ -7229,7 +8642,11 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         {
             // fiaO/ipmO were set by CalculateEquilibriumStateOptima()'s own catch before it
             // re-threw; the iterations spent are kept, only the state is discarded.
-            restoreNative( oerr.title + ": " + oerr.mess );
+            const bool cut = capHit();
+            if( cut )
+                native_trace_decide( "hop-legcap cap=%ld path=thrown restored=native status=%s", kHopLegCap,
+                                     ( mkNative || pzNative ) ? "bad" : "ok" );
+            restoreNative( oerr.title + ": " + oerr.mess, cut );
         }
     }
 
@@ -7247,8 +8664,18 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
 double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIPM )
 {
     const long int cap = base_param()->NativeOptimaFinish;
-    if( cap <= 0 || !trace_growth_stuck || pm.MK || pm.PZ || !optima_control_conditions.empty() )
+    // pa_NativeFinishTarget: a native call does not use a stored pH or Eh target, so the finish runs without it and
+    // the target is put back after.
+    const bool tgtFree = native_finish_ignores_target( base_param() );
+    if( cap <= 0 || !trace_growth_stuck || pm.MK || pm.PZ || ( !optima_control_conditions.empty() && !tgtFree ) )
         return 0.;
+    if( !optima_control_conditions.empty() )
+        native_trace_decide( "nativefinishtarget aside=%ld", (long)optima_control_conditions.size() );
+    struct ControlsAside {
+        std::vector<EqControlCondition>& c; std::vector<EqControlCondition> keep;
+        explicit ControlsAside( std::vector<EqControlCondition>& v ) : c( v ), keep( v ) { c.clear(); }
+        ~ControlsAside() { c = keep; }
+    } controlsAside( optima_control_conditions );
     NativeHelperScope nativeHelper;
     const long int savedPNP = pm.pNP, savedMK = pm.MK, savedPZ = pm.PZ;
     // An exact copy of native's whole state: when Optima's answer is not kept, every value is put back,
@@ -7342,6 +8769,262 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     return dt;
 }
 
+// pa_OptimaCopySwap: two copies of one solid solution (same end-member formulas and standard energies, different
+// mixing parameters) are two valleys; Optima can stop in the higher one. If one copy holds the phase and the other is absent, the amounts are
+// moved to the other copy and solved warm once (iteration cap 300); the answer with the lower G is kept, otherwise every
+// value is put back.
+double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
+{
+    if( base_param()->OptimaCopySwap <= 0 || pm.MK || pm.PZ || !optima_control_conditions.empty() )
+        return 0.;
+    const long int N = pm.N, FIs = pm.FIs;
+    std::vector<long int> start( (size_t)pm.FI + 1, 0 );
+    for( long int k = 0; k < pm.FI; k++ ) start[(size_t)k+1] = start[(size_t)k] + pm.L1[k];
+    auto formula = [&]( long int j ) { return std::vector<double>( pm.A + j*N, pm.A + (j+1)*N ); };
+    auto amount = [&]( long int k ) { double t = 0.; for( long int j = start[(size_t)k]; j < start[(size_t)k+1]; j++ ) t += pm.Y[j]; return t; };
+    auto solid = [&]( long int k ) { return pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS; };
+    long int from = -1, to = -1; std::vector<long int> map;
+    for( long int a = 0; a < FIs && from < 0; a++ )
+    {
+        if( pm.L1[a] < 2 || !solid( a ) || !( amount( a ) > pm.DSM ) ) continue;
+        for( long int b = 0; b < FIs; b++ )
+        {
+            if( b == a || pm.L1[b] != pm.L1[a] || !solid( b ) || amount( b ) > pm.DSM ) continue;
+            std::vector<long int> m( (size_t)pm.L1[a], -1 ); std::vector<char> usedR( (size_t)pm.L1[b], 0 ); bool ok = true;
+            for( long int q = 0; q < pm.L1[a] && ok; q++ )
+            {
+                // one to one: same formula and same standard energy (a copy has both; bcc and fcc do not)
+                for( long int r = 0; r < pm.L1[b]; r++ )
+                    if( !usedR[(size_t)r] && formula( start[(size_t)a]+q ) == formula( start[(size_t)b]+r )
+                        && pm.G0[start[(size_t)a]+q] == pm.G0[start[(size_t)b]+r] ) { m[(size_t)q] = r; usedR[(size_t)r] = 1; break; }
+                ok = m[(size_t)q] >= 0;
+            }
+            if( !ok ) continue;
+            // the same trial was rejected on this node before: skipped, but tried again after 20 calls
+            if( a == copySwapRejFrom && b == copySwapRejTo && copySwapRejSkips < 20 )
+            {
+                copySwapRejSkips++;
+                native_trace_decide( "copyswap skip from=%ld to=%ld skips=%ld", (long)a, (long)b, (long)copySwapRejSkips );
+                continue;
+            }
+            from = a; to = b; map = m; break;
+        }
+    }
+    if( from < 0 ) return 0.;
+    auto snap = [&]( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
+    const std::vector<double> X0 = snap( pm.X, pm.L ), XF0 = snap( pm.XF, pm.FI ), XFA0 = snap( pm.XFA, pm.FIs );
+    const double Gans = TotalGibbsEnergy();
+    for( long int j = 0; j < pm.L; j++ )   pm.X[j]   = X0[(size_t)j];
+    for( long int k = 0; k < pm.FI; k++ )  pm.XF[k]  = XF0[(size_t)k];
+    for( long int k = 0; k < pm.FIs; k++ ) pm.XFA[k] = XFA0[(size_t)k];
+    const std::vector<double> Ys = snap( pm.Y, pm.L ), Xs = snap( pm.X, pm.L ), Us = snap( pm.U, pm.N ), Bs = snap( pm.B, pm.N ),
+        G0s = snap( pm.G0, pm.L ), fDQFs = snap( pm.fDQF, pm.L ), F0s = snap( pm.F0, pm.L ), Gs = snap( pm.G, pm.L ),
+        Fs = snap( pm.F, pm.L ), lnGams = snap( pm.lnGam, pm.L ), Gammas = snap( pm.Gamma, pm.L ), DULs = snap( pm.DUL, pm.L ),
+        DLLs = snap( pm.DLL, pm.L ), FitVars = snap( pm.FitVar, 5 ), BFs = snap( pm.BF, pm.FIs * pm.N ), BFCs = snap( pm.BFC, pm.N );
+    const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
+    // a rejected trial also gives back the mass-balance residuals and the sensitivity of the kept answer
+    const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb, Falp0 = snap( pm.Falp, pm.FI );
+    const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
+    const double FXs = pm.FX, scf0 = prev_scfact;
+    const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
+    const double moved = amount( from );
+    for( long int q = 0; q < pm.L1[from]; q++ )
+    {
+        const long int jf = start[(size_t)from] + q, jt = start[(size_t)to] + map[(size_t)q];
+        pm.Y[jt] += pm.Y[jf]; pm.X[jt] = pm.Y[jt]; pm.Y[jf] = pm.X[jf] = 0.;
+    }
+    long int fia = 0, ipm = 0; double dt = 0., Gnew = 0.; bool accept = false; std::string why;
+    // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
+    // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
+    struct Budget {
+        long int outer, allowance; bool trialWas;
+        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ), trialWas( g_optimaInTrial )
+        { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
+        ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
+                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
+                    g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
+    } budget( 300 );
+    pm.pNP = 1;
+    try
+    {
+        dt = CalculateEquilibriumStateOptima( fia, ipm, false, /* runKinetics */ false );
+        Gnew = pm.FX;
+        if( pm.MK || pm.PZ ) why = "notclean";
+        else if( !( Gnew < Gans - 1e-8 * std::max( fabs( Gans ), 1. ) ) ) why = "notlower";
+        else accept = true;
+    }
+    catch( TError& ) { why = "failed"; }
+    if( !accept )
+    {
+        for( long int j = 0; j < pm.L; j++ )
+        {
+            pm.Y[j] = Ys[(size_t)j]; pm.X[j] = Xs[(size_t)j]; pm.G0[j] = G0s[(size_t)j]; pm.fDQF[j] = fDQFs[(size_t)j];
+            pm.F0[j] = F0s[(size_t)j]; pm.G[j] = Gs[(size_t)j]; pm.F[j] = Fs[(size_t)j]; pm.lnGam[j] = lnGams[(size_t)j];
+            pm.Gamma[j] = Gammas[(size_t)j]; pm.DUL[j] = DULs[(size_t)j]; pm.DLL[j] = DLLs[(size_t)j];
+        }
+        for( long int i = 0; i < pm.N; i++ ) { pm.U[i] = Us[(size_t)i]; pm.B[i] = Bs[(size_t)i]; }
+        std::copy( FitVars.begin(), FitVars.end(), pm.FitVar );
+        if( pm.BF && !BFs.empty() ) std::copy( BFs.begin(), BFs.end(), pm.BF );
+        if( pm.BFC && !BFCs.empty() ) std::copy( BFCs.begin(), BFCs.end(), pm.BFC );
+        zeroed_floor_amount = zeroed0; phase_floor_parked = parked0; prev_scfact = scf0;
+        if( pm.C && !Cs0.empty() ) std::copy( Cs0.begin(), Cs0.end(), pm.C );
+        if( pm.Falp && !Falp0.empty() ) std::copy( Falp0.begin(), Falp0.end(), pm.Falp );
+        optima_dndb = dndb0; optima_dndb_rows = dndbRows0; optima_dndb_cols = dndbCols0;
+        pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
+        TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+        CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
+    }
+    pm.pNP = savedPNP;
+    pm.ITF = itf0 + fia; pm.ITG = itg0 + ipm;   // the reported count holds the first solve and the trial
+    if( accept ) copySwapRejFrom = copySwapRejTo = -1;
+    else { copySwapRejFrom = from; copySwapRejTo = to; copySwapRejSkips = 0; }
+    native_trace_decide( "copyswap from=%s to=%s ok=%d why=%s gans=%.10f gnew=%.10f moved=%.4e fia=%ld ipm=%ld",
+                         char_array_to_string( pm.SF[from] + MAXSYMB, MAXPHNAME ).c_str(),
+                         char_array_to_string( pm.SF[to] + MAXSYMB, MAXPHNAME ).c_str(),
+                         accept ? 1 : 0, accept ? "-" : why.c_str(), Gans, Gnew, moved, (long)fia, (long)ipm );
+    if( accept )
+        ipm_logger->debug( "Optima: the other copy of a solid solution gave a lower G by {:.3g} RT; that answer is kept", Gans - Gnew );
+    NumIterFIA += fia; NumIterIPM += ipm;
+    return dt;
+}
+
+// pa_OptimaTpdReseed: a solid solution that holds almost nothing can sit on the wrong side of its own miscibility gap, where it
+// cannot grow; the phase stability test at the answer finds the composition where it would lower G. The phase is put there with
+// a tenth of the solids' amount and solved warm once (iteration cap 300); the answer with the lower G is kept, otherwise every
+// value is put back. A present phase is seeded there only after its content has moved to a nearly absent phase with the same
+// end-member formulas (it holds the other side of the gap).
+double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
+{
+    if( base_param()->OptimaTpdReseed <= 0 || pm.MK || pm.PZ || !optima_control_conditions.empty() )
+        return 0.;
+    double total = 0., solids = 0.;
+    long int jb = 0;
+    for( long int k = 0; k < pm.FI; k++ )
+    {
+        for( long int j = jb; j < jb + pm.L1[k]; j++ )
+        {
+            total += std::max( pm.X[j], 0. );
+            if( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS ) solids += std::max( pm.X[j], 0. );
+        }
+        jb += pm.L1[k];
+    }
+    std::vector<long int> start( (size_t)pm.FI + 1, 0 );
+    for( long int k = 0; k < pm.FI; k++ ) start[(size_t)k+1] = start[(size_t)k] + pm.L1[k];
+    // only a non-ideal solid solution can have a miscibility gap; an ideal one never needs a second composition
+    auto solidSS = [&]( long int k ) { return k < pm.FIs && pm.L1[k] > 1 && ( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS )
+                                              && pm.sMod[k][SPHAS_TYP] != SM_IDEAL; };
+    auto nearAbsent = [&]( long int k ) { return pm.XF[k] < 1e-9 * total; };
+    // a nearly absent phase with the same end-member formulas as k, which can take over k's present content (-1 if none)
+    auto partner = [&]( long int k, std::vector<long int>& map ) -> long int
+    {
+        for( long int b = 0; b < pm.FIs; b++ )
+        {
+            if( b == k || !solidSS( b ) || !nearAbsent( b ) || pm.L1[b] != pm.L1[k] ) continue;
+            std::vector<long int> m( (size_t)pm.L1[k], -1 ); std::vector<char> usedR( (size_t)pm.L1[b], 0 ); bool ok = true;
+            for( long int q = 0; q < pm.L1[k] && ok; q++ )
+            {
+                for( long int r = 0; r < pm.L1[b]; r++ )   // one to one: each end-member of b takes one of k
+                    if( !usedR[(size_t)r]
+                        && std::equal( pm.A + (start[(size_t)k]+q)*pm.N, pm.A + (start[(size_t)k]+q+1)*pm.N, pm.A + (start[(size_t)b]+r)*pm.N ) )
+                    { m[(size_t)q] = r; usedR[(size_t)r] = 1; break; }
+                ok = m[(size_t)q] >= 0;
+            }
+            if( ok ) { map = m; return b; }
+        }
+        return -1;
+    };
+    // the most unstable solid solution at the answer's potentials: a nearly absent one is seeded there; a present one is seeded
+    // there after its content has moved to a nearly absent phase with the same formulas
+    long int best = -1, bestTo = -1; double bestTpd = -1e-4; std::vector<double> bestY; std::vector<long int> bestMap;
+    const bool strongWas = g_tpdStrongSearch;
+    g_tpdStrongSearch = true;   // the other side of a gap needs the search over the whole composition range
+    for( long int k = 0; k < pm.FIs; k++ )
+    {
+        if( !solidSS( k ) ) continue;
+        std::vector<long int> map; long int to = -1;
+        if( !nearAbsent( k ) && ( to = partner( k, map ) ) < 0 ) continue;
+        std::vector<double> yb;
+        const double tpd = NativeTpdPhase( k, start[(size_t)k], yb );
+        if( !g_tpdTrialThrew && tpd < bestTpd ) { bestTpd = tpd; best = k; bestTo = to; bestY = yb; bestMap = map; }
+    }
+    g_tpdStrongSearch = strongWas;
+    if( best < 0 || !( solids > 0. ) ) return 0.;
+    const long int bestStart = start[(size_t)best];
+    auto snap = [&]( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
+    const double Gans = TotalGibbsEnergy();
+    const std::vector<double> Ys = snap( pm.Y, pm.L ), Xs = snap( pm.X, pm.L ), Us = snap( pm.U, pm.N ), Bs = snap( pm.B, pm.N ),
+        G0s = snap( pm.G0, pm.L ), fDQFs = snap( pm.fDQF, pm.L ), F0s = snap( pm.F0, pm.L ), Gs = snap( pm.G, pm.L ),
+        Fs = snap( pm.F, pm.L ), lnGams = snap( pm.lnGam, pm.L ), Gammas = snap( pm.Gamma, pm.L ), DULs = snap( pm.DUL, pm.L ),
+        DLLs = snap( pm.DLL, pm.L ), FitVars = snap( pm.FitVar, 5 ), BFs = snap( pm.BF, pm.FIs * pm.N ), BFCs = snap( pm.BFC, pm.N );
+    const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
+    // a rejected trial also gives back the mass-balance residuals and the sensitivity of the kept answer
+    const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb, Falp0 = snap( pm.Falp, pm.FI );
+    const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
+    const double FXs = pm.FX, scf0 = prev_scfact;
+    const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
+    const double amt = 0.1 * solids;
+    for( long int q = 0; q < pm.L1[best]; q++ )
+    {
+        if( bestTo >= 0 )
+        {
+            const long int jt = start[(size_t)bestTo] + bestMap[(size_t)q];
+            pm.Y[jt] += pm.Y[bestStart+q]; pm.X[jt] = pm.Y[jt];
+        }
+        pm.Y[bestStart+q] = pm.X[bestStart+q] = amt * bestY[(size_t)q];
+    }
+    long int fia = 0, ipm = 0; double dt = 0., Gnew = 0.; bool accept = false; std::string why;
+    // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
+    // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
+    struct Budget {
+        long int outer, allowance; bool trialWas;
+        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ), trialWas( g_optimaInTrial )
+        { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
+        ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
+                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
+                    g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
+    } budget( 300 );
+    pm.pNP = 1;
+    try
+    {
+        dt = CalculateEquilibriumStateOptima( fia, ipm, false, /* runKinetics */ false );
+        Gnew = pm.FX;
+        if( pm.MK || pm.PZ ) why = "notclean";
+        else if( !( Gnew < Gans - 1e-8 * std::max( fabs( Gans ), 1. ) ) ) why = "notlower";
+        else accept = true;
+    }
+    catch( TError& ) { why = "failed"; }
+    if( !accept )
+    {
+        for( long int j = 0; j < pm.L; j++ )
+        {
+            pm.Y[j] = Ys[(size_t)j]; pm.X[j] = Xs[(size_t)j]; pm.G0[j] = G0s[(size_t)j]; pm.fDQF[j] = fDQFs[(size_t)j];
+            pm.F0[j] = F0s[(size_t)j]; pm.G[j] = Gs[(size_t)j]; pm.F[j] = Fs[(size_t)j]; pm.lnGam[j] = lnGams[(size_t)j];
+            pm.Gamma[j] = Gammas[(size_t)j]; pm.DUL[j] = DULs[(size_t)j]; pm.DLL[j] = DLLs[(size_t)j];
+        }
+        for( long int i = 0; i < pm.N; i++ ) { pm.U[i] = Us[(size_t)i]; pm.B[i] = Bs[(size_t)i]; }
+        std::copy( FitVars.begin(), FitVars.end(), pm.FitVar );
+        if( pm.BF && !BFs.empty() ) std::copy( BFs.begin(), BFs.end(), pm.BF );
+        if( pm.BFC && !BFCs.empty() ) std::copy( BFCs.begin(), BFCs.end(), pm.BFC );
+        zeroed_floor_amount = zeroed0; phase_floor_parked = parked0; prev_scfact = scf0;
+        if( pm.C && !Cs0.empty() ) std::copy( Cs0.begin(), Cs0.end(), pm.C );
+        if( pm.Falp && !Falp0.empty() ) std::copy( Falp0.begin(), Falp0.end(), pm.Falp );
+        optima_dndb = dndb0; optima_dndb_rows = dndbRows0; optima_dndb_cols = dndbCols0;
+        pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
+        TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+        CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+    }
+    pm.pNP = savedPNP;
+    pm.ITF = itf0 + fia; pm.ITG = itg0 + ipm;   // the reported count holds the first solve and the trial
+    native_trace_decide( "tpdreseed phase=%s moved_to=%s tpd=%.4e amount=%.4e ok=%d why=%s gans=%.10f gnew=%.10f fia=%ld ipm=%ld",
+                         char_array_to_string( pm.SF[best] + MAXSYMB, MAXPHNAME ).c_str(),
+                         bestTo >= 0 ? char_array_to_string( pm.SF[bestTo] + MAXSYMB, MAXPHNAME ).c_str() : "-", bestTpd, amt, accept ? 1 : 0,
+                         accept ? "-" : why.c_str(), Gans, Gnew, (long)fia, (long)ipm );
+    if( accept )
+        ipm_logger->debug( "Optima: a nearly absent solid solution formed at another composition and lowered G by {:.3g} RT", Gans - Gnew );
+    NumIterFIA += fia; NumIterIPM += ipm;
+    return dt;
+}
+
 // Native stopped at its iteration limit, or (broken) its linear system broke down. Optima solves from native's
 // last state, then once from scratch; a clean answer is kept, otherwise the caller reports native's failure.
 bool TMultiBase::NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM, double& seconds, bool broken )
@@ -7350,6 +9033,8 @@ bool TMultiBase::NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM,
     if( cap <= 0 || !optima_control_conditions.empty() )
         return false;
     NativeHelperScope nativeHelper;
+    // pa_NativeRescueCap: the first attempt (warm, from native's last state) may get a larger step limit
+    const long int firstCap = std::max( cap, base_param()->NativeRescueCap );
     const long int savedPNP = pm.pNP;
     long int fiaO = 0, ipmO = 0;
     bool ok = false;
@@ -7359,7 +9044,7 @@ bool TMultiBase::NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM,
         struct Budget {   // each attempt's iteration cap; always lifted again, also on a throw
             explicit Budget( long int n ) { g_optimaIterBudget = n; }
             ~Budget() { g_optimaIterBudget = -1; }
-        } budget( cap );
+        } budget( attempt == 0 ? firstCap : cap );
         long int fia = 0, ipm = 0;
         pm.pNP = ( attempt == 0 ) ? 1 : 0;
         try
@@ -7373,8 +9058,8 @@ bool TMultiBase::NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM,
         fiaO += fia; ipmO += ipm;
     }
     pm.pNP = savedPNP;
-    native_trace_decide( "nativerescue ok=%d why=%s attempts=%d fiao=%ld ipmo=%ld cap=%ld", ok ? 1 : 0,
-                         broken ? "E07" : "E06", attempt, (long)fiaO, (long)ipmO, (long)cap );
+    native_trace_decide( "nativerescue ok=%d why=%s attempts=%d fiao=%ld ipmo=%ld cap=%ld firstcap=%ld", ok ? 1 : 0,
+                         broken ? "E07" : "E06", attempt, (long)fiaO, (long)ipmO, (long)cap, (long)firstCap );
     // a recovered answer is a detail; only a failed rescue is shown at the normal level
     ipm_logger->log( ok ? spdlog::level::debug : spdlog::level::info, "Native solver {}; Optima {} the answer",
                       broken ? "could not solve its linear system" : "stopped at its iteration limit",

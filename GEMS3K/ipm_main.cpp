@@ -99,6 +99,18 @@ FILE* ipm_probe_file()
     return fp;
 }
 
+/// Warm floor-seed record (GEMS3K_FLOORSEED_PROBE): SEED lines at the warm start, END line after the solve.
+FILE* floorseed_probe_file()
+{
+    static FILE* fp = []() -> FILE*
+    {
+        const char* fn = std::getenv( "GEMS3K_FLOORSEED_PROBE" );
+        return fn ? fopen( fn, "a" ) : nullptr;
+    }();
+    return fp;
+}
+thread_local std::vector<long int> g_floorSeedProbe;
+
 /// One DECIDE record - see the declaration in ms_multi.h.
 /// pa_IpmAugmentedKKT: fallbacks to the normal equations in the current InteriorPointsMethod()
 /// call (reset at its entry); only the first emits DECIDE "ipmkkt-fallback". thread_local
@@ -106,8 +118,22 @@ FILE* ipm_probe_file()
 static thread_local long int s_ipmKktFallbacks = 0;
 /// pa_IpmQrSortPivot: solves in the current InteriorPointsMethod() call; the first emits DECIDE "ipmqr-sortpivot".
 static thread_local long int s_ipmQrSortPivot = 0;
+/// pa_IpmQrGivens: steps solved by Givens rotations, and steps that fell back to the pivoted QR, in the current
+/// InteriorPointsMethod() call; the first of each emits DECIDE "ipmqr-givens" / "ipmqr-givens-fallback".
+static thread_local long int s_ipmQrGivens = 0, s_ipmQrGivensFallback = 0;
 /// pa_IpmFullStep: full steps taken in the current InteriorPointsMethod() call; the first emits DECIDE "ipmfullstep".
 static thread_local long int s_ipmFullSteps = 0;
+/// pa_IpmTraceSolidWeight: weights raised in the current InteriorPointsMethod() call; the first emits DECIDE "tracesolidweight".
+static thread_local long int s_ipmTraceSolidW = 0;
+/// pa_IpmTraceSolidStop: set when the stop test found a present pure solid still above its SI tolerance; the weight of
+/// pa_IpmTraceSolidWeight then acts also in a cold call. The extra iterations of this call are counted.
+static thread_local bool s_ipmTswLate = false;
+static thread_local long int s_ipmTswLateIts = 0;
+/// pa_IpmFullStep: criterion at the start of the current run of full steps, the full steps in that run,
+/// and the stop flag for the current InteriorPointsMethod() call.
+static thread_local double s_ipmFullRunPCI = -1.;
+static thread_local long int s_ipmFullRunN = 0;
+static thread_local bool s_ipmFullOff = false;
 /// pa_IpmKktCond: main-loop steps solved by the normal equations in the current InteriorPointsMethod() call.
 static thread_local long int s_ipmKktNormal = 0;
 /// pa_IpmBalanceStep: the R factor of the QR that gives pm.U, kept by SolveIpmAugmented() for the
@@ -135,10 +161,11 @@ struct BalanceSparseA
     std::vector<long int> colStart, colIc;    // species j: ICs colIc[colStart[j] .. colStart[j+1]-1]
     std::vector<double> colA;                 // and their entries of A
     std::vector<long int> rowStart, rowDc;    // IC i: species rowDc[rowStart[i] .. rowStart[i+1]-1]
+    std::vector<double> copyA;                // the matrix the lists were made from
 };
 static thread_local BalanceSparseA s_balA;
 
-/// Make s_balA for the matrix of pm. A new IPM call makes it again, so a changed matrix is never used.
+/// Make s_balA for the matrix of pm. Each IPM call checks the matrix again, so a changed matrix is never used.
 static void balance_sparse_build( const MULTI& pm )
 {
     BalanceSparseA& s = s_balA;
@@ -159,6 +186,67 @@ static void balance_sparse_build( const MULTI& pm )
     for( long int j = 0; j < pm.L; j++ )
         for( long int k = s.colStart[(size_t)j]; k < s.colStart[(size_t)j + 1]; k++ )
             s.rowDc[(size_t)pos[(size_t)s.colIc[(size_t)k]]++] = j;
+    s.copyA.assign( pm.A, pm.A + (size_t)pm.N * (size_t)pm.L );
+}
+
+/// The products a(j,i)*a(j,k) of the normal matrix A^T W A, for every species j and IC pair i <= k below N.
+/// They depend only on A and N, so they are made again only when A or N changes.
+struct NormalPairs
+{
+    const double* A = nullptr;
+    long int N = -1, L = -1, Na = -1;
+    std::vector<double> copyA;
+    std::vector<long int> start;   ///< entries of species j: start[j] .. start[j+1]-1
+    std::vector<long int> at;      ///< index of the entry (i,k) in the matrix
+    std::vector<long int> mirror;  ///< index of (k,i), or -1 on the diagonal
+    std::vector<double> prod;      ///< a(j,i) * a(j,k)
+};
+thread_local NormalPairs s_normalPairs;
+
+static const NormalPairs& normal_pairs( const MULTI& pm, long int N, const long int* arrL, const long int* arrAN )
+{
+    NormalPairs& s = s_normalPairs;
+    const size_t n = (size_t)pm.N * (size_t)pm.L;
+    if( s.A == pm.A && s.N == N && s.L == pm.L && s.Na == pm.N && s.copyA.size() == n
+        && ( n == 0 || std::memcmp( s.copyA.data(), pm.A, n * sizeof( double ) ) == 0 ) )
+        return s;
+    s.A = pm.A; s.N = N; s.L = pm.L; s.Na = pm.N;
+    s.copyA.assign( pm.A, pm.A + n );
+    s.start.assign( (size_t)pm.L + 1, 0 );
+    s.at.clear(); s.mirror.clear(); s.prod.clear();
+    for( long int jj = 0; jj < pm.L; jj++ )
+    {
+        s.start[(size_t)jj] = (long int)s.prod.size();
+        for( long int k = arrL[jj]; k < arrL[jj+1]; k++ )
+        {
+            const long int kk = arrAN[k];
+            if( kk >= N )
+                continue;
+            const double akk = pm.A[kk + jj*pm.N];
+            for( long int i = k; i < arrL[jj+1]; i++ )
+            {
+                const long int ii = arrAN[i];
+                if( ii >= N )
+                    continue;
+                s.prod.push_back( pm.A[ii + jj*pm.N] * akk );
+                s.at.push_back( ii + kk*N );
+                s.mirror.push_back( ii != kk ? kk + ii*N : -1 );
+            }
+        }
+    }
+    s.start[(size_t)pm.L] = (long int)s.prod.size();
+    return s;
+}
+
+/// Make s_balA again only if the matrix differs from the one it was made from.
+static void balance_sparse_refresh( const MULTI& pm )
+{
+    const BalanceSparseA& s = s_balA;
+    const size_t n = (size_t)pm.N * (size_t)pm.L;
+    if( s.A == pm.A && s.N == pm.N && s.L == pm.L && s.copyA.size() == n
+        && ( n == 0 || std::memcmp( s.copyA.data(), pm.A, n * sizeof( double ) ) == 0 ) )
+        return;
+    balance_sparse_build( pm );
 }
 
 /// s_balA for pm, made again if it belongs to another matrix.
@@ -249,23 +337,26 @@ static bool balance_correction_qr( const MULTI& pm, const double* amt, long int 
         // correction while the IPM step makes it smaller. Its species are never small against their own phase, so
         // the rule above misses them. A phase that the step makes larger keeps its correction, so it can grow.
         static const int s_balElem = getenv( "GEMS3K_EXP_BALELEM" ) ? atoi( getenv( "GEMS3K_EXP_BALELEM" ) ) : 3;
+        const BalanceSparseA& sa = balance_sparse( pm );
+        // Only the nonzero entries of A are read; they are in IC order.
         auto elemTrace = [&]( long int j ) {
             bool any = false;
-            for( long int i = 0; i < N; i++ )
-            {   const double a = pm.A[i + j*pm.N];
-                if( a == 0. || !( pm.B[i] > 0. ) ) continue;
+            for( long int k = sa.colStart[(size_t)j]; k < sa.colStart[(size_t)j + 1]; k++ )
+            {   const long int i = sa.colIc[(size_t)k];
+                if( i >= N ) break;
+                if( !( pm.B[i] > 0. ) ) continue;
                 any = true;
-                if( fabs( a ) * amt[j] >= balTrace * pm.B[i] ) return false; }
+                if( fabs( sa.colA[(size_t)k] ) * amt[j] >= balTrace * pm.B[i] ) return false; }
             return any; };
         std::vector<char> phTrace( (size_t)pm.L, 0 );
         if( s_balElem > 0 )
         {   long int jb = 0;
             for( long int k = 0; k < pm.FI; k++ )
             {   bool all = true;
-                for( long int q = jb; q < jb + pm.L1[k] && all; q++ ) all = elemTrace( q );
                 // mode 3: only in the IPM step (amt is pm.X, pm.Y the previous point) and only while the phase shrinks
                 if( s_balElem >= 3 )
                     for( long int q = jb; q < jb + pm.L1[k] && all; q++ ) all = ( amt == pm.X ) && pm.X[q] <= pm.Y[q];
+                for( long int q = jb; q < jb + pm.L1[k] && all; q++ ) all = elemTrace( q );
                 // mode 1: every element-trace species (test only); mode 2: whole phase element-trace
                 for( long int q = jb; q < jb + pm.L1[k]; q++ )
                     phTrace[(size_t)q] = s_balElem == 1 ? elemTrace( q ) : all;
@@ -278,7 +369,6 @@ static bool balance_correction_qr( const MULTI& pm, const double* amt, long int 
         if( elemCut && attempt == 0 ) s_balElemCut++;
         // An IC that is held only by trace species (for example Na at 1e-9 mol) gets those species back.
         // Without them, the balance of that IC cannot be corrected and the IPM loop does not stop.
-        const BalanceSparseA& sa = balance_sparse( pm );
         for( long int i = 0; i < N; i++ )
         {
             if( i == dropRow || !( pm.B[i] > 0. ) ) continue;
@@ -526,7 +616,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              " pa_OptimaLineSearch=%.6e pa_OptimaFDDiagFloor=%ld"
              " pa_OptimaLSStallEscape=%ld pa_OptimaLSWindow=%ld pa_OptimaLSRejectWorse=%ld"
              " pa_OptimaTpdAccept=%.6e pa_OptimaCgSeed=%.6e pa_OptimaColdRetry=%ld pa_OptimaFinish=%ld pa_OptimaAcceptRepair=%ld pa_NativeOptimaFinish=%ld pa_OptimaCollapseCheck=%ld"
-             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld pa_IpmFullStep=%g pa_IpmKktCond=%g\n",
+             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld pa_IpmFullStep=%g pa_IpmKktCond=%g pa_IpmQrGivens=%ld pa_SatTest=%g pa_OptimaCopySwap=%ld pa_IpmTwinLabel=%ld pa_NoWaterLogO2=%g pa_IpmNoProgressNoSS=%ld pa_OptimaTpdReseed=%ld pa_OptimaExactActivity=%ld pa_OptimaHydDissolve=%ld pa_OptimaWaterCap=%ld pa_OptimaStallWindowWarm=%ld pa_OptimaEarlyCapWait=%ld pa_OptimaColdTieSeed=%.6e pa_OptimaFinishPolish=%ld pa_NativeFinishTarget=%ld pa_OptimaLSSkipHessian=%ld pa_OptimaDryTrapFloor=%.6e pa_IpmBrineDryStart=%.6e pa_HopLegCap=%ld pa_HopAcceptRepair=%ld pa_HopNoProgTargets=%ld pa_HopPHAgree=%.6e pa_OptimaPolishGiveUp=%ld pa_IpmWarmMbrOptima=%ld pa_FixedAmountCheck=%ld pa_NativeRescueCap=%ld pa_OptimaStallNetFloor=%ld pa_OptimaNetDefer=%ld pa_OptimaStallReseed=%ld pa_OptimaTwinProbe=%ld pa_OptimaFinishSkip=%.6e pa_SitWaterActivity=%ld pa_DaviesWaterActivity=%ld pa_SitNeutralSelf=%ld pa_SitMolalScale=%ld pa_SystemWaterMass=%ld pa_OptimaTailTraceTpd=%ld pa_OptimaDryTrapStall=%ld pa_OptimaWaterGuard=%g pa_OptimaLowRankSolve=%ld pa_OptimaWaterGuardEarly=%ld pa_WarmFloorSeed=%ld pa_IpmTraceSolidWeight=%g pa_IpmWaterLost=%ld pa_AqActivityPrimal=%ld pa_PsscLimitBounds=%ld pa_IpmMolalEnergy=%ld pa_OptimaIdealExact=%ld pa_OptimaSolutionSecant=%ld pa_IpmTraceSolidStop=%g\n",
              (int)pa->PC, (int)pa->PD, (int)pa->PRD, (int)pa->PSM, (int)pa->DP,
              (int)pa->DW, (int)pa->DT, (int)pa->PLLG, (int)pa->PE, (int)pa->IIM,
              pa->DG, pa->DHB, pa->DS, pa->DK, pa->DF, pa->DFM,
@@ -557,7 +647,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              (long)pa->OptimaPreSolveSeed, (long)pa->OptimaColdLevel, (long)pa->OptimaLevelStart,
              (long)pa->OptimaFastCollapse, (long)pa->OptimaFrozenCut, (long)pa->OptimaDryOut, (long)pa->OptimaTailStop,
              (long)pa->OptimaTailStopWarm, (long)pa->OptimaTailDryOnly, (long)pa->OptimaWaterKeep, (long)pa->OptimaSnapLeaving, (long)pa->OptimaPartialPivLU, (long)pa->IpmQrSortPivot, (long)pa->OptimaLSWarmTrials,
-             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent, pa->IpmFullStep, pa->IpmKktCond );
+             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent, pa->IpmFullStep, pa->IpmKktCond, (long)pa->IpmQrGivens, (double)pa->SatTest, (long)pa->OptimaCopySwap, (long)pa->IpmTwinLabel, (double)pa->NoWaterLogO2, (long)pa->IpmNoProgressNoSS, (long)pa->OptimaTpdReseed, (long)pa->OptimaExactActivity, (long)pa->OptimaHydDissolve, (long)pa->OptimaWaterCap, (long)pa->OptimaStallWindowWarm, (long)pa->OptimaEarlyCapWait, pa->OptimaColdTieSeed, (long)pa->OptimaFinishPolish, (long)pa->NativeFinishTarget, (long)pa->OptimaLSSkipHessian, pa->OptimaDryTrapFloor, pa->IpmBrineDryStart, (long)pa->HopLegCap, (long)pa->HopAcceptRepair, (long)pa->HopNoProgTargets, pa->HopPHAgree, (long)pa->OptimaPolishGiveUp, (long)pa->IpmWarmMbrOptima, (long)pa->FixedAmountCheck, (long)pa->NativeRescueCap, (long)pa->OptimaStallNetFloor, (long)pa->OptimaNetDefer, (long)pa->OptimaStallReseed, (long)pa->OptimaTwinProbe, pa->OptimaFinishSkip, (long)pa->SitWaterActivity, (long)pa->DaviesWaterActivity, (long)pa->SitNeutralSelf, (long)pa->SitMolalScale, (long)pa->SystemWaterMass, (long)pa->OptimaTailTraceTpd, (long)pa->OptimaDryTrapStall, pa->OptimaWaterGuard, (long)pa->OptimaLowRankSolve, (long)pa->OptimaWaterGuardEarly, (long)pa->WarmFloorSeed, pa->IpmTraceSolidWeight, (long)pa->IpmWaterLost, (long)pa->AqActivityPrimal, (long)pa->PsscLimitBounds, (long)pa->IpmMolalEnergy, (long)pa->OptimaIdealExact, (long)pa->OptimaSolutionSecant, pa->IpmTraceSolidStop );
 
     // ---- EFF: the effective value of every auto-gated setting -------------
     // The SET line is literal (what the project file carries). For a three-valued field a
@@ -603,7 +693,9 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
                  " earlystability_warmLeg=%d earlystability_reached=%s"
                  " optima_netresume_eff=%d optima_netresume_src=%s"
                  " presolve_firstbudget_eff=%ld presolve_passbudget_full=%ld"
-                 " pa_OptimaCallCap_cfg=%ld pa_OptimaCallCap_eff=%ld callcap_L=%ld\n",
+                 " pa_OptimaCallCap_cfg=%ld pa_OptimaCallCap_eff=%ld callcap_L=%ld"
+                 " pa_OptimaStallWindow_eff=%ld stallwindow_warmLeg=%d"
+                 " pa_OptimaTwinProbe_cfg=%ld pa_OptimaTwinProbe_eff=%ld\n",
                  drCfg, drEff, drGate, (long)pm.L,
                  -1L, drReached,
                  esCfg, esEff, esGate, esMulti,
@@ -613,7 +705,9 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
                  std::getenv( "GEMS3K_OPTIMA_NET_RESUME" ) ? "env" : "default",
                  optima_presolve_pass_budget( (long)pa->OptimaPreSolveFirstIters, (long)pa->IIM, true ),
                  optima_presolve_pass_budget( (long)pa->OptimaPreSolveFirstIters, (long)pa->IIM, false ),
-                 (long)pa->OptimaCallCap, optima_call_cap( (long)pa->OptimaCallCap, (long)pm.L ), (long)pm.L );
+                 (long)pa->OptimaCallCap, optima_call_cap( (long)pa->OptimaCallCap, (long)pm.L ), (long)pm.L,
+                 optima_stall_window( pa, esWarm ), (int)esWarm,
+                 (long)pa->OptimaTwinProbe, esEff == 0 ? optima_twinprobe_at( pm, pa, esWarm || mode == 5, mode == 18 ) : 0L );
     }
     fflush( ntf );
 }
@@ -634,7 +728,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
 /// Separator-safe form of a species or phase name for a trace payload: the DECIDE records join
 /// names with ',' inside fields separated by ' ', ':' and '=', and real names contain all four.
 /// Same substitution as the KEY/CERT writers, kept separate so their output is unchanged.
-static std::string trace_safe_name( std::string s )
+std::string trace_safe_name( std::string s )
 {
     while( !s.empty() && ( s.back() == ' ' || s.back() == '\t' || s.back() == '\0' ) ) s.pop_back();
     std::string t; bool sp = false;
@@ -740,7 +834,7 @@ void TMultiBase::CertPrimalPotentials( std::vector<double>& F ) const
          || ( pm.PHC[k] == PH_POLYEL && YFk >= pm.ScMinM ) )
         {
             logXw = log( YFk );
-            if( k >= pm.FIs || pm.sMod[k][SPHAS_TYP] != SM_AQPITZ )
+            if( AqNonLogTerm( k ) )
                 NonLogTerm = 1. - YFk / Yf;
         }
         if( pm.L1[k] > 1 )
@@ -775,11 +869,10 @@ static inline bool cert_species_scorable( const MULTI& pm, const std::vector<dou
 }
 
 /// The numerical floor on a species amount, as CalculateEquilibriumStateOptima() builds its
-/// box lower bounds: pa_OptimaDcFloor when set, else pa_DHB.
+/// box lower bounds (optima_dc_floor).
 static inline double cert_dc_floor( const MULTI& pm, const BASE_PARAM* pa )
 {
-    const double f = pa ? ( pa->OptimaDcFloor > 0. ? pa->OptimaDcFloor : std::max( pa->DHB, 1e-300 ) )
-                        : 1e-300;
+    const double f = optima_dc_floor( pa );
     return std::max( f, pm.DcMinM );
 }
 
@@ -1585,6 +1678,136 @@ void TMultiBase::RefreshFromAmounts()
     std::copy( XFAs.begin(), XFAs.end(), pm.XFA );
 }
 
+/// pa_OptimaTwinLabel: for two present copies of one solid solution that are the same in every input (end-members
+/// in the same order, standard energies, bounds, model code and parameters), puts each composition into the copy
+/// whose major end-members (class M) it holds most of. Only amounts move, so G does not change.
+long int TMultiBase::OptimaTwinLabel( bool nativeCall )
+{
+    const long int mode = nativeCall ? ( base_param()->IpmTwinLabel > 0 ? 2 : 0 ) : base_param()->OptimaTwinLabel;
+    if( mode <= 0 || pm.FIs < 2 || !pm.X || !pm.Y || !pm.DCC )
+        return 0;
+    const std::vector<char> twin = PhaseHessianTwins();
+    if( twin.size() != (size_t)pm.FIs )
+        return 0;
+    const long int N = pm.N, FIs = pm.FIs;
+    // first species and first index of each phase's parameter blocks, as CalculateActivityCoefficients() counts them
+    std::vector<long int> st( (size_t)FIs + 1, 0 ), ip( (size_t)FIs, 0 ), jp( (size_t)FIs, 0 ), jd( (size_t)FIs, 0 ), jq( (size_t)FIs, 0 ), jm( (size_t)FIs, 0 );
+    long int ipe = 0, jpe = 0, jde = 0, jqe = 0, jme = 0;
+    for( long int k = 0; k < FIs; k++ )
+    {
+        st[(size_t)k+1] = st[(size_t)k] + pm.L1[k];
+        ip[(size_t)k] = ipe; jp[(size_t)k] = jpe; jd[(size_t)k] = jde; jq[(size_t)k] = jqe; jm[(size_t)k] = jme;
+        if( pm.L1[k] == 1 && !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID ) )
+            continue;
+        ipe += pm.LsMod[k*3]*pm.LsMod[k*3+1];
+        jpe += pm.LsMod[k*3]*pm.LsMod[k*3+2];
+        jde += pm.LsMdc[k*3]*pm.L1[k];
+        if( pm.LsMdc2 ) jqe += pm.LsMdc2[k*3]*pm.L1[k];
+        jme += pm.LsMdc[k*3+1]*pm.LsMdc[k*3+2]*pm.L1[k];
+    }
+    auto isMajor = [&]( long int j ) { return pm.DCC[j] == DC_SOL_MAJOR || pm.DCC[j] == DC_SOL_MAJDEP; };
+    auto same = []( double x, double y ) { return std::fabs( x - y ) <= 1e-12 * ( 1. + std::fabs( x ) ); };
+    // present: above 1e-9 of the system total, as in WarmTwinSplitCheck() and WarnCollapsedTwins()
+    double sysTot = 0.;
+    for( long int j = 0; j < pm.L; j++ ) sysTot += std::max( pm.X[j], 0. );
+    const double presentMin = 1e-9 * sysTot;
+    long int nSwap = 0;
+    std::vector<char> used( (size_t)FIs, 0 );
+    for( long int a = 0; a < FIs; a++ )
+        for( long int b = a+1; b < FIs; b++ )
+        {
+            const long int n = pm.L1[a];
+            if( !twin[(size_t)a] || !twin[(size_t)b] || used[(size_t)a] || used[(size_t)b] || n != pm.L1[b] || n < 2
+                || st[(size_t)b+1] > pm.L || pm.PHC[a] != pm.PHC[b] )
+                continue;
+            const long int ja = st[(size_t)a], jb = st[(size_t)b];
+            bool ok = std::memcmp( pm.sMod[a], pm.sMod[b], sizeof( pm.sMod[a] ) ) == 0;
+            for( int q = 0; q < 3 && ok; q++ )
+                ok = pm.LsMod[a*3+q] == pm.LsMod[b*3+q] && pm.LsMdc[a*3+q] == pm.LsMdc[b*3+q];
+            for( long int i = 0; i < n && ok; i++ )
+            {
+                for( long int r = 0; r < N && ok; r++ ) ok = pm.A[ r + (ja+i)*N ] == pm.A[ r + (jb+i)*N ];
+                ok = ok && same( pm.G0[ja+i], pm.G0[jb+i] ) && same( pm.DUL[ja+i], pm.DUL[jb+i] ) && same( pm.DLL[ja+i], pm.DLL[jb+i] )
+                     && ( !pm.lnGmM || same( pm.lnGmM[ja+i], pm.lnGmM[jb+i] ) )   // the fixed energy corrections stay with each species
+                     && ( pm.DUL[ja+i] > 0. ) == ( pm.DUL[jb+i] > 0. ) && ( pm.DLL[ja+i] > 0. ) == ( pm.DLL[jb+i] > 0. );   // a switched-off member matches only a switched-off one
+            }
+            const long int nIP = pm.LsMod[a*3]*pm.LsMod[a*3+1], nPM = pm.LsMod[a*3]*pm.LsMod[a*3+2], nDM = pm.LsMdc[a*3]*n;
+            for( long int q = 0; q < nIP && ok; q++ ) ok = pm.IPx[ip[(size_t)a]+q] == pm.IPx[ip[(size_t)b]+q];
+            for( long int q = 0; q < nPM && ok; q++ ) ok = same( pm.PMc[jp[(size_t)a]+q], pm.PMc[jp[(size_t)b]+q] );
+            for( long int q = 0; q < nDM && ok; q++ ) ok = same( pm.DMc[jd[(size_t)a]+q], pm.DMc[jd[(size_t)b]+q] );
+            // the site multiplicities stay with each slot: a swap must not pair amounts with another copy's sites
+            const long int nMS = pm.LsMdc[a*3+1]*pm.LsMdc[a*3+2]*n;
+            for( long int q = 0; q < nMS && ok && pm.MoiSN; q++ ) ok = same( pm.MoiSN[jm[(size_t)a]+q], pm.MoiSN[jm[(size_t)b]+q] );
+            // the DQF terms also set the end-member energies
+            if( pm.LsMdc2 )
+            {
+                ok = ok && pm.LsMdc2[a*3] == pm.LsMdc2[b*3];
+                const long int nDQ = pm.LsMdc2[a*3]*n;
+                for( long int q = 0; q < nDQ && ok && pm.DQFc; q++ ) ok = same( pm.DQFc[jq[(size_t)a]+q], pm.DQFc[jq[(size_t)b]+q] );
+            }
+            if( !ok )
+                continue;
+            // a copy parked at its floor is absent; its amounts must not move into the present copy (mode 2 then
+            // treats it as the absent copy)
+            const bool parkA = PhaseFloorParked( a ), parkB = PhaseFloorParked( b );
+            if( ( parkA && parkB ) || ( mode < 2 && ( parkA || parkB ) ) )
+                continue;
+            double ta = 0., tb = 0.;
+            for( long int i = 0; i < n; i++ ) { ta += std::max( pm.X[ja+i], 0. ); tb += std::max( pm.X[jb+i], 0. ); }
+            bool pa = ta > presentMin && !parkA, pb = tb > presentMin && !parkB;
+            // mode 2: also when only one copy holds the phase (which copy it is would otherwise depend on the path);
+            // then a copy counts as present above the phase-presence limit pm.DSM, as in phase selection
+            if( !( pa && pb ) && mode >= 2 )
+            {
+                pa = ta > pm.DSM && !parkA; pb = tb > pm.DSM && !parkB;
+                if( pa && pb ) continue;   // both present only below presentMin: left as they are
+            }
+            if( !( pa && pb ) && !( mode >= 2 && ( pa || pb ) ) )
+                continue;
+            used[(size_t)a] = used[(size_t)b] = 1;
+            // share of each copy's major end-members, kept as is and swapped
+            double keep = 0., swap = 0.;
+            for( long int i = 0; i < n; i++ )
+            {
+                const double xa = pa ? std::max( pm.X[ja+i], 0. ) / ta : 0., xb = pb ? std::max( pm.X[jb+i], 0. ) / tb : 0.;
+                if( isMajor( ja+i ) ) { keep += xa; swap += xb; }
+                if( isMajor( jb+i ) ) { keep += xb; swap += xa; }
+            }
+            const bool doSwap = swap > keep + 1e-9;
+            native_trace_decide( "twinlabel a=%ld b=%ld keep=%.6g swap=%.6g swapped=%d", (long)a, (long)b, keep, swap, doSwap ? 1 : 0 );
+            if( !doSwap )
+                continue;
+            // where the bounds of the two copies differ, each moved amount must fit the bounds of the copy it moves into
+            bool fits = true;
+            for( long int i = 0; i < n && fits; i++ )
+                fits = ( pm.DLL[ja+i] == pm.DLL[jb+i] && pm.DUL[ja+i] == pm.DUL[jb+i] )
+                       || ( pm.X[jb+i] >= pm.DLL[ja+i] && pm.X[jb+i] <= pm.DUL[ja+i]
+                            && pm.X[ja+i] >= pm.DLL[jb+i] && pm.X[ja+i] <= pm.DUL[jb+i] );
+            if( !fits )
+                continue;
+            for( long int i = 0; i < n; i++ )
+            {
+                const long int j1 = ja+i, j2 = jb+i;
+                for( double* v : { pm.X, pm.Y, pm.XY, pm.lnGam, pm.lnGmo, pm.Gamma, pm.Wx, pm.F, pm.Fx, pm.F0, pm.Y_la, pm.Y_w } )
+                    if( v ) std::swap( v[j1], v[j2] );
+            }
+            for( double* v : { pm.XF, pm.YF, pm.XFA, pm.YFA, pm.XFs, pm.Falps, pm.Falp, pm.FVOL, pm.FWGT } )
+                if( v ) std::swap( v[a], v[b] );
+            // the floor markers follow the amounts, so presence and the next warm start follow the same copy
+            if( (size_t)b < phase_floor_parked.size() )
+                std::swap( phase_floor_parked[(size_t)a], phase_floor_parked[(size_t)b] );
+            if( (size_t)( jb+n ) <= zeroed_floor_amount.size() )
+                for( long int i = 0; i < n; i++ )
+                    std::swap( zeroed_floor_amount[(size_t)( ja+i )], zeroed_floor_amount[(size_t)( jb+i )] );
+            nSwap++;
+            ipm_logger->debug( "Two copies of one solid solution swapped their amounts to match their major end-members ({} and {})",
+                               char_array_to_string( pm.SF[a]+MAXSYMB, MAXPHNAME ), char_array_to_string( pm.SF[b]+MAXSYMB, MAXPHNAME ) );
+        }
+    if( nSwap > 0 )
+        RefreshFromAmounts();
+    return nSwap;
+}
+
 /// Flags each phase that has a twin: another phase with the same end-members (same count and
 /// same stoichiometry rows). Only such phases can show a miscibility gap; they are listed in the
 /// trace and warned about if the floor never changed them.
@@ -1747,6 +1970,27 @@ bool TMultiBase::WarmTwinSplitCheck()
     return false;
 }
 
+namespace {
+/// Search results kept within one GEM_run(): a phase evaluated alone (or ideal) repeats its result for the same inputs
+struct TpdMemo { const void* model; long int k, n; double T, P; bool strong; long int basins; std::vector<double> c0;
+                 double tpd; std::vector<double> y; bool threw; };
+thread_local std::vector<TpdMemo> tpdMemo;
+}
+
+/// Forgets the kept search results; called at the start of each GEM_run()
+void gems3k_clear_tpd_memo()
+{
+    tpdMemo.clear();
+}
+
+/// Depth of GEM_run() calls on this thread; a solver call outside GEM_run() forgets the kept search results
+/// first, because the phase models can have changed since the last call.
+thread_local long int g_gemRunDepth = 0;
+void gems3k_clear_tpd_memo_outside_gem_run()
+{
+    if( g_gemRunDepth == 0 ) tpdMemo.clear();
+}
+
 double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest )
 {
     gems3k_timing::Scope timing( gems3k_timing::Tpd );
@@ -1779,8 +2023,26 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     const bool alone = PhaseModelAlone( k );
     // An ideal mixture has no activity terms, so a trial composition needs no model call at all.
     const bool ideal = !alone && pm.sMod[k][SGM_MODE] == SM_IDEAL;
+    // A phase evaluated alone (or ideal) gives the same search result for the same prices, temperature, pressure,
+    // model and search settings: a repeated search takes the kept result.
+    const bool memoOk = alone || ideal;
+    const void* modelId = phSolMod ? (const void*)phSolMod[k] : nullptr;
+    const long int basinsNow = base_param()->TpdStrongBasins;
+    if( memoOk )
+        for( const TpdMemo& e : tpdMemo )
+            if( e.model == modelId && e.k == k && e.n == n && e.T == pm.Tc && e.P == pm.Pc && e.strong == g_tpdStrongSearch
+                && e.basins == basinsNow && e.c0 == c0 )
+            {
+                ybest = e.y;
+                g_tpdTrialThrew = e.threw;
+                return e.tpd;
+            }
+    std::vector<double> lw( (size_t)n );
+    // A phase evaluated alone, or an ideal one, writes only its own slices of Wx and lnGam, and each trial writes all
+    // of them: the full state is put back once at the end. The other trials change more and start from the base state.
     auto evalY = [&]( const std::vector<double>& y, std::vector<double>& ynew ) -> double {
-        restoreBase();
+        if( !alone && !ideal )
+            restoreBase();
         if( ideal )
             for( long int a = 0; a < n; a++ ) pm.lnGam[p0+a] = 0.;
         else if( alone )
@@ -1797,12 +2059,11 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
             CalculateActivityCoefficients( LINK_UX_MODE );
         }
         double mx = -1e300;
-        std::vector<double> lw( (size_t)n );
         for( long int a = 0; a < n; a++ ) { lw[(size_t)a] = c0[(size_t)a] - pm.lnGam[p0+a]; mx = std::max( mx, lw[(size_t)a] ); }
         double s = 0.;
-        for( double v : lw ) s += exp( v - mx );
         ynew.resize( (size_t)n );
-        for( long int a = 0; a < n; a++ ) ynew[(size_t)a] = exp( lw[(size_t)a] - mx ) / s;
+        for( long int a = 0; a < n; a++ ) { ynew[(size_t)a] = exp( lw[(size_t)a] - mx ); s += ynew[(size_t)a]; }
+        for( long int a = 0; a < n; a++ ) ynew[(size_t)a] /= s;
         double tpd = 0.;
         for( long int a = 0; a < n; a++ )
             if( y[(size_t)a] > 0. ) tpd += y[(size_t)a] * ( log( y[(size_t)a] ) - lw[(size_t)a] );
@@ -1856,7 +2117,10 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
                     starts.push_back( v );
                 }
         std::vector<double> tmp;
-        auto follow = [&]( std::vector<double> y, double tol, int maxit ) {
+        std::vector<double> yf;
+        auto follow = [&]( const std::vector<double>& y0, double tol, int maxit ) {
+            yf = y0;
+            std::vector<double>& y = yf;
             for( int it = 0; it < maxit; it++ )
             {
                 evalY( y, tmp );
@@ -1939,6 +2203,11 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     }
     catch( ... ) {}
     restoreBase();
+    if( memoOk )
+    {
+        if( tpdMemo.size() >= 512 ) tpdMemo.clear();
+        tpdMemo.push_back( { modelId, k, n, pm.Tc, pm.Pc, g_tpdStrongSearch, basinsNow, c0, tpdMin, ybest, g_tpdTrialThrew } );
+    }
     return tpdMin;
 }
 
@@ -2559,7 +2828,7 @@ bool TMultiBase::ICIsNumericalTrace( long int i ) const
     double sumB = 0.;                                            // SystemTotalMolesIC()'s sum: ordinary ICs
     for( long int k = 0; k < pm.N - pm.E; k++ ) sumB += pm.B[k];
     if( !( sumB > 0. ) ) return false;
-    const double floorInt = pa->OptimaDcFloor > 0. ? pa->OptimaDcFloor : pa->DHB;
+    const double floorInt = optima_dc_floor( pa );
     // the IC's amount in the units the floor is expressed in; B/sum(B) is the same on internal and real amounts
     const double bInt = pa->DG > 1e-5 ? pm.B[i] * ( pa->DG / sumB ) : pm.B[i];
     return bInt * pa->DHB < floorInt;
@@ -2988,7 +3257,7 @@ bool TMultiBase::TracePolish( double fracTrace )
         if( pm.PHC[k] == PH_AQUEL && !carrier ) continue;
         const double logXw = carrier ? log( XFA ) : 0.;
         double nonLog = 0.;
-        if( carrier && ( k >= pm.FIs || pm.sMod[k][SPHAS_TYP] != SM_AQPITZ ) ) nonLog = 1. - XFA / XF;
+        if( carrier && AqNonLogTerm( k ) ) nonLog = 1. - XFA / XF;
         for( long int j = jb; j < je; j++ )
         {
             // F = G + ln x - ln Xw + nonLog (or - ln XF); for a present species take C from F itself.
@@ -3340,7 +3609,7 @@ void TMultiBase::ActivityConsistencyCheck()
         trace_growth_stuck = true;
 #ifdef USE_OPTIMA_SOLVER
     // The Optima finish reports instead; it does not run when a pH or Eh target is set.
-    if( trace_growth_stuck && base_param()->NativeOptimaFinish > 0 && optima_control_conditions.empty() ) return;
+    if( trace_growth_stuck && base_param()->NativeOptimaFinish > 0 && ( optima_control_conditions.empty() || native_finish_ignores_target( base_param() ) ) ) return;
 #endif
     gems_logger->log( first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "actconsist" )
                           ? spdlog::level::warn : spdlog::level::debug, "{}", note );
@@ -3399,223 +3668,10 @@ void TMultiBase::TraceGrowthCheck()
     native_trace_decide( "tracegrowth phases=%ld worstgain=%.3e tol=%.1e list=%s", (long)nFound, worst, tol, listed.c_str() );
 #ifdef USE_OPTIMA_SOLVER
     // The Optima finish reports instead; it does not run when a pH or Eh target is set.
-    if( base_param()->NativeOptimaFinish > 0 && optima_control_conditions.empty() ) return;
+    if( base_param()->NativeOptimaFinish > 0 && ( optima_control_conditions.empty() || native_finish_ignores_target( base_param() ) ) ) return;
 #endif
     gems_logger->log( first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "tracegrowth" )
                           ? spdlog::level::warn : spdlog::level::debug, "{}", trace_growth_note );
-}
-
-// ExcludeRedundantDCs: a species entered twice is removed from the solve.
-//
-// Redundant means thermodynamically indistinguishable: identical stoichiometry (all N rows,
-// charge included), identical DC class code, and identical standard properties at the current
-// T,P (G0 including DQF terms, H0, S0, Cp0, molar volume), in one of two placements:
-//  (a) twice in the same multi-component phase - the pair behaves as one species with G0
-//      lowered by RT ln 2, so the duplicate changes the answer;
-//  (b) as two single-species phases - their amounts are interchangeable and only the sum is
-//      determined.
-// Not redundant: same formula with different properties (polymorphs); two multi-component
-// phases with identical member lists (that is how a miscibility gap is modelled); species of a
-// multi-site phase; species of sorption / polyelectrolyte phases; a copy whose end-member (DMc)
-// coefficients differ or that appears in the interaction-parameter index (IPx); the solvent.
-// A pair with user metastability limits on either copy (DLL > 0 or DUL < 1e6) is reported but
-// not changed.
-// Removal uses the kinetic-exclusion path: for this call only, every copy after the first gets
-// DLL = DUL = 0 with RLC = BOTH_LIM, and any starting amount moves to the kept copy. The caller's
-// DATABR dll/dul are never written; RestoreRedundantDCs() restores pm.DLL/DUL/RLC after the
-// solve. Warns once per distinct finding per process; a DECIDE record on every call.
-std::vector<TMultiBase::RedundantDCHold> TMultiBase::ExcludeRedundantDCs()
-{
-    std::vector<RedundantDCHold> held;
-    const long int N = pm.N, L = pm.L, FI = pm.FI, FIs = pm.FIs;
-    if( N < 1 || L < 2 || FI < 1 || !pm.A || !pm.L1 || !pm.G0 || !pm.DCC || !pm.PHC
-        || !pm.DUL || !pm.DLL || !pm.RLC )
-        return held;
-
-    auto same = []( double a, double b ) {
-        return fabs( a - b ) <= 1e-12 * std::max( { fabs( a ), fabs( b ), 1. } );
-    };
-    auto identical = [&]( long int j1, long int j2 ) {
-        if( pm.DCC[j1] != pm.DCC[j2] ) return false;
-        // cheap first test: most pairs already differ in G0 by more than any tolerance of same()
-        if( fabs( pm.G0[j1] - pm.G0[j2] ) > 1e-12 * ( fabs( pm.G0[j1] ) + fabs( pm.G0[j2] ) + 1. ) ) return false;
-        for( long int i = 0; i < N; i++ )
-            if( pm.A[i + j1*N] != pm.A[i + j2*N] ) return false;
-        if( !same( pm.G0[j1], pm.G0[j2] ) ) return false;
-        if( pm.H0 && !same( pm.H0[j1], pm.H0[j2] ) ) return false;
-        if( pm.S0 && !same( pm.S0[j1], pm.S0[j2] ) ) return false;
-        if( pm.Cp0 && !same( pm.Cp0[j1], pm.Cp0[j2] ) ) return false;
-        if( pm.Vol && !same( pm.Vol[j1], pm.Vol[j2] ) ) return false;
-        return true;
-    };
-    auto freeBounds = [&]( long int j ) { return !( pm.DLL[j] > 0. ) && !( pm.DUL[j] < 1e6 ); };
-    // both feed comma-joined DECIDE payloads - see trace_safe_name()
-    auto dcName = [&]( long int j ) {
-        return trace_safe_name( char_array_to_string( pm.SM[j], MAXDCNAME ) );
-    };
-    auto phName = [&]( long int k ) {
-        return trace_safe_name( char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) );
-    };
-
-    std::vector<long int> jb( (size_t)FI + 1, 0 );
-    for( long int k = 0; k < FI; k++ ) jb[(size_t)k+1] = jb[(size_t)k] + pm.L1[k];
-
-    std::vector<char> removed( (size_t)L, 0 );
-    std::string report, reportKept;
-    // kKeep/kDrop are the phases of keep/drop (equal for an in-phase pair); why = the keep rule that decided.
-    auto hold = [&]( long int keep, long int drop, const char* kind, long int kKeep, long int kDrop, const char* why ) {
-        if( !( freeBounds( keep ) && freeBounds( drop ) ) )
-        {
-            reportKept += fmt::format( "{}{}:{}={}({})", reportKept.empty() ? "" : ",", kind,
-                                       dcName( keep ), dcName( drop ), kKeep == kDrop ? phName( kKeep ) : phName( kKeep ) + "/" + phName( kDrop ) );
-            return;
-        }
-        removed[(size_t)drop] = 1;
-        held.push_back( { drop, pm.RLC[drop], pm.DLL[drop], pm.DUL[drop] } );
-        if( pm.X ) { pm.X[keep] += pm.X[drop]; pm.X[drop] = 0.; }
-        if( pm.Y ) { pm.Y[keep] += pm.Y[drop]; pm.Y[drop] = 0.; }
-        pm.DLL[drop] = 0.; pm.DUL[drop] = 0.; pm.RLC[drop] = BOTH_LIM;
-        report += fmt::format( "{}{}:{}>{}({}{})", report.empty() ? "" : ",", kind, dcName( drop ), dcName( keep ),
-                               kKeep == kDrop ? phName( kKeep ) : phName( kDrop ) + ">" + phName( kKeep ),
-                               why && *why ? std::string( ",kept:" ) + why : std::string() );
-    };
-    // Suspicious: same class, stoichiometry and G0 at this T,P, but another standard property
-    // differs. Not interchangeable, so nothing is removed; reported only.
-    std::string reportSuspicious;
-    auto suspicious = [&]( long int j1, long int j2 ) {
-        if( pm.DCC[j1] != pm.DCC[j2] ) return false;
-        if( fabs( pm.G0[j1] - pm.G0[j2] ) > 1e-12 * ( fabs( pm.G0[j1] ) + fabs( pm.G0[j2] ) + 1. ) ) return false;
-        if( !same( pm.G0[j1], pm.G0[j2] ) ) return false;
-        for( long int i = 0; i < N; i++ )
-            if( pm.A[i + j1*N] != pm.A[i + j2*N] ) return false;
-        return true;   // caller has already found identical() false
-    };
-
-    // (a) within one multi-component phase. Offsets into IPx/DMc exactly as
-    // CalculateActivityCoefficients() walks them (single-species non-gas phases carry none).
-    long int ipe = 0, jde = 0;
-    for( long int k = 0; k < FIs && k < FI; k++ )
-    {
-        const long int b = jb[(size_t)k], e = jb[(size_t)k+1], n1 = pm.L1[k];
-        if( n1 == 1 && !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID ) )
-            continue;
-        const long int nPar = pm.LsMod ? pm.LsMod[k*3] : 0, maxOrd = pm.LsMod ? pm.LsMod[k*3+1] : 0;
-        const long int perDC = pm.LsMdc ? pm.LsMdc[k*3] : 0, nSub = pm.LsMdc ? pm.LsMdc[k*3+1] : 0;
-        const long int ipb = ipe, jdb = jde;
-        ipe += nPar * maxOrd;
-        jde += perDC * n1;
-        if( n1 < 2 || nSub > 0 || pm.PHC[k] == PH_SORPTION || pm.PHC[k] == PH_POLYEL )
-            continue;
-        std::vector<char> inIPx( (size_t)n1, 0 );
-        if( pm.IPx )
-            for( long int t = 0; t < nPar * maxOrd; t++ )
-            {
-                const long int m = pm.IPx[ipb + t];
-                if( m >= 0 && m < n1 ) inIPx[(size_t)m] = 1;
-            }
-        for( long int j2 = b + 1; j2 < e; j2++ )
-        {
-            if( removed[(size_t)j2] || j2 == pm.LO || inIPx[(size_t)(j2 - b)] ) continue;
-            for( long int j1 = b; j1 < j2; j1++ )
-            {
-                if( removed[(size_t)j1] || j1 == pm.LO || inIPx[(size_t)(j1 - b)] || !identical( j1, j2 ) ) continue;
-                bool sameDMc = true;
-                if( pm.DMc )
-                    for( long int c = 0; c < perDC && sameDMc; c++ )
-                        sameDMc = pm.DMc[jdb + (j1 - b)*perDC + c] == pm.DMc[jdb + (j2 - b)*perDC + c];
-                if( !sameDMc ) continue;
-                hold( j1, j2, "inphase", k, k, "" );
-                break;
-            }
-        }
-    }
-
-    // (b) single-species phases of the same class. Which copy to keep:
-    //   1. "pure":   a pure phase (k >= FIs) over a single-species solution phase (k < FIs);
-    //   2. "name":   otherwise the phase whose name the species symbol abbreviates (letters in
-    //                order, first letter matching, case-insensitive: "Brc" -> Brucite);
-    //   3. "first":  otherwise the first listed.
-    auto abbreviates = []( const std::string& sym, const std::string& name ) {
-        if( sym.empty() || name.empty() || tolower( (unsigned char)sym[0] ) != tolower( (unsigned char)name[0] ) )
-            return false;
-        size_t q = 0;
-        for( char c : name )
-            if( q < sym.size() && tolower( (unsigned char)c ) == tolower( (unsigned char)sym[q] ) ) q++;
-        return q == sym.size();
-    };
-    for( long int k2 = 1; k2 < FI; k2++ )
-    {
-        if( pm.L1[k2] != 1 || pm.PHC[k2] == PH_SORPTION || pm.PHC[k2] == PH_POLYEL ) continue;
-        const long int j2 = jb[(size_t)k2];
-        if( removed[(size_t)j2] || ( k2 < FIs && pm.LsMdc && pm.LsMdc[k2*3] > 0 ) ) continue;
-        for( long int k1 = 0; k1 < k2; k1++ )
-        {
-            if( pm.L1[k1] != 1 || pm.PHC[k1] != pm.PHC[k2] ) continue;
-            const long int j1 = jb[(size_t)k1];
-            if( removed[(size_t)j1] || ( k1 < FIs && pm.LsMdc && pm.LsMdc[k1*3] > 0 ) ) continue;
-            if( !identical( j1, j2 ) )
-            {
-                if( suspicious( j1, j2 ) )
-                    reportSuspicious += fmt::format( "{}{}/{}({})", reportSuspicious.empty() ? "" : ",",
-                                                     phName( k1 ), phName( k2 ), dcName( j1 ) );
-                continue;
-            }
-            long int keepK = k1, dropK = k2; const char* why = "first";
-            const bool pure1 = k1 >= FIs, pure2 = k2 >= FIs;
-            const bool name1 = abbreviates( dcName( j1 ), phName( k1 ) ), name2 = abbreviates( dcName( j2 ), phName( k2 ) );
-            if( pure1 != pure2 )      { why = "pure"; if( pure2 ) { keepK = k2; dropK = k1; } }
-            else if( name1 != name2 ) { why = "name"; if( name2 ) { keepK = k2; dropK = k1; } }
-            hold( jb[(size_t)keepK], jb[(size_t)dropK], "purephase", keepK, dropK, why );
-            break;
-        }
-    }
-
-    if( !reportSuspicious.empty() )
-        native_trace_decide( "redundant-dc-suspicious list=%s", reportSuspicious.c_str() );
-    if( report.empty() && reportKept.empty() && reportSuspicious.empty() )
-        return held;
-    if( !held.empty() && pm.pNP && pm.X && pm.Y )
-    {   // warm start: the moved amounts must be reflected in the phase totals already derived
-        TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
-        TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-        CalculateConcentrations( pm.X, pm.XF, pm.XFA );
-    }
-    if( !report.empty() )
-        native_trace_decide( "redundant-dc removed=%ld list=%s", (long)held.size(), report.c_str() );
-    if( !reportKept.empty() )
-        native_trace_decide( "redundant-dc-constrained list=%s", reportKept.c_str() );
-
-    static std::mutex warnedMutex;
-    static std::set<std::string> warned;
-    const std::string key = report + "|" + reportKept + "|" + reportSuspicious;
-    {
-        std::lock_guard<std::mutex> lock( warnedMutex );
-        if( !warned.insert( key ).second ) return held;
-    }
-    if( !report.empty() )
-        gems_logger->warn(
-            "Redundant species: {} duplicate(s) were removed from the solve and are reported as 0 (the "
-            "copy kept carries the amount). Removed>kept: {}. Try: delete the duplicates from the project.",
-            held.size(), report );
-    if( !reportKept.empty() )
-        gems_logger->warn(
-            "Redundant species kept because a copy has metastability limits (DLL/DUL): {}. Their amounts "
-            "are not fixed separately unless the limits differ. Try: remove one copy.", reportKept );
-    if( !reportSuspicious.empty() )
-        gems_logger->warn(
-            "Suspicious species pairs (nothing removed): same stoichiometry and G0 but different H0, S0, "
-            "Cp0 or V0. Try: check the data of these entries: {}", reportSuspicious );
-    return held;
-}
-
-void TMultiBase::RestoreRedundantDCs( const std::vector<RedundantDCHold>& held )
-{
-    for( const auto& h : held )
-    {
-        pm.RLC[h.j] = h.rlc;
-        pm.DLL[h.j] = h.dll;
-        pm.DUL[h.j] = h.dul;
-    }
 }
 
 // StrandedElementCheck: an element that can only live in one multi-component phase and holds
@@ -3710,6 +3766,31 @@ void TMultiBase::StrandedElementCheck()
         "removing it is the direct fix.", report );
 }
 
+
+/// State probe (GEMS3K_STATE_PROBE=<file>): one line per call site with a bitwise hash of each main MULTI array, so two
+/// calls on the same input can be compared to find the state that one of them carries over from earlier calls.
+static void state_probe( const MULTI& pm, const char* where )
+{
+    static FILE* fp = []() -> FILE* { const char* f = std::getenv( "GEMS3K_STATE_PROBE" ); return f ? fopen( f, "a" ) : nullptr; }();
+    if( !fp ) return;
+    auto h = []( const double* a, long int n ) -> unsigned long long {
+        unsigned long long x = 1469598103934665603ULL;
+        if( !a ) return 0;
+        for( long int i = 0; i < n; i++ ) { unsigned long long b; std::memcpy( &b, &a[i], 8 ); x = ( x ^ b ) * 1099511628211ULL; }
+        return x; };
+    const long int L = pm.L, N = pm.N, FI = pm.FI, FIs = pm.FIs;
+    fprintf( fp, "STATE %s pNP=%ld IT=%ld ITaia=%ld K2=%ld", where, (long)pm.pNP, (long)pm.IT, (long)pm.ITaia, (long)pm.K2 );
+    struct A { const char* n; const double* a; long int k; } arr[] = {
+        {"B",pm.B,N},{"Y",pm.Y,L},{"X",pm.X,L},{"XY",pm.XY,L},{"lnGam",pm.lnGam,L},{"lnGmo",pm.lnGmo,L},{"Gamma",pm.Gamma,L},
+        {"GamFs",pm.GamFs,L},{"G0",pm.G0,L},{"G",pm.G,L},{"F0",pm.F0,L},{"F",pm.F,L},{"fDQF",pm.fDQF,L},{"W",pm.W,L},
+        {"MU",pm.MU,L},{"EMU",pm.EMU,L},{"NMU",pm.NMU,L},{"Wx",pm.Wx,L},{"DUL",pm.DUL,L},{"DLL",pm.DLL,L},{"U",pm.U,N},
+        {"Uefd",pm.Uefd,N},{"XF",pm.XF,FI},{"YF",pm.YF,FI},{"XFA",pm.XFA,FIs},{"Falp",pm.Falp,FI},{"Falps",pm.Falps,FI},
+        {"FitVar",pm.FitVar,5},{"Y_la",pm.Y_la,L},{"lnSAC",pm.lnSAC ? &pm.lnSAC[0][0] : nullptr,pm.Lads*4},{"Pparc",pm.Pparc,L} };
+    for( const A& x : arr ) fprintf( fp, " %s=%016llx", x.n, h( x.a, x.k ) );
+    fprintf( fp, " PCI=%.17g FX=%.17g\n", pm.PCI, pm.FX );
+    fflush( fp );
+}
+
 void TMultiBase::GibbsEnergyMinimization()
 {
   bool IAstatus;
@@ -3724,6 +3805,7 @@ void TMultiBase::GibbsEnergyMinimization()
                             // from a single run, instead of differencing two separate builds
 
   TNode::ipmlog_file->debug(" GEMIPM TC={}", pm.TCc);
+  state_probe( pm, "entry" );
 
   // One CALL header per equilibrium calculation, so a trace file holding several
   // calls can be split, and so the thresholds every later PSSC line is compared
@@ -3765,6 +3847,7 @@ FORCED_AIA:
    }
 
    IAstatus = GEM_IPM_InitialApproximation( );
+   state_probe( pm, "afterIA" );
    if( FILE* ntf = native_trace_file() )
    {
        long int nz = 0;
@@ -3996,6 +4079,8 @@ void TMultiBase::GEM_IPM( long int /*rLoop*/ )
     pm.Ec = pm.MK = pm.PZ = 0;    // Return codes
     // Per solve, across this call's phase-selection passes (see insBudgetTried).
     insBudgetTried.assign( static_cast<size_t>( pm.FI ), 0 );
+    pssInserted.assign( static_cast<size_t>( pm.FI ), 0 );
+    pssUndone.assign( static_cast<size_t>( pm.FI ), 0 );
     if(!nCNud && !cnr )
         setErrorMessage( 0, "" , "");  // empty error info
  //   if( TProfil::pm->pa.p.PLLG == 0 )  // Disabled by DK 11.05.2011
@@ -4006,6 +4091,9 @@ void TMultiBase::GEM_IPM( long int /*rLoop*/ )
 //          Set_DC_limits( false );
 
 mEFD:  // Mass balance refinement (formerly EnterFeasibleDomain())
+     // pa_IpmBrineDryStart: a brine start with almost no water gets more water; the mass balance refinement
+     // below restores the balance.
+     BrineDryStart( pa_p->IpmBrineDryStart );
      native_trace_stage( pm, pa_p, "MBR", "enter", -1, true );
      eRet = MassBalanceRefinement( pm.K2 ); // Here the MBR() algorithm is called
      native_trace_stage( pm, pa_p, "MBR", "exit", eRet, true );
@@ -4036,6 +4124,17 @@ STEP_POINT("After FIA");
      case 1: // degeneration in R matrix  for MassBalanceRefinement()
                  if( pm.pNP )
                  {   // bad SIA mode - trying the AIA mode
+                // pa_IpmWarmMbrOptima: after a phase change, a failed warm balance refinement goes to the Optima rescue
+                // first; the cold native solve still follows if the rescue fails
+                if( pa_p->IpmWarmMbrOptima > 0 && g_ipmNoProgArmed && pm.K2 >= 1 )
+                {
+                    for( long int jj = 0; jj < pm.L; jj++ ) pm.Y[jj] = pm.X[jj];   // the state before the failed refinement
+                    g_ipmNoProgFired = true;
+                    native_trace_decide( "warmmbr-optima eRet=%ld k2=%ld", (long)eRet, (long)pm.K2 );
+                    ipm_logger->debug( "Warm start: the balance refinement failed after a phase change; Optima continues" );
+                    setErrorMessage( 6, "E06IPM: warm balance refinement: ", "the warm balance refinement failed; Optima continues" );
+                    Error( pm.errorCode, pm.errorBuf );
+                }
                 pm.MK = 2;   // Set to check in CalculateEquilibriumState() later on
                 TNode::ipmlog_file->trace("ITF={} ITG={}  IT={}  ! PIA->AIA on E04IPM", pm.ITF, pm.ITG, pm.IT);
                 goto FORCED_AIA;
@@ -4366,6 +4465,17 @@ to_text_file( "MultiDumpD.txt" );   // Debugging
      case 1: // degeneration of R matrix in MassBalanceRefinement() after cleanup
              if( pm.pNP )
              {   // bad SIA mode - trying the AIA mode
+                // pa_IpmWarmMbrOptima: a warm call whose balance refinement fails goes to the Optima rescue first,
+                // as a stop without progress does; the cold native solve still follows if the rescue fails
+                if( pa_p->IpmWarmMbrOptima > 0 && g_ipmNoProgArmed )
+                {
+                    for( j = 0; j < pm.L; j++ ) pm.Y[j] = pm.X[j];   // the state before the failed refinement
+                    g_ipmNoProgFired = true;
+                    native_trace_decide( "warmmbr-optima eRet=%ld", (long)eRet );
+                    ipm_logger->debug( "Warm start: the balance refinement failed; Optima continues" );
+                    setErrorMessage( 6, "E06IPM: warm balance refinement: ", "the warm balance refinement failed; Optima continues" );
+                    Error( pm.errorCode, pm.errorBuf );
+                }
                 pm.MK = 2;   // Set to check in CalculateEquilibriumState() later on
                 TNode::ipmlog_file->trace("ITF={} ITG={}  IT={}  ! PIA->AIA on E04IPM", pm.ITF, pm.ITG, pm.IT);
                 goto FORCED_AIA;
@@ -4624,15 +4734,63 @@ to_text_file( "MultiDumpAA.txt" );   // Debugging
     else  // Taking previous GEMIPM result as an initial approximation
     {
         // a species the previous Optima answer reported as 0 (pa_OptimaZeroAbsent = 3) starts from the
-        // floor amount it had, as it would without the zeroing
-        if( warm_floor_seed.size() == (size_t)pm.L )
+        // floor amount it had, as it would without the zeroing; pa_WarmFloorSeed = 0 starts them at 0
+        g_floorSeedProbe.clear();
+        if( FILE* fsp = floorseed_probe_file(); fsp && warm_floor_seed.size() == (size_t)pm.L )
+        {
+            const double sc = prev_scfact > 0. ? prev_scfact : 1.;
+            long int k = 0, jEnd = pm.L1[0];
+            for( j = 0; j < pm.L; j++ )
+            {
+                while( j >= jEnd && k + 1 < pm.FI ) { k++; jEnd += pm.L1[k]; }
+                if( !( pm.Y[j] == 0. && warm_floor_seed[(size_t)j] > 0. ) ) continue;
+                g_floorSeedProbe.push_back( j );
+                fprintf( fsp, "SEED T=%.6f b=", pm.TCc );
+                for( long int i = 0; i < pm.N; i++ ) fprintf( fsp, "%s%.10g", i ? "," : "", pm.B[i] / sc );
+                fprintf( fsp, " j=%ld dc=%s k=%ld ph=%s phc=%c nk=%ld seed=%.4e falp=%.6g xf=%.6e\n", j,
+                         char_array_to_string( pm.SM[j], MAXDCNAME ).c_str(), k,
+                         char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(), pm.PHC[k], (long)pm.L1[k],
+                         warm_floor_seed[(size_t)j] / sc, pm.Falp ? pm.Falp[k] : 0., pm.XF[k] / sc );
+            }
+        }
+        // pa_WarmFloorSeed = 2: a pure phase far from saturation in that answer (index -1 or lower) starts at 0;
+        // members of mixed phases keep the seed (a trace gas can hold the redox level)
+        const long int floorSeedMode = base_param()->WarmFloorSeed;
+        if( floorSeedMode == 2 && warm_floor_seed.size() == (size_t)pm.L && pm.Falp )
+        {
+            long int nSkip = 0;
+            for( long int k = 0, p0 = 0; k < pm.FI; p0 += pm.L1[k], k++ )
+                if( pm.L1[k] == 1 && !( pm.Falp[k] > -1. ) )
+                    for( j = p0; j < p0 + pm.L1[k] && j < pm.L; j++ )
+                        if( pm.Y[j] == 0. && warm_floor_seed[(size_t)j] > 0. ) { warm_floor_seed[(size_t)j] = 0.; nSkip++; }
+            if( nSkip )
+            {
+                native_trace_decide( "warmfloorseed-far species=%ld", nSkip );
+                ipm_logger->debug( "Warm start: {} pure phases far from saturation start at 0 (pa_WarmFloorSeed 2)", nSkip );
+            }
+        }
+        if( floorSeedMode == 0 && warm_floor_seed.size() == (size_t)pm.L )
+        {
+            long int nSkip = 0;
+            for( j = 0; j < pm.L; j++ ) if( pm.Y[j] == 0. && warm_floor_seed[(size_t)j] > 0. ) nSkip++;
+            if( nSkip )
+            {
+                native_trace_decide( "warmfloorseed-skip species=%ld", nSkip );
+                ipm_logger->debug( "Warm start: {} species set to 0 by the last Optima answer start at 0 (pa_WarmFloorSeed 0)", nSkip );
+            }
+        }
+        else if( warm_floor_seed.size() == (size_t)pm.L )
         {
             long int nSeed = 0;
             double seedSum = 0.;
             for( j = 0; j < pm.L; j++ )
                 if( pm.Y[j] == 0. && warm_floor_seed[(size_t)j] > 0. )
                 { pm.Y[j] = warm_floor_seed[(size_t)j]; seedSum += pm.Y[j]; nSeed++; }
-            if( nSeed ) native_trace_decide( "warmfloorseed species=%ld mol=%.9e", nSeed, seedSum / ( prev_scfact > 0. ? prev_scfact : 1. ) );
+            if( nSeed )
+            {
+                native_trace_decide( "warmfloorseed species=%ld mol=%.9e", nSeed, seedSum / ( prev_scfact > 0. ? prev_scfact : 1. ) );
+                ipm_logger->debug( "Warm start: {} species set to 0 by the last Optima answer start from their floor amount", nSeed );
+            }
         }
         warm_floor_seed.clear();
         TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
@@ -5075,7 +5233,7 @@ STEP_POINT("FIA Iteration");
         MassBalanceResiduals( pm.N, pm.L, pm.A, pm.Y, pm.B, pm.C );
         double res = ResidualMetric();
         int kept = 0;
-        balance_sparse_build( pm );
+        balance_sparse_refresh( pm );
         for( int pass = 0; pass < 5 && res > 1.; pass++ )
         {
             WeightMultipliers( true );
@@ -5194,11 +5352,16 @@ long int TMultiBase::InteriorPointsMethod( long int &status/*, long int rLoop*/ 
     ipmKktRescues = 0;
     s_ipmKktFallbacks = 0;
     s_ipmQrSortPivot = 0;
+    s_ipmQrGivens = 0; s_ipmQrGivensFallback = 0;
     s_ipmFullSteps = 0;
+    s_ipmTraceSolidW = 0; s_ipmTswLate = false; s_ipmTswLateIts = 0;
+    s_ipmFullRunPCI = -1.;
+    s_ipmFullRunN = 0;
+    s_ipmFullOff = false;
     s_ipmKktNormal = 0;
     // pa_IpmBalanceStep and pa_IpmJumpAhead for this call.
     s_feasKeep = pa_p->IpmBalanceStep > 0;
-    if( s_feasKeep ) balance_sparse_build( pm );
+    if( s_feasKeep ) balance_sparse_refresh( pm );
     s_balTried = s_balKept = s_balShort = 0;
     s_balTraceIC = 0;
     s_balElemCut = 0;
@@ -5309,15 +5472,33 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
 
        // Initial estimate of IPM descent step size LM
        LM = StepSizeEstimate( false );
+       if( IT1 == 0 && MolalEnergyOn() )
+       {
+           native_trace_decide( "ipmmolalenergy phase=%s stopfactor=0.1", char_array_to_string( pm.SF[0] + MAXSYMB, MAXPHNAME ).c_str() );
+           ipm_logger->debug( "IPM solver: the step-length search uses the Gibbs energy of the molality scale" );
+       }
        // pa_IpmFullStep: near the solution the energies compared by the step-length search differ only by
        // rounding, so the search picks a random length. Take the full step instead, but only when no amount
        // limits it; a limited step keeps the search, so a trace phase is not pushed towards zero.
-       bool fullStep = pa_p->IpmFullStep > 0. && pm.PCI < pa_p->IpmFullStep && LM >= 1.;
+       // Ten full steps that cut the criterion by less than 20 % are too short here; the search returns for this call.
+       if( s_ipmFullRunN >= 10 && !s_ipmFullOff )
+       {
+           if( pm.PCI > 0.8 * s_ipmFullRunPCI )
+           {
+               s_ipmFullOff = true;
+               native_trace_decide( "ipmfullstep-off it=%ld pci=%.3e start=%.3e lm=%.3e", (long)IT1, pm.PCI, s_ipmFullRunPCI, LM );
+               ipm_logger->debug( "IPM solver: full steps stopped at iteration {} (criterion {:g}, {:g} ten steps before)", IT1, pm.PCI, s_ipmFullRunPCI );
+           }
+           s_ipmFullRunN = 0;
+       }
+       bool fullStep = pa_p->IpmFullStep > 0. && !s_ipmFullOff && pm.PCI < pa_p->IpmFullStep && LM >= 1.;
        // The step length is bounded at the lower limits, which may be below pa_DcMin; an amount pushed below
        // pa_DcMin would be set to zero without an energy check, so such a step keeps the search.
        for( long int j = 0; fullStep && j < pm.L; j++ )
            if( pm.Y[j] > pm.DcMinM && pm.Y[j] + pm.MU[j] < pm.DcMinM )
                fullStep = false;
+       if( !fullStep ) s_ipmFullRunN = 0;
+       else if( s_ipmFullRunN++ == 0 ) s_ipmFullRunPCI = pm.PCI;
        if( fullStep )
        {
            LM1 = 1.;
@@ -5432,8 +5613,8 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
            balKeptNow++;
            TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
        }
-       // A kept correction changed the amounts, so the energy is that of the corrected amounts.
-       pm.FX = balKeptNow > 0 ? GXofX() : FX1;
+       // A kept correction changed the amounts, so the energy is that of the corrected amounts, on the scale of the step.
+       pm.FX = balKeptNow > 0 ? GXofXLastScale() : FX1;
        // temporary
        for(i=4; i>0; i-- )
             pm.logCDvalues[i] = pm.logCDvalues[i-1];
@@ -5449,7 +5630,10 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
        // Main IPM iteration done
        // Main calculation of activity coefficients
         if( pm.PD >= 2 )
+        {   // Only the values that the solution models use are computed here.
+            ConcLeanScope lean;
             status = CalculateActivityCoefficients( LINK_UX_MODE );
+        }
 
 if( pm.pNP && status ) // && rLoop < 0  )
 {
@@ -5483,8 +5667,43 @@ STEP_POINT( "IPM Iteration" );
             fflush( ipf );
         }
 
-        if( pm.PCI <= pm.DXM )  // Dikin criterion satisfied - converged!
-            goto CONVERGED;
+        // pa_IpmMolalEnergy: the steps are long, so the test is 10 times tighter; otherwise the end point depends on the last digits
+        if( pm.PCI <= pm.DXM * ( MolalEnergyOn() ? 0.1 : 1. ) )  // Dikin criterion satisfied - converged!
+        {
+            // pa_IpmTraceSolidStop: a present pure solid that still tends to grow must reach SI = 0 whatever its amount.
+            // The amount-weighted test cannot see a trace solid, yet a trace solid can set a buffer (pH, Eh).
+            // At most kTsLateCap more iterations; then the finish after the solve decides.
+            const double kTsTol = pa_p->IpmTraceSolidStop;
+            const long int kTsLateCap = 50;
+            bool more = false;
+            if( kTsTol > 0. && pa_p->IpmTraceSolidWeight > 0. && s_ipmTswLateIts < kTsLateCap )
+            {
+                long int kW = -1; double siW = 0.;
+                for( long int k = 0, jb = 0; k < pm.FI; jb += pm.L1[k], k++ )
+                {
+                    const char ph = pm.PHC[k];
+                    if( pm.L1[k] != 1 || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_FLUID || ph == PH_PLASMA ) continue;
+                    if( !( pm.Y[jb] > pm.DcMinM ) || pm.RLC[jb] == UPPER_LIM || !( pm.W[jb] > 0. ) ) continue;
+                    if( pm.DUL[jb] - pm.Y[jb] <= pa_p->DKIN ) continue;   // held at its upper limit: it may stay supersaturated
+                    const double si = pm.MU[jb] / pm.W[jb] / lg_to_ln;   // unweighted: log10 of the saturation ratio
+                    if( si > siW ) { siW = si; kW = k; }
+                }
+                if( kW >= 0 && siW > kTsTol )
+                {
+                    more = true;
+                    if( !s_ipmTswLate )
+                    {
+                        native_trace_decide( "tracesolidstop it=%ld phase=%s si=%.3e tol=%.1e", (long)IT1,
+                                             char_array_to_string( pm.SF[kW] + MAXSYMB, MAXPHNAME ).c_str(), siW, kTsTol );
+                        ipm_logger->debug( "IPM solver: the trace solid {} is supersaturated (log SI {:g}); the solve goes on",
+                                           char_array_to_string( pm.SF[kW] + MAXSYMB, MAXPHNAME ), siW );
+                    }
+                    s_ipmTswLate = true; s_ipmTswLateIts++;
+                }
+            }
+            if( !more )
+                goto CONVERGED;
+        }
         if( pa_p->IpmStallWindow > 0 )
         {
             const long int W = std::min( (long int)pa_p->IpmStallWindow, kIpmStallMaxW );
@@ -5555,14 +5774,26 @@ STEP_POINT( "IPM Iteration" );
         // the caller then lets the Optima finish take over. Armed only where that finish follows.
         if( g_ipmNoProgArmed && pa_p->IpmNoProgress > 0 )
         {
-            const long int w = pa_p->IpmNoProgress;
+            long int w = pa_p->IpmNoProgress;
             if( IT1 == 0 ) npBest.clear();
             npBest.push_back( npBest.empty() ? pm.FX : std::min( npBest.back(), pm.FX ) );
             const long int n = (long int)npBest.size();
+            // pa_IpmNoProgressNoSS: a shorter wait while no solid solution is present (the Optima finish is then cheap)
+            int ssPresent = -1;
+            const long int ws = pa_p->IpmNoProgressNoSS;
+            if( ws > 0 && ws < w && n > ws )
+            {
+                ssPresent = 0;
+                for( long int k = 0; k < pm.FIs && !ssPresent; k++ )
+                    if( pm.L1[k] > 1 && ( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS )
+                        && pm.XF[k] > pm.DSM )
+                        ssPresent = 1;
+                if( !ssPresent ) w = ws;
+            }
             if( n > w && npBest[(size_t)( n - 1 )] >= npBest[(size_t)( n - 1 - w )] - 1e-10 * std::fabs( pm.FX ) )
             {
                 g_ipmNoProgFired = true;
-                native_trace_decide( "ipmnoprog it=%ld window=%ld fx=%.12e", (long)IT1, (long)w, npBest.back() );
+                native_trace_decide( "ipmnoprog it=%ld window=%ld ss=%d fx=%.12e", (long)IT1, (long)w, ssPresent, npBest.back() );
                 ipm_logger->debug( "Native solver: no progress over {} iterations at iteration {}; handing over to the Optima finish", w, IT1 );
                 break;
             }
@@ -6014,6 +6245,48 @@ void TMultiBase::WeightMultipliers( bool square )
           Error( pm.errorCode, pm.errorBuf );
     }
   } // J
+  // pa_IpmTraceSolidWeight: a present pure solid that still tends to grow is weighted as if it held at least this fraction
+  // of the total amount, in the IPM step and in the stop test, so a trace amount does not stop it short of saturation.
+  // Not for a pure solid with the same formula as a member of a present solid solution: the two compete.
+  // Warm starts; a cold start only after its stop test found such a solid (pa_IpmTraceSolidStop): on its way it passes many.
+  const double kTraceSolidW = base_param()->IpmTraceSolidWeight;
+  if( !square && kTraceSolidW > 0. && ( pm.pNP != 0 || s_ipmTswLate ) && pm.MU && pm.L1 && pm.PHC )
+  {
+      double total = 0.;
+      for( J = 0; J < pm.L; J++ ) if( pm.Y[J] > 0. ) total += pm.Y[J];
+      const double w0 = kTraceSolidW * total;
+      for( long int k = 0, jb = 0; k < pm.FI; jb += pm.L1[k], k++ )
+      {
+          const char ph = pm.PHC[k];
+          if( pm.L1[k] != 1 || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_FLUID || ph == PH_PLASMA ) continue;
+          if( !( pm.Y[jb] > pm.DcMinM ) || !( pm.W[jb] < w0 ) || pm.RLC[jb] == UPPER_LIM || !( pm.MU[jb] > 0. ) ) continue;
+          // not for a pure solid with the same formula as a member of a present solid solution: the two compete
+          bool twin = false;
+          for( long int k2 = 0, j2 = 0; k2 < pm.FIs && !twin; j2 += pm.L1[k2], k2++ )
+          {
+              if( pm.L1[k2] <= 1 || pm.PHC[k2] == PH_AQUEL || pm.PHC[k2] == PH_GASMIX || pm.PHC[k2] == PH_FLUID
+                  || !( pm.XF[k2] > pm.DSM ) ) continue;
+              for( long int jj = j2; jj < j2 + pm.L1[k2] && !twin; jj++ )
+              {
+                  bool same = true;
+                  for( long int i = 0; i < pm.N && same; i++ ) same = pm.A[i + jj*pm.N] == pm.A[i + jb*pm.N];
+                  twin = same;
+              }
+          }
+          if( !twin )
+          {
+              // never more than the room left below an upper limit: the solid cannot grow past it
+              pm.W[jb] = pm.RLC[jb] == BOTH_LIM ? std::min( w0, std::max( pm.DUL[jb] - pm.Y[jb], 0. ) ) : w0;
+              if( !( pm.W[jb] > 0. ) ) continue;
+              if( s_ipmTraceSolidW++ == 0 )
+              {
+                  native_trace_decide( "tracesolidweight phase=%ld amount=%.3e weight=%.3e", k, pm.Y[jb], w0 );
+                  ipm_logger->debug( "IPM solver: the trace solid {} still tends to grow; its weight is raised to {:g} mol",
+                                     char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ), w0 );
+              }
+          }
+      }
+  }
 }
 
 #define  a(j,i) ((*(pm.A+(i)+(j)*Na)))
@@ -6247,6 +6520,97 @@ long int TMultiBase::SolveIpmAugmented( long int N )
         const long int Ms = (long int)ord.size();
         if( Ms < N )
             return 2;
+        // pa_IpmQrGivens: on a system with many elements, Givens rotations row by row; the pivoted QR below is the fallback.
+        const bool useGivens = base_param()->IpmQrGivens > 0 && N >= base_param()->IpmQrGivens;
+        if( useGivens )
+        {
+            // Rows are taken one at a time, largest first, and rotated into an upper triangular R.
+            // Columns with few non-zero entries come first, so most rows start late and stay short.
+            thread_local std::vector<long int> gperm, gcnt;
+            thread_local std::vector<double> gRT, gw, gz;
+            thread_local std::vector<char> gfill;
+            gcnt.assign( (size_t)N, 0 );
+            for( long int r = 0; r < La; r++ )
+            {   const double* Aj = pm.A + act[(size_t)r]*Na;
+                for( long int c = 0; c < N; c++ ) if( Aj[c] != 0. ) gcnt[(size_t)c]++; }
+            gperm.resize( (size_t)N );
+            for( long int c = 0; c < N; c++ ) gperm[(size_t)c] = c;
+            std::stable_sort( gperm.begin(), gperm.end(),
+                              [&]( long int x, long int y ) { return gcnt[(size_t)x] < gcnt[(size_t)y]; } );
+            const long int W1 = N + 1;                      // R row c in gRT[c*W1 .. c*W1+N], column N = rhs
+            gRT.assign( (size_t)(N*W1), 0. );
+            gfill.assign( (size_t)N, 0 );
+            gw.resize( (size_t)W1 );
+            // Plain pointers: each access to a thread_local vector costs a lookup in the inner loop.
+            double* const wv = gw.data();
+            double* const RT = gRT.data();
+            char* const fl = gfill.data();
+            const long int* const pv = gperm.data();
+            for( long int t = 0; t < Ms; t++ )
+            {
+                const long int r = ord[(size_t)t];
+                long int c0 = N;
+                if( r < La )
+                {   const double* Aj = pm.A + act[(size_t)r]*Na;
+                    const double sw = rscale[(size_t)r];
+                    for( long int k = 0; k < N; k++ )
+                    {   const double x = Aj[pv[k]];
+                        wv[k] = sw * x;
+                        if( x != 0. && c0 == N ) c0 = k; }
+                    wv[N] = sw * pm.F[act[(size_t)r]]; }
+                else
+                {   const long int i = r - La;
+                    for( long int k = 0; k < W1; k++ ) wv[k] = 0.;
+                    for( long int k = 0; k < N; k++ ) if( pv[k] == i ) { wv[k] = rsize[(size_t)r]; c0 = k; } }
+                for( long int c = c0; c < N; c++ )
+                {
+                    const double x = wv[c];
+                    if( x == 0. ) continue;
+                    double* Rc = RT + c*W1;
+                    if( !fl[c] )
+                    {   for( long int k = c; k < W1; k++ ) Rc[k] = wv[k];
+                        fl[c] = 1;
+                        break; }
+                    const double a0 = Rc[c];
+                    double hh = std::sqrt( a0 * a0 + x * x );          // std::hypot is several times slower
+                    if( !( hh > 0. ) || !std::isfinite( hh ) ) hh = std::hypot( a0, x );   // squares out of range
+                    const double cs = a0 / hh, sn = x / hh;
+                    Rc[c] = hh;
+                    for( long int k = c + 1; k < W1; k++ )
+                    {   const double p = Rc[k], q = wv[k];
+                        Rc[k] = cs * p + sn * q;
+                        wv[k] = cs * q - sn * p; }
+                }
+            }
+            double rmax = 0., rmin = HUGE_VAL;
+            for( long int i = 0; i < N; i++ )
+            {   const double d = fabs( gRT[(size_t)(i*W1 + i)] );
+                rmax = std::max( rmax, d ); rmin = std::min( rmin, d ); }
+            // A small diagonal entry without column pivoting is no safe rank verdict: such a step uses the pivoted QR below.
+            if( rmax > 0. && rmin > 1e-12 * rmax )
+            {
+                gz.resize( (size_t)N );
+                for( long int i = N - 1; i >= 0; i-- )
+                {   double sacc = gRT[(size_t)(i*W1 + N)];
+                    for( long int k = i + 1; k < N; k++ ) sacc -= gRT[(size_t)(i*W1 + k)] * gz[(size_t)k];
+                    gz[(size_t)i] = sacc / gRT[(size_t)(i*W1 + i)]; }
+                for( long int k = 0; k < N; k++ )
+                    pm.U[gperm[(size_t)k]] = gz[(size_t)k];
+                if( s_ipmQrGivens++ == 0 )
+                {   native_trace_decide( "ipmqr-givens La=%ld N=%ld itg=%ld", (long)La, (long)N, (long)pm.ITG );
+                    ipm_logger->debug( "IPM solver: steps solved by Givens rotations ({} species, {} elements)", La, N ); }
+                if( s_feasKeep )
+                {   s_feasR.assign( (size_t)(N*N), 0. ); s_feasPerm.resize( (size_t)N ); s_feasN = N;
+                    for( long int i = 0; i < N; i++ ) for( long int c = i; c < N; c++ ) s_feasR[(size_t)(i*N + c)] = gRT[(size_t)(i*W1 + c)];
+                    for( long int c = 0; c < N; c++ ) s_feasPerm[(size_t)c] = gperm[(size_t)c];
+                    s_feasOk = true; }
+                return 0;
+            }
+            if( s_ipmQrGivensFallback++ == 0 )
+            {   native_trace_decide( "ipmqr-givens-fallback La=%ld N=%ld itg=%ld rmin/rmax=%.1e", (long)La, (long)N,
+                                     (long)pm.ITG, rmax > 0. ? rmin / rmax : 0. );
+                ipm_logger->debug( "IPM solver: Givens step too close to singular at iteration {}; pivoted QR used", pm.ITG ); }
+        }
         S.resize( Ms, N );
         sb.resize( Ms );
         for( long int t = 0; t < Ms; t++ )
@@ -6437,18 +6801,23 @@ long int TMultiBase::MakeAndSolveSystemOfLinearEquations( long int N, bool initA
         for( ii=0; ii < N; ii++ )
             (*(AA+(ii)+(kk)*N)) = 0.;
 
-    for( jj=0; jj < pm.L; jj++ )
-    {
-        if( pm.Y[jj] > min( pm.lowPosNum, pm.DcMinM ) )
+    {   // The matrix is symmetric: each pair is computed once and added to both entries.
+        // a*b equals b*a exactly, so every entry gets the same sum as before.
+        // The products a(j,i)*a(j,k) are kept between calls; (a*b)*w is the same sum as a*b*w.
+        const NormalPairs& np = normal_pairs( pm, N, arrL, arrAN );
+        for( jj=0; jj < pm.L; jj++ )
         {
-            for( k = arrL[jj]; k < arrL[jj+1]; k++)
-                for( i = arrL[jj]; i < arrL[jj+1]; i++ )
-                {   ii = arrAN[i];
-                    kk = arrAN[k];
-                    if( ii >= N || kk >= N )
-                        continue;
-                    (*(AA+(ii)+(kk)*N)) += a(jj,ii) * a(jj,kk) * pm.W[jj];
+            if( pm.Y[jj] > min( pm.lowPosNum, pm.DcMinM ) )
+            {
+                const double wj = pm.W[jj];
+                for( long int e = np.start[(size_t)jj]; e < np.start[(size_t)jj+1]; e++ )
+                {
+                    const double v = np.prod[(size_t)e] * wj;
+                    AA[np.at[(size_t)e]] += v;
+                    if( np.mirror[(size_t)e] >= 0 )
+                        AA[np.mirror[(size_t)e]] += v;
                 }
+            }
         }
     }
 
@@ -6701,6 +7070,32 @@ double TMultiBase::DikinsCriterion(  long int N, bool initAppr )
 
   ipm_logger->trace("DikinsCriterion {}", PCI);
   return PCI;
+}
+
+/// pa_IpmBrineDryStart: a brine start (Pitzer, EUNIQUAC or ELVIS water) with almost no water gets its water
+/// raised to the set fraction of the most water the bulk can form. The brine models fail when almost no water is left.
+void TMultiBase::BrineDryStart( double frac )
+{
+    if( frac <= 0. || pm.LO < 0 || pm.FIs <= 0 || pm.PHC[0] != PH_AQUEL )
+        return;
+    const char m = pm.sMod[0][0];
+    if( m != 'Z' && m != 'Q' && m != 'J' )
+        return;
+    double bH = 0., bO = 0.;
+    for( long int i = 0; i < pm.N; i++ )
+    {
+        std::string ic = char_array_to_string( pm.SB[i], MAXICNAME );
+        ic.erase( ic.find_last_not_of( " \t" ) + 1 );
+        if( ic == "H" ) bH = pm.B[i];
+        if( ic == "O" ) bO = pm.B[i];
+    }
+    const double wNew = frac * std::min( 0.5 * bH, bO );
+    if( pm.Y[pm.LO] < wNew && wNew > pm.XwMinM )
+    {
+        native_trace_decide( "ipmbrinestart water=%.3e raised=%.3e", pm.Y[pm.LO], wNew );
+        ipm_logger->debug( "Brine start: water raised from {:.3e} to {:.3e} mol", pm.Y[pm.LO], wNew );
+        pm.Y[pm.LO] = wNew;
+    }
 }
 
 /// Estimation of the descent step length LM

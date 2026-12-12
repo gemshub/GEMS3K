@@ -27,6 +27,8 @@
 //
 
 #include <fstream>
+#include <type_traits>
+#include <cstdlib>
 using namespace std;
 //#include "verror.h"
 #include "s_solmod.h"
@@ -154,7 +156,7 @@ long int TSIT::MixMod()
 {
     long int j, i1, i2, ip;
     double sqI=0.0, lgI=0.0, Z2, lgGam, SumSIT, lg_to_ln;
-    lg_to_ln = 2.302585093;
+    lg_to_ln = GEMS3K_LN10;
 
     I = IonicStrength();
     // this check was already performed in CalculateActivityCoefficients()
@@ -176,7 +178,11 @@ long int TSIT::MixMod()
         i2 = aIPx[ip*MaxOrd+1];
 
         if( i1 == i2 )
+        {   // a neutral species with itself (eps = 2 lambda(n,n) / ln 10): eps m in lgGamma, as the sum of NEA Eq. B.1
+            if( flagSelf == 1 && i1 != NComp-1 && !noZero( z[i1] ) )
+                sumSIT[i1] += ( E0[i1][i1] + E1[i1][i1]*lgI ) * m[i1];
             continue;
+        }
 
         sumSIT[i1] += ( E0[i1][i2] + E1[i1][i2]*lgI ) * m[i2];  // epsilon
         sumSIT[i2] += ( E0[i1][i2] + E1[i1][i2]*lgI ) * m[i1];  // epsilon
@@ -212,11 +218,31 @@ long int TSIT::MixMod()
                 lnGamma[j] = lgGam * lg_to_ln;
             }
 
-            // water solvent (osmotic coefficient not yet considered)
+            // water solvent: activity from the SIT osmotic coefficient (NEA TDB), or ideal (flagH2O = 0)
             else
             {
                 lgGam = 0.;
                 lnGamma[j] = lgGam * lg_to_ln;
+                if( flagH2O == 1 )
+                {
+                    const double Nw = 1000./MwH2O;
+                    double mt = 0., pairs = 0.;
+                    for( long int k = 0; k < NComp-1; k++ )
+                        mt += m[k];
+                    for( long int q = 0; q < NPar; q++ )
+                    {
+                        const long int a1 = aIPx[q*MaxOrd], a2 = aIPx[q*MaxOrd+1];
+                        if( a1 == NComp-1 || a2 == NComp-1 )
+                            continue;
+                        if( a1 == a2 && !( flagSelf == 1 && !noZero( z[a1] ) ) )
+                            continue;   // a self pair counts only for a neutral species
+                        pairs += ( a1 == a2 ? 0.5 : 1. ) * ( E0[a1][a2] + E1[a1][a2]*lgI ) * m[a1] * m[a2];   // self pair: eps m^2 / 2
+                    }
+                    const double y = 1.5 * sqI;
+                    const double lgaw = ( 1. / Nw ) * ( - mt / lg_to_ln
+                        + 2. * A / ( 1.5*1.5*1.5 ) * ( 1. + y - 1. / ( 1. + y ) - 2. * log( 1. + y ) ) - pairs );
+                    lnGamma[j] = lgaw * lg_to_ln - log( x[j] );   // mole-fraction scale
+                }
             }
         }
     } // j
@@ -227,10 +253,9 @@ long int TSIT::MixMod()
 
 long int TSIT::ExcessProp( double *Zex )
 {
-    // (under construction)
     long int j, i1, i2, ip;
     double sqI=0.0, lgI=0.0, Z2, SumSIT, lg_to_ln, g, dgt, d2gt, dgp;
-    lg_to_ln = 2.302585093;
+    lg_to_ln = GEMS3K_LN10;
     g = 0.; dgt = 0.; d2gt = 0.; dgp = 0.;
 
     I = IonicStrength();
@@ -270,7 +295,11 @@ long int TSIT::ExcessProp( double *Zex )
                 i2 = aIPx[ip*MaxOrd+1];
 
                 if( i1 == i2 )
+                {   // a neutral species with itself, as in MixMod() (pa_SitNeutralSelf)
+                    if( flagSelf == 1 && i1 == j && !noZero( z[j] ) )
+                        SumSIT += ( E0[i1][i1] + E1[i1][i1]*lgI ) * m[i1];
                     continue;
+                }
 
                 if( i1 == j )
                 {
@@ -290,7 +319,7 @@ long int TSIT::ExcessProp( double *Zex )
         if( noZero(z[j]) )
         {
             Z2 = z[j]*z[j];
-            LnG[j] = - ( ( A * sqI * Z2 ) / ( 1. + 1.5 * sqI ) + SumSIT ) * lg_to_ln;
+            LnG[j] = ( - ( A * sqI * Z2 ) / ( 1. + 1.5 * sqI ) + SumSIT ) * lg_to_ln;   // as in MixMod()
             dLnGdT[j] = - ( ( dAdT * sqI * Z2 ) / ( 1. + 1.5 * sqI ) ) * lg_to_ln;
             d2LnGdT2[j] = - ( ( d2AdT2 * sqI * Z2 ) / ( 1. + 1.5 * sqI ) ) * lg_to_ln;
             dLnGdP[j] = - ( ( dAdP * sqI * Z2 ) / ( 1. + 1.5 * sqI ) ) * lg_to_ln;
@@ -308,13 +337,37 @@ long int TSIT::ExcessProp( double *Zex )
                 dLnGdP[j] = 0.;
             }
 
-            // water solvent (osmotic coefficient not yet considered)
+            // water solvent: the SIT osmotic coefficient as in MixMod() (pa_SitWaterActivity), or ideal water
             else
             {
                 LnG[j] = 0.;
                 dLnGdT[j] = 0.;
                 d2LnGdT2[j] = 0.;
                 dLnGdP[j] = 0.;
+                if( flagH2O == 1 )
+                {
+                    const double Nw = 1000./MwH2O;
+                    double mt = 0., pairs = 0.;
+                    for( long int k = 0; k < NComp-1; k++ )
+                        mt += m[k];
+                    for( long int q = 0; q < NPar; q++ )
+                    {
+                        const long int a1 = aIPx[q*MaxOrd], a2 = aIPx[q*MaxOrd+1];
+                        if( a1 == NComp-1 || a2 == NComp-1 )
+                            continue;
+                        if( a1 == a2 && !( flagSelf == 1 && !noZero( z[a1] ) ) )
+                            continue;
+                        pairs += ( a1 == a2 ? 0.5 : 1. ) * ( E0[a1][a2] + E1[a1][a2]*lgI ) * m[a1] * m[a2];
+                    }
+                    const double y = 1.5 * sqI;
+                    const double fy = 2. / ( 1.5*1.5*1.5 ) * ( 1. + y - 1. / ( 1. + y ) - 2. * log( 1. + y ) );
+                    const double lgaw = ( 1. / Nw ) * ( - mt / lg_to_ln + A * fy - pairs );
+                    LnG[j] = lgaw * lg_to_ln - log( x[j] );   // mole-fraction scale
+                    // only A depends on T and P
+                    dLnGdT[j] = ( 1. / Nw ) * dAdT * fy * lg_to_ln;
+                    d2LnGdT2[j] = ( 1. / Nw ) * d2AdT2 * fy * lg_to_ln;
+                    dLnGdP[j] = ( 1. / Nw ) * dAdP * fy * lg_to_ln;
+                }
             }
         }
 
@@ -381,6 +434,81 @@ long int TSIT::IdealProp( double *Zid )
 
 
 /// calculates true ionic strength
+/// The same equations as MixMod(), written on the molalities only; ln a(H2O) = ln x(H2O) = -ln(1 + Mw * sum m).
+template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
+{
+    const long int w = NComp - 1;
+    const double lg_to_ln = GEMS3K_LN10;
+    R is( 0. ), mt( 0. );
+    for( long int j = 0; j < w; j++ )
+    {
+        is += 0.5 * z[j] * z[j] * mm[j];
+        mt += mm[j];
+    }
+    for( long int j = 0; j < NComp; j++ )
+        out[j] = R( 0. );
+    out[w] = - log( 1. + (MwH2O/1000.) * mt );
+    if( is < 1e-6 )
+        return;   // MixMod() gives zero there
+    const R sqI = sqrt( is );
+    const R lgI = log( is ) / lg_to_ln;
+    std::vector<R> sumSIT( (size_t)NComp, R( 0. ) );
+    for( long int ip = 0; ip < NPar; ip++ )
+    {
+        const long int i1 = aIPx[ip*MaxOrd];
+        const long int i2 = aIPx[ip*MaxOrd+1];
+        if( i1 == i2 )
+        {   // a neutral species with itself (eps = 2 lambda(n,n) / ln 10): eps m in lgGamma
+            if( flagSelf == 1 && i1 != w && !noZero( z[i1] ) )
+                sumSIT[(size_t)i1] += ( E0[i1][i1] + E1[i1][i1] * lgI ) * mm[i1];
+            continue;
+        }
+        const R eps = E0[i1][i2] + E1[i1][i2] * lgI;
+        sumSIT[(size_t)i1] += eps * mm[i2];
+        sumSIT[(size_t)i2] += eps * mm[i1];
+    }
+    for( long int j = 0; j < w; j++ )
+    {
+        R lgGam = sumSIT[(size_t)j];
+        if( noZero( z[j] ) )
+            lgGam += ( - A * z[j] * z[j] * sqI ) / ( 1. + 1.5 * sqI );
+        out[j] = lgGam * lg_to_ln;
+    }
+    // ln a(H2O) from the SIT osmotic coefficient (NEA TDB), as in MixMod()
+    if( flagH2O == 1 )
+    {
+        const double Nw = 1000./MwH2O;
+        const R y = 1.5 * sqI;
+        R pairs( 0. );
+        for( long int ip = 0; ip < NPar; ip++ )
+        {
+            const long int i1 = aIPx[ip*MaxOrd], i2 = aIPx[ip*MaxOrd+1];
+            if( i1 == w || i2 == w )
+                continue;
+            if( i1 == i2 && !( flagSelf == 1 && !noZero( z[i1] ) ) )
+                continue;   // a self pair counts only for a neutral species
+            pairs += ( i1 == i2 ? 0.5 : 1. ) * ( E0[i1][i2] + E1[i1][i2] * lgI ) * mm[i1] * mm[i2];   // self pair: eps m^2 / 2
+        }
+        const R lgaw = ( 1. / Nw ) * ( - mt / lg_to_ln
+            + 2. * A / ( 1.5 * 1.5 * 1.5 ) * ( 1. + y - 1. / ( 1. + y ) - 2. * log( 1. + y ) ) - pairs );
+        out[w] = lgaw * lg_to_ln;
+    }
+}
+
+long int TSIT::MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    return gems3k::molality_directional_derivatives( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                                     m, NComp, D, nDir, Out );
+}
+
+long int TSIT::MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                std::vector<double>& Out )
+{
+    return gems3k::molality_secants( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                     m, NComp, D, h, nDir, Out );
+}
+
+
 double TSIT::IonicStrength()
 {
     double Is = 0.;
@@ -738,6 +866,32 @@ long int TPitzer::PTparam( )
     // calculate vector of interaction parameters corrected to T,P of interest
     PTcalc( 0 );
 
+    // GEMS3K_PITZER_CENSUS: write the number of nonzero interaction parameters per table to stderr
+    if( std::getenv( "GEMS3K_PITZER_CENSUS" ) )
+    {
+        auto nz2 = [&]( double** t, long int n1, long int n2, bool upper ) {
+            long int c = 0;
+            for( long int i = 0; i < n1; i++ )
+                for( long int j = upper ? i+1 : 0; j < n2; j++ )
+                    if( t[i][j] != 0. ) c++;
+            return c; };
+        auto nz3 = [&]( double*** t, long int n1, long int n2, long int n3, bool upper ) {
+            long int c = 0;
+            for( long int i = 0; i < n1; i++ )
+                for( long int j = upper ? i+1 : 0; j < n2; j++ )
+                    for( long int k = 0; k < n3; k++ )
+                        if( t[i][j][k] != 0. ) c++;
+            return c; };
+        fprintf( stderr, "PITZER_CENSUS Nc=%ld Na=%ld Nn=%ld Bet0=%ld/%ld Bet1=%ld Bet2=%ld Cphi=%ld Theta=%ld/%ld Theta1=%ld/%ld "
+                 "Psi=%ld/%ld Psi1=%ld/%ld Lam=%ld/%ld Lam1=%ld/%ld Zeta=%ld/%ld Eta=%ld/%ld Eta1=%ld/%ld\n",
+                 Nc, Na, Nn, nz2( Bet0, Nc, Na, false ), Nc*Na, nz2( Bet1, Nc, Na, false ), nz2( Bet2, Nc, Na, false ),
+                 nz2( Cphi, Nc, Na, false ), nz2( Theta, Nc, Nc, true ), Nc*(Nc-1)/2, nz2( Theta1, Na, Na, true ), Na*(Na-1)/2,
+                 nz3( Psi, Nc, Nc, Na, true ), Nc*(Nc-1)/2*Na, nz3( Psi1, Na, Na, Nc, true ), Na*(Na-1)/2*Nc,
+                 nz2( Lam, Nn, Nc, false ), Nn*Nc, nz2( Lam1, Nn, Na, false ), Nn*Na,
+                 nz3( Zeta, Nn, Nc, Na, false ), Nn*Nc*Na, nz3( Eta, Nc, Nc, Nn, true ), Nc*(Nc-1)/2*Nn,
+                 nz3( Eta1, Na, Na, Nn, true ), Na*(Na-1)/2*Nn );
+    }
+
     return 0;
 }
 
@@ -802,38 +956,9 @@ long int TPitzer::IdealProp( double *Zid )
 /// Calculation of activity coefficients
 long int TPitzer::Pitzer_calc_Gamma( )
 {
-    long int M, N, X;
-
-    // Ionic Strength
-    Is = IonicStr( I );
-
-    // F-Factor, Pitzer-Toughreact Report 2006 equation (A6)
-    Ffac = F_Factor( Aphi );
-
-    // Z- Term, Pitzer-Toughreact Report 2006 equation (A8)
-    Zfac = Z_Term();
-
-    lnGamma[Ns] = lnGammaH2O( Aphi );
-
-    for( M=0; M<Nc; M++ )
-    {
-        lnGamma[xcx[M]] = lnGammaM( M, Aphi );
-    }
-
-    for( X=0; X<Na; X++ )
-    {
-        lnGamma[xax[X]] = lnGammaX( X, Aphi );
-    }
-
-    if( Nn > 0 )
-    {
-        for( N=0; N<Nn; N++ )
-        {
-                    lnGamma[xnx[N]] = lnGammaN( N );
-            }
-    }
-    //Pitzer_test_out( "test111.dat ");
-
+    State<double> st = dState();
+    calcGammaT( st, lnGamma );
+    lnGamma[Ns] -= log(x[Ns]);
     return 0;
 }
 
@@ -1361,6 +1486,8 @@ void TPitzer::PTcalc( int Gex_or_Sex )
         }
     }
 
+    buildSparsity();
+
     // KCl Parameter correction for MacInnes convention scaling
     // parameters from PHREEQC database pitzer.dat
     double McI_par_array[13][5] =
@@ -1445,41 +1572,179 @@ void TPitzer::calcSizes()
 
 
 
+/// Lists of the nonzero interaction parameters, in the order of the table loops
+void TPitzer::buildSparsity()
+{
+    SparseTables& t = sp_;
+    t = SparseTables();
+    t.anOfCat.resize( (size_t)Nc ); t.catOfAn.resize( (size_t)Na );
+    t.psiA.resize( (size_t)( Nc*Nc ) ); t.psi1C.resize( (size_t)( Na*Na ) );
+    t.psiCC.resize( (size_t)Na ); t.psi1AA.resize( (size_t)Nc );
+    t.zetaNA.resize( (size_t)Nc ); t.zetaNC.resize( (size_t)Na ); t.zetaCA.resize( (size_t)Nn );
+    t.etaMC.resize( (size_t)Nc ); t.etaN.resize( (size_t)Nn );
+    t.eta1XA.resize( (size_t)Na ); t.eta1N.resize( (size_t)Nn );
+    for( int c = 0; c < Nc; c++ )
+        for( int a = 0; a < Na; a++ )
+        {
+            if( Bet0[c][a] != 0. || Bet1[c][a] != 0. || Bet2[c][a] != 0. || Cphi[c][a] != 0. )
+            {
+                t.pairs.push_back( c*(int)Na + a );
+                t.anOfCat[(size_t)c].push_back( a );
+            }
+            if( Bet1[c][a] != 0. || Bet2[c][a] != 0. )
+                t.pairsB12.push_back( c*(int)Na + a );
+        }
+    for( int a = 0; a < Na; a++ )
+        for( int c = 0; c < Nc; c++ )
+            if( Bet0[c][a] != 0. || Bet1[c][a] != 0. || Bet2[c][a] != 0. || Cphi[c][a] != 0. )
+                t.catOfAn[(size_t)a].push_back( c );
+    for( int c = 0; c < Nc; c++ )
+        for( int c1 = 0; c1 < Nc; c1++ )
+            for( int a = 0; a < Na; a++ )
+                if( Psi[c][c1][a] != 0. )
+                    t.psiA[(size_t)( c*Nc + c1 )].push_back( a );
+    for( int a = 0; a < Na; a++ )
+        for( int a1 = 0; a1 < Na; a1++ )
+            for( int c = 0; c < Nc; c++ )
+                if( Psi1[a][a1][c] != 0. )
+                    t.psi1C[(size_t)( a*Na + a1 )].push_back( c );
+    for( int x = 0; x < Na; x++ )
+        for( int c = 0; c < Nc-1; c++ )
+            for( int c1 = c+1; c1 < Nc; c1++ )
+                if( Psi[c][c1][x] != 0. )
+                    t.psiCC[(size_t)x].push_back( { c, c1 } );
+    for( int m = 0; m < Nc; m++ )
+        for( int a = 0; a < Na-1; a++ )
+            for( int a1 = a+1; a1 < Na; a1++ )
+                if( Psi1[a][a1][m] != 0. )
+                    t.psi1AA[(size_t)m].push_back( { a, a1 } );
+    for( int n = 0; n < Nn; n++ )
+        for( int c = 0; c < Nc; c++ )
+            for( int a = 0; a < Na; a++ )
+                if( Zeta[n][c][a] != 0. )
+                    t.zeta.push_back( { n, c, a } );
+    for( int m = 0; m < Nc; m++ )
+        for( int n = 0; n < Nn; n++ )
+            for( int a = 0; a < Na; a++ )
+                if( Zeta[n][m][a] != 0. )
+                    t.zetaNA[(size_t)m].push_back( { n, a } );
+    for( int x = 0; x < Na; x++ )
+        for( int n = 0; n < Nn; n++ )
+            for( int c = 0; c < Nc; c++ )
+                if( Zeta[n][c][x] != 0. )
+                    t.zetaNC[(size_t)x].push_back( { n, c } );
+    for( int n = 0; n < Nn; n++ )
+        for( int c = 0; c < Nc; c++ )
+            for( int a = 0; a < Na; a++ )
+                if( Zeta[n][c][a] != 0. )
+                    t.zetaCA[(size_t)n].push_back( { c, a } );
+    for( int c = 0; c < Nc-1; c++ )
+        for( int c1 = c+1; c1 < Nc; c1++ )
+            for( int n = 0; n < Nn; n++ )
+                if( Eta[c][c1][n] != 0. )
+                    t.etaU.push_back( { c, c1, n } );
+    for( int m = 0; m < Nc; m++ )
+        for( int c1 = 0; c1 < Nc; c1++ )
+            for( int n = 0; n < Nn; n++ )
+                if( Eta[m][c1][n] != 0. )
+                    t.etaMC[(size_t)m].push_back( { c1, n } );
+    for( int n = 0; n < Nn; n++ )
+        for( int c = 0; c < Nc-1; c++ )
+            for( int c1 = c+1; c1 < Nc; c1++ )
+                if( Eta[c][c1][n] != 0. )
+                    t.etaN[(size_t)n].push_back( { c, c1 } );
+    for( int a = 0; a < Na-1; a++ )
+        for( int a1 = a+1; a1 < Na; a1++ )
+            for( int n = 0; n < Nn; n++ )
+                if( Eta1[a][a1][n] != 0. )
+                    t.eta1U.push_back( { a, a1, n } );
+    for( int x = 0; x < Na; x++ )
+        for( int a1 = 0; a1 < Na; a1++ )
+            for( int n = 0; n < Nn; n++ )
+                if( Eta1[x][a1][n] != 0. )
+                    t.eta1XA[(size_t)x].push_back( { a1, n } );
+    for( int n = 0; n < Nn; n++ )
+        for( int a = 0; a < Na-1; a++ )
+            for( int a1 = a+1; a1 < Na; a1++ )
+                if( Eta1[a][a1][n] != 0. )
+                    t.eta1N[(size_t)n].push_back( { a, a1 } );
+}
+
+
 /// Calculate Etheta and Ethetap factors.
 /// Reference: Anderson (2005), p. 610
+template<class R>
+void TPitzer::EcalcT( State<R>& /*s*/, double z, double z1, const R& I1, double DH_term,
+        R& Etheta, R& Ethetap )
+{
+    if constexpr ( std::is_same_v<R, double> )
+    {
+        // The result depends only on the four inputs, and a call repeats the same few charge pairs many times:
+        // keep the results for the current ionic strength and Debye-Hueckel term.
+        if( I1 != ecalcI_ || DH_term != ecalcDH_ )
+        {
+            ecalcMemo_.clear();
+            ecalcI_ = I1;
+            ecalcDH_ = DH_term;
+        }
+        for( const auto& e : ecalcMemo_ )
+            if( e.z == z && e.z1 == z1 )
+            {
+                Etheta = e.Et;
+                Ethetap = e.Etp;
+                return;
+            }
+        EcalcRawT<double>( z, z1, I1, DH_term, Etheta, Ethetap );
+        ecalcMemo_.push_back( { z, z1, Etheta, Ethetap } );
+    }
+    else
+    {
+        // One derivative evaluation has one ionic strength; the caller clears this memo before it
+        for( const auto& e : ecalcMemoD_ )
+            if( e.z == z && e.z1 == z1 )
+            {
+                Etheta = e.Et;
+                Ethetap = e.Etp;
+                return;
+            }
+        // Etheta and Ethetap depend on the ionic strength only: take one derivative in I,
+        // then apply the chain rule to all directions
+        using D1 = gems3k::DualN<1>;
+        D1 Ii( I1.v );
+        Ii.d[0] = 1.;
+        D1 e, ep;
+        EcalcRawT<D1>( z, z1, Ii, DH_term, e, ep );
+        Etheta = chain( I1, e.v, e.d[0] );
+        Ethetap = chain( I1, ep.v, ep.d[0] );
+        ecalcMemoD_.push_back( { z, z1, Etheta, Ethetap } );
+    }
+}
+
 void TPitzer::Ecalc( double z, double z1, double I1, double DH_term,
         double& Etheta, double& Ethetap)
 {
-    // The result depends only on the four inputs, and a call repeats the same few charge pairs many times:
-    // keep the results for the current ionic strength and Debye-Hueckel term.
-    struct EcalcMemo { double z, z1, Et, Etp; };
-    thread_local std::vector<EcalcMemo> memo;
-    thread_local double memoI = -1., memoDH = 0.;
-    if( I1 != memoI || DH_term != memoDH )
-    {
-        memo.clear();
-        memoI = I1;
-        memoDH = DH_term;
-    }
-    for( const auto& e : memo )
-        if( e.z == z && e.z1 == z1 )
-        {
-            Etheta = e.Et;
-            Ethetap = e.Etp;
-            return;
-        }
-    EcalcRaw( z, z1, I1, DH_term, Etheta, Ethetap );
-    memo.push_back( { z, z1, Etheta, Ethetap } );
+    State<double> st = dState();
+    EcalcT<double>( st, z, z1, I1, DH_term, Etheta, Ethetap );
 }
 
-void TPitzer::EcalcRaw( double z, double z1, double I1, double DH_term,
-        double& Etheta, double& Ethetap)
+template<class R>
+void TPitzer::EcalcRawT( double z, double z1, const R& I1, double DH_term,
+        R& Etheta, R& Ethetap )
 {
     long int k, m;
-    double xMN, xMM, xNN,  x1;
-    double zet=0., dzdx=0.;
-    double bk[23], dk[23];
-    double JMN=0., JpMN=0., JMM=0., JpMM=0., JNN=0., JpNN=0.;
+    R xMN, xMM, xNN, x1;
+    R zet=0., dzdx=0.;
+    R bk[23], dk[23];
+    R JMN=0., JpMN=0., JMM=0., JpMM=0., JNN=0., JpNN=0.;
+
+    // no ions: the pair terms are multiplied by zero molalities, so give finite zeros
+    using gems3k::value_of;
+    if( value_of( I1 ) <= 0. )
+    {
+        Etheta = 0.;
+        Ethetap = 0.;
+        return;
+    }
 
     // parameters for ak1 and ak2 values from Pitzer 1991
     static double ak1[21] = {  1.925154014814667, -0.060076477753119, -0.029779077456514,
@@ -1564,73 +1829,99 @@ void TPitzer::EcalcRaw( double z, double z1, double I1, double DH_term,
     Ethetap= - (Etheta/I1) +((z*z1)/(8.0*I1*I1)) *(xMN*JpMN - 0.5*xMM*JpMM - 0.5*xNN*JpNN);
 }
 
-/// Calculate Z-Term, Pitzer-Toughreact Report 2006, equation (A8)
-double TPitzer::Z_Term()
+void TPitzer::EcalcRaw( double z, double z1, double I1, double DH_term,
+        double& Etheta, double& Ethetap)
 {
-    double Zan=0., Zca=0., Z;
+    EcalcRawT<double>( z, z1, I1, DH_term, Etheta, Ethetap );
+}
+
+/// Calculate Z-Term, Pitzer-Toughreact Report 2006, equation (A8)
+template<class R>
+R TPitzer::Z_TermT( State<R>& s )
+{
+    R Zan=0., Zca=0., Z;
     long int a, c;
 
     for( a=0; a<Na; a++)
-        Zan += za[a]*pma[a];
+        Zan += za[a]*s.ma[a];
 
     for( c=0; c<Nc; c++)
-        Zca +=zc[c]*pmc[c];
+        Zca +=zc[c]*s.mc[c];
 
     Z = fabs(Zan) + Zca;
 
     return Z;
 }
 
-
-/// Calculate Ionic Strength
-double TPitzer::IonicStr( double& I1 )
+double TPitzer::Z_Term()
 {
-    double Ia=0., Ic=0., IS;
-    long int a, c;
-
-    for( a=0; a<Na; a++ )
-        Ia += za[a]*za[a]* pma[a];
-
-    for( c=0; c<Nc; c++ )
-        Ic += zc[c]* zc[c]* pmc[c];
-
-    IS =0.5*(Ia+Ic);
-    I1=IS;
-
-    return pow(IS,0.5);
+    State<double> st = dState();
+    return Z_TermT( st );
 }
 
 
-/// Calculate osmotic coefficient, activity, and activity coefficient of water-solvent
-double TPitzer::lnGammaH2O( double DH_term )
+/// Calculate Ionic Strength; sets s.I and returns its square root
+template<class R>
+R TPitzer::IonicStrT( State<R>& s )
 {
-    double OC1, OC2, alp, alp1, C, h1, h2, B3, OC3, OC3a, z, z1, Phiphi,
+    R Ia=0., Ic=0., IS;
+    long int a, c;
+
+    for( a=0; a<Na; a++ )
+        Ia += za[a]*za[a]* s.ma[a];
+
+    for( c=0; c<Nc; c++ )
+        Ic += zc[c]* zc[c]* s.mc[c];
+
+    IS =0.5*(Ia+Ic);
+    s.I=IS;
+
+    if( IS == 0. )   // no ions: a constant zero, so an exact slope stays finite
+        return R( 0. );
+    return pow(IS,0.5);
+}
+
+double TPitzer::IonicStr( double& I1 )
+{
+    State<double> st = dState();
+    const double r = IonicStrT( st );
+    I1 = I;
+    return r;
+}
+
+
+/// Calculate osmotic coefficient and ln activity of water-solvent
+template<class R>
+R TPitzer::lnActivityH2OT( State<R>& s, double DH_term )
+{
+    R OC1, OC2, h1, h2, B3, C, OC3, OC3a, Phiphi,
             OC4, OC4a, Phiphi1, OC5, OC5a, OC5b, OC6, OC6a, OC6b, OC6c, OCges, OCmol, OC, Lna;
-    double Etheta=0., Ethetap=0.;
+    double alp, alp1, z, z1;
+    R Etheta=0., Ethetap=0.;
     long int a, c, n, c1, a1;
 
     // Term OC1, Pitzer-Toughreact Report 2006, equation (A2)
-    OC1 = (-(DH_term*pow(I,1.5)) / (1.+1.2*Is) );
+    OC1 = (-(DH_term*pow(s.I,1.5)) / (1.+1.2*s.Is) );
 
     // Term OC2
-    OC2 = alp = alp1 = C = h1 = h2 = B3 = 0.;
-    for( c=0; c<Nc; c++)
+    OC2 = 0.; alp = alp1 = 0.; C = h1 = h2 = B3 = 0.;
+    for( const int ca : sp_.pairs )   // a pair with all parameters zero adds zero
     {
-        for( a=0; a<Na; a++)
+        c = ca / Na; a = ca % Na;
         {
             getAlp(  c,  a, alp, alp1 );
             if (!essentiallyEqual(Alp1[c][a],0.0))
                 alp=Alp1[c][a];
             if (!essentiallyEqual(Alp2[c][a],0.0))
                 alp1=Alp2[c][a];
-            C = Cphi[c][a] / (2.*sqrt(fabs(za[a]*zc[c])));	// Pitzer-Toughreact Report 2006, equation (A7)
-            h1=alp*Is;
-            h2=alp1*Is;
+            C = s.pairC[(size_t)(c*Na+a)];
+            h1=alp*s.Is;
+            h2=alp1*s.Is;
             if ( approximatelyZero(alp1) )
                 B3 = Bet0[c][a]+ Bet1[c][a]*exp(-h1);
             else
                 B3 = Bet0[c][a]+ Bet1[c][a]*exp(-h1)+(Bet2[c][a]*exp(-h2)); //Pitzer-Toughreact Report 2006 equation (A9)
-            OC2 +=(pmc[c]*pma[a]*(B3+Zfac*(C) ));
+            OC2 +=(s.mc[c]*s.ma[a]*(B3+s.Zfac*(C) ));
             B3 = 0.0;
         }
     }
@@ -1641,47 +1932,41 @@ double TPitzer::lnGammaH2O( double DH_term )
     {
         for( c1=c+1; c1<Nc; c1++ )
         {
-            for( a=0; a<Na; a++)
-            {
-                OC3a += (pma[a]*Psi[c][c1][a]);
-            }
+            for( const int a2 : sp_.psiA[(size_t)( c*Nc + c1 )] )
+                OC3a += (s.ma[a2]*Psi[c][c1][a2]);
             z=zc[c];
             z1=zc[c1];
-            Ecalc( z, z1, I, Aphi, Etheta,Ethetap);
-            Theta[c1][c]=Theta[c][c1];
-            Phiphi = Theta[c][c1] + Etheta + Ethetap * I;// * sqrt(I);	 Pitzer-Toughreact Report 2006, equation (A14)
-            OC3 += (pmc[c]*pmc[c1]*(Phiphi + OC3a));
+            EcalcT( s, z, z1, s.I, Aphi, Etheta,Ethetap);
+            Phiphi = Theta[c][c1] + Etheta + Ethetap * s.I;// * sqrt(I);	 Pitzer-Toughreact Report 2006, equation (A14)
+            OC3 += (s.mc[c]*s.mc[c1]*(Phiphi + OC3a));
             OC3a = 0.0;
         }
     }
 
     // Term OC4
-    OC4 = OC4a =0.;
+    OC4 = 0.; OC4a = 0.;
     for( a=0; a<(Na-1); a++)
     {
         for( a1=a+1; a1<Na; a1++)
         {
-            for( c=0; c<Nc; c++)
-            {
-                OC4a += (pmc[c]*Psi1[a][a1][c]);
-            }
+            for( const int c2 : sp_.psi1C[(size_t)( a*Na + a1 )] )
+                OC4a += (s.mc[c2]*Psi1[a][a1][c2]);
             z=za[a];
             z1=za[a1];
-            Ecalc(z,z1,I,Aphi, Etheta,Ethetap);
-            Theta1[a1][a]=Theta1[a][a1];
-            Phiphi1 = Theta1[a][a1] + Etheta + Ethetap * I;	// Pitzer-Toughreact Report, 2006 equation (A14)
-            OC4 += (pma[a]*pma[a1]*(Phiphi1 + OC4a));
+            EcalcT( s, z, z1, s.I, Aphi, Etheta,Ethetap);
+            Phiphi1 = Theta1[a][a1] + Etheta + Ethetap * s.I;	// Pitzer-Toughreact Report, 2006 equation (A14)
+            OC4 += (s.ma[a]*s.ma[a1]*(Phiphi1 + OC4a));
             OC4a = 0.0;
         }
     }
 
     // Term OC5
-    OC5 = OC5a = OC5b = 0.;
+    OC5 = 0.; OC5a = 0.; OC5b = 0.;
     for(  n=0; n<Nn; n++)
     {
         for( c=0; c<Nc; c++)
         {
-            OC5a +=(pmn[n]*pmc[c]*Lam[n][c]);
+            OC5a +=(s.mn[n]*s.mc[c]*Lam[n][c]);
         }
     }
 
@@ -1689,56 +1974,73 @@ double TPitzer::lnGammaH2O( double DH_term )
     {
         for( a=0; a<Na; a++)
         {
-            OC5b +=(pmn[n]*pma[a]*Lam1[n][a]);
+            OC5b +=(s.mn[n]*s.ma[a]*Lam1[n][a]);
         }
     }
     OC5=OC5a+OC5b;
 
     // Term OC6
-    OC6 = OC6a = OC6b = OC6c = 0.;
-    for(  n=0; n<Nn; n++)
+    OC6 = 0.; OC6a = 0.; OC6b = 0.; OC6c = 0.;
+    for( const auto& t : sp_.zeta )
     {
-        for( c=0; c<Nc; c++)
-        {
-            for( a=0; a<Na; a++)
-            {
-                OC6a +=(pmn[n]*pmc[c]*pma[a]*Zeta[n][c][a]);
-            }
-        }
+        n = t[0]; c = t[1]; a = t[2];
+        OC6a +=(s.mn[n]*s.mc[c]*s.ma[a]*Zeta[n][c][a]);
     }
 
-    for( a=0; a<(Na-1); a++)
+    for( const auto& t : sp_.eta1U )
     {
-        for( a1=a+1; a1<Na; a1++)
-        {
-            for( n=0; n<Nn; n++)
-            {
-                OC6b += (pmn[n]*pma[a1]*pma[a]*Eta1[a][a1][n]);
-            }
-        }
+        a = t[0]; a1 = t[1]; n = t[2];
+        OC6b += (s.mn[n]*s.ma[a1]*s.ma[a]*Eta1[a][a1][n]);
     }
 
-    for( c=0; c<(Nc-1); c++)
+    for( const auto& t : sp_.etaU )
     {
-        for( c1=c+1; c1<Nc; c1++)
-        {
-            for( n=0; n<Nn; n++)
-            {
-                OC6c += (pmn[n]*pmc[c1]*pmc[c]*Eta[c][c1][n]);
-            }
-        }
+        c = t[0]; c1 = t[1]; n = t[2];
+        OC6c += (s.mn[n]*s.mc[c1]*s.mc[c]*Eta[c][c1][n]);
     }
 
     OC6=OC6a+OC6b+OC6c;
 
     OCges=2.*(OC1+OC2+OC3+OC4+OC5+OC6);
-    OCmol= p_sum(aM, xcx, Nc)+ p_sum(aM, xax, Na)+ p_sum(aM, xnx, Nn);
-    OC = 1.+ (OCges / OCmol);
-
+    if constexpr ( std::is_same_v<R, double> )
+    {
+        if( s.mc == pmc )   // the model's own state reads aM as before
+            OCmol= p_sum(aM, xcx, Nc)+ p_sum(aM, xax, Na)+ p_sum(aM, xnx, Nn);
+        else
+        {
+            R sc = 0., sa = 0., sn = 0.;
+            for( c=0; c<Nc; c++ ) sc += s.mc[c];
+            for( a=0; a<Na; a++ ) sa += s.ma[a];
+            for( n=0; n<Nn; n++ ) sn += s.mn[n];
+            OCmol = sc + sa + sn;
+        }
+    }
+    else
+    {
+        R sc = 0., sa = 0., sn = 0.;
+        for( c=0; c<Nc; c++ ) sc += s.mc[c];
+        for( a=0; a<Na; a++ ) sa += s.ma[a];
+        for( n=0; n<Nn; n++ ) sn += s.mn[n];
+        OCmol = sc + sa + sn;
+    }
     // Activity of Water
-    Lna =(-18.01528/1000.)*OC*OCmol;
-        // double activityH2O = exp(Lna);
+    using gems3k::value_of;
+    if( value_of( OCmol ) > 0. )
+    {
+        OC = 1.+ (OCges / OCmol);
+        Lna =(-MwH2O/1000.)*OC*OCmol;
+    }
+    else   // no solutes: same value without the division by zero
+        Lna =(-MwH2O/1000.)*(OCmol + OCges);
 
+    return Lna;
+}
+
+/// Calculate ln activity coefficient of water-solvent
+double TPitzer::lnGammaH2O( double DH_term )
+{
+    State<double> st = dState();
+    const double Lna = lnActivityH2OT( st, DH_term );
     return Lna-log(x[Ns]);
 }
 
@@ -1765,140 +2067,186 @@ void TPitzer::getAlp( long int c, long int a, double& alp, double& alp1 )
 }
 
 
-/// calculate g
-double TPitzer::get_g( double x_alp )
+/// Fill the cation-anion terms that lnGammaM(), lnGammaX() and lnGammaH2O() use for every ion.
+/// Each term is computed as in those functions, so the results do not change.
+template<class R>
+void TPitzer::fillPairTermsT( State<R>& s )
 {
-    double g = 0.0;
-    if( !approximatelyZero(x_alp) )
+    double alp = 0., alp1 = 0.;
+    s.pairB.assign( (size_t)( Nc*Na ), R( 0. ) );
+    s.pairC.assign( (size_t)( Nc*Na ), R( 0. ) );
+    s.pairSumC = 0.;
+    for( const int ca : sp_.pairs )   // a pair with all parameters zero keeps B = C = 0
+        {
+            const long int c = ca / Na, a = ca % Na;
+            getAlp( c, a, alp, alp1 );
+            if (!essentiallyEqual(Alp1[c][a],0.0))
+                alp=Alp1[c][a];
+            if (!essentiallyEqual(Alp2[c][a],0.0))
+                alp1=Alp2[c][a];
+            const double C = Cphi[c][a]/(2.*sqrt(fabs(za[a]*zc[c])));   // Pitzer-Toughreact Report 2006, equation (A7)
+            const R g1 = get_gT<R>( alp*s.Is );
+            const R g2 = get_gT<R>( alp1*s.Is );
+            s.pairB[(size_t)(c*Na+a)] = Bet0[c][a]+(Bet1[c][a]*g1)+ (Bet2[c][a]*g2);   // equation (A10)
+            s.pairC[(size_t)(c*Na+a)] = C;
+            s.pairSumC = s.pairSumC+(s.mc[c]*s.ma[a]* (C) );
+        }
+}
+
+void TPitzer::fillPairTerms()
+{
+    State<double> st = dState();
+    fillPairTermsT( st );
+}
+
+/// calculate g
+template<class R>
+R TPitzer::get_gT( const R& x_alp )
+{
+    using gems3k::value_of;
+    R g = 0.0;
+    if( !approximatelyZero( value_of( x_alp ) ) )
     {
         g = 2.*(1.-(1.+x_alp)*exp(-x_alp))/(x_alp*x_alp);
     }
     return g;
 }
 
+double TPitzer::get_g( double x_alp )
+{
+    return get_gT<double>( x_alp );
+}
+
 
 /// calculate gp
-double TPitzer::get_gp( double x_alp )
+template<class R>
+R TPitzer::get_gpT( const R& x_alp )
 {
-    double gp = 0.0;
+    using gems3k::value_of;
+    R gp = 0.0;
 
-    if( !approximatelyZero(x_alp) )
+    if( !approximatelyZero( value_of( x_alp ) ) )
     {
         gp = -2.*(1.-(1.+x_alp+x_alp*x_alp*0.5)*exp(-x_alp))/(x_alp*x_alp);
     }
     return gp;
 }
 
+double TPitzer::get_gp( double x_alp )
+{
+    return get_gpT<double>( x_alp );
+}
+
 
 /// Calculate F-Factor, Pitzer-Toughreact Report 2006, equation (A6)
-double TPitzer::F_Factor( double DH_term )
+template<class R>
+R TPitzer::F_FactorT( State<R>& s, double DH_term )
 {
+    using gems3k::value_of;
     long int c, c1, a, a1;
-    double z=0., z1=0., Etheta=0., Ethetap=0.;
-    double F1, F2, Phip, F3, Phip1, F4, F;
-    double alp, alp1, g1, g2, B1, x_alp;
+    double z=0., z1=0.;
+    R Etheta=0., Ethetap=0.;
+    R F1, F2, Phip, F3, Phip1, F4, F;
+    double alp, alp1;
+    R g1, g2, B1, x_alp;
 
     // Term F1
-    F1=-DH_term*( (Is/(1.+1.2*Is)) + 2.*log(1.+1.2*Is)/1.2);
+    F1=-DH_term*( (s.Is/(1.+1.2*s.Is)) + 2.*log(1.+1.2*s.Is)/1.2);
 
     // Term F2
-    F2 = Phip=0.;
+    F2 = 0.; Phip = 0.;
     for( c=0; c<(Nc-1); c++ )
     {
         for( c1=c+1; c1<Nc; c1++ )
         {
             z=zc[c];
             z1=zc[c1];
-            Ecalc(z,z1,I,DH_term, Etheta,Ethetap);
+            EcalcT( s, z, z1, s.I, DH_term, Etheta,Ethetap);
             Phip = Ethetap;					//Pitzer-Toughreact Report 2006, equation (A16)
-            F2 +=(pmc[c]*pmc[c1]*(Phip));
+            F2 +=(s.mc[c]*s.mc[c1]*(Phip));
         }
     }
 
 
     // Term F3
-    F3 = Phip1 = 0.;
+    F3 = 0.; Phip1 = 0.;
     for( a=0; a<(Na-1); a++)
     {
         for( a1=a+1; a1<Na; a1++)
         {
             z=za[a];
             z1=za[a1];
-            Ecalc(z,z1,I,DH_term, Etheta,Ethetap);
+            EcalcT( s, z, z1, s.I, DH_term, Etheta,Ethetap);
             Phip1=Ethetap;      				//Pitzer-Toughreact Report 2006, equation (A16)
-            F3 +=(pma[a]*pma[a1]*(Phip1));
+            F3 +=(s.ma[a]*s.ma[a1]*(Phip1));
         }
     }
 
 
     // Term F4
-    F4 = alp = alp1 = B1 = 0.;
-    for( c=0; c<Nc; c++)
+    F4 = 0.; alp = alp1 = 0.; B1 = 0.;
+    for( const int ca : sp_.pairsB12 )   // B1 is zero where Bet1 and Bet2 are zero
     {
-        for( a=0; a<Na; a++)
+        c = ca / Na; a = ca % Na;
         {
             getAlp(  c,  a, alp, alp1 );
             if (!essentiallyEqual(Alp1[c][a],0.0))
                 alp=Alp1[c][a];
             if (!essentiallyEqual(Alp2[c][a],0.0))
                 alp1=Alp2[c][a];
-            x_alp = alp*Is;
-            g1 = get_gp( x_alp );
-            x_alp = alp1*Is;
-            g2 = get_gp( x_alp );
-            B1= (Bet1[c][a]*g1)/I+ (Bet2[c][a]*g2)/I;
-            F4 = F4+ (pmc[c]*pma[a]*B1);
+            x_alp = alp*s.Is;
+            g1 = get_gpT<R>( x_alp );
+            x_alp = alp1*s.Is;
+            g2 = get_gpT<R>( x_alp );
+            B1= (Bet1[c][a]*g1)/s.I+ (Bet2[c][a]*g2)/s.I;
+            if( value_of( s.I ) > 0. )   // no ions: the term is zero
+                F4 = F4+ (s.mc[c]*s.ma[a]*B1);
         }
     }
     F = F1+F2+F3+F4;
     return F;
 }
 
+double TPitzer::F_Factor( double DH_term )
+{
+    State<double> st = dState();
+    return F_FactorT( st, DH_term );
+}
+
 
 /// Calculate lnGammaM - activity coefficient of a cation with index X
-double TPitzer::lnGammaM( long int M, double DH_term  )
+template<class R>
+R TPitzer::lnGammaMT( State<R>& s, long int M, double DH_term )
 {
-    double Etheta=0., Ethetap=0.;
+    R Etheta=0., Ethetap=0.;
     long int a, n, c1, a1;
-    double GM1, GM2, alp, alp1, g1, g2, B2, C, x_alp,
-                GM3, GM3a, Phi, z, z1, Q, GM4, GM5a, GM5, GM6a, GM6c, GM6, GM;
-    double actcoeffM;
+    double z, z1, Q;
+    R GM1, GM2, B2, C,
+                GM3, GM3a, Phi, GM4, GM5a, GM5, GM6a, GM6c, GM6, GM;
 
     // Calculate GM1
-    GM1 = (zc[M]*zc[M])*Ffac;
+    GM1 = (zc[M]*zc[M])*s.Ffac;
 
     // Term GM2
-    GM2 = alp = alp1 = 0.;
-    for( a=0; a<Na; a++)
+    GM2 = 0.;
+    for( const int a2 : sp_.anOfCat[(size_t)M] )
     {
-        getAlp(  M,  a, alp, alp1 );
-        if (!essentiallyEqual(Alp1[M][a],0.0))
-            alp=Alp1[M][a];
-        if (!essentiallyEqual(Alp2[M][a],0.0))
-            alp1=Alp2[M][a];
-        C = Cphi[M][a]/(2.*sqrt(fabs(za[a]*zc[M])));	// Pitzer-Toughreact Report 2006, equation (A7)
-        x_alp = alp*Is;
-        g1 = get_g( x_alp );
-        x_alp = alp1*Is;
-        g2 = get_g( x_alp );
-        B2= Bet0[M][a]+(Bet1[M][a]*g1)+ (Bet2[M][a]*g2); // Pitzer-Toughreact Report 2006, equation (A10)
-        GM2 = GM2+(pma[a]*(2.*B2+Zfac*(C)));
+        a = a2;
+        C = s.pairC[(size_t)(M*Na+a)];
+        B2 = s.pairB[(size_t)(M*Na+a)];
+        GM2 = GM2+(s.ma[a]*(2.*B2+s.Zfac*(C)));
     }
 
 
     // Term GM3
-    GM3 = GM3a = 0.;
+    GM3 = 0.; GM3a = 0.;
     for( c1=0; c1<Nc; c1++)
     {
-        for( a=0; a<Na; a++)
-        {
-            Psi[c1][M][a] = Psi[M][c1][a];
-            GM3a += pma[a]*Psi[M][c1][a];
-        }
+        for( const int a2 : sp_.psiA[(size_t)( M*Nc + c1 )] )
+            GM3a += s.ma[a2]*Psi[M][c1][a2];
         z = zc[M];
         z1 = zc[c1];
-        Ecalc(z,z1,I,DH_term ,Etheta,Ethetap);
-        Theta[c1][M] = Theta[M][c1];
+        EcalcT( s, z, z1, s.I, DH_term ,Etheta,Ethetap);
         Phi = Theta[M][c1]+Etheta;  					// Pitzer-Toughreact Report 2006, equation (A15)
 
         if(c1==M)
@@ -1909,112 +2257,95 @@ double TPitzer::lnGammaM( long int M, double DH_term  )
         {
             Q=1;
         }
-        GM3=GM3+Q*pmc[c1]*(2.*Phi+ GM3a);
+        GM3=GM3+Q*s.mc[c1]*(2.*Phi+ GM3a);
         GM3a= 0.0;
      }
 
     // Term GM4
     GM4 = 0.;
-    for( a=0; a<(Na-1); a++)
+    for( const auto& p2 : sp_.psi1AA[(size_t)M] )
     {
-        for( a1=a+1; a1<Na; a1++)
-        {
-            Psi1[a1][a][M]=Psi1[a][a1][M];
-            GM4=GM4+(pma[a]*pma[a1]*Psi1[a][a1][M]);
-        }
+        a = p2.first; a1 = p2.second;
+        GM4=GM4+(s.ma[a]*s.ma[a1]*Psi1[a][a1][M]);
     }
 
     // Term GM5
-    GM5a = 0.;
-    for( c1=0; c1<Nc; c1++)
-    {
-        for( a=0; a<Na; a++)
-        {
-            C = Cphi[c1][a]/(2.*sqrt(fabs(za[a]*zc[c1])));			// Pitzer-Toughreact Report 2006, equation (A7)
-            GM5a = GM5a+(pmc[c1]*pma[a]* (C) );
-        }
-    }
+    GM5a = s.pairSumC;
     GM5 = zc[M]*GM5a;
 
 
     // Term GM6
-    GM6a =  GM6c = 0.;
+    GM6a = 0.; GM6c = 0.;
     for( n=0; n<Nn; n++)
     {
-        GM6a += pmn[n]*Lam[n][M];
+        GM6a += s.mn[n]*Lam[n][M];
     }
 
-    for( c1=0; c1<Nc; c1++)
+    for( const auto& p2 : sp_.etaMC[(size_t)M] )
     {
-        for( n=0; n<Nn; n++)
-        {
-            GM6c += (pmn[n]*pmc[c1]*Eta[M][c1][n]);
-        }
+        c1 = p2.first; n = p2.second;
+        GM6c += (s.mn[n]*s.mc[c1]*Eta[M][c1][n]);
     }
 
     GM6 = 2*GM6a + GM6c;
 
     // Neutral-cation-anion term (zeta), as in the neutral and water terms
-    for( n=0; n<Nn; n++)
-        for( a=0; a<Na; a++)
-            GM6 += pmn[n]*pma[a]*Zeta[n][M][a];
+    for( const auto& p2 : sp_.zetaNA[(size_t)M] )
+    {
+        n = p2.first; a = p2.second;
+        GM6 += s.mn[n]*s.ma[a]*Zeta[n][M][a];
+    }
 
     // Term GM
     GM = GM1+GM2+GM3+GM4+GM5+GM6;
 
-    actcoeffM = exp(GM);
     return GM;
+}
+
+double TPitzer::lnGammaM( long int M, double DH_term  )
+{
+    State<double> st = dState();
+    return lnGammaMT( st, M, DH_term );
 }
 
 
 /// Calculate lnGammaX - activity coefficient of an anion with index X
-double TPitzer::lnGammaX( long int X, double DH_term )
+template<class R>
+R TPitzer::lnGammaXT( State<R>& s, long int X, double DH_term )
 {
-    double Etheta=0., Ethetap=0.;
+    R Etheta=0., Ethetap=0.;
     long int c, n, c1, a1;
-    double GX1;
-    double GX2, C, g1, g2, B2, alp, alp1, x_alp;
-    double GX3, GX3a, z, z1, Phi1, Q ;
-    double GX4;
-    double GX5a, GX5;
-    double GX6a, GX6, GX6b;
-    double GX;//,
-    double actcoeffX;
+    double z, z1, Q;
+    R GX1;
+    R GX2, C, B2;
+    R GX3, GX3a, Phi1;
+    R GX4;
+    R GX5a, GX5;
+    R GX6a, GX6, GX6b;
+    R GX;
 
     // Term GX1 (Pitzer-Toughreact Report 2006, equation A4)
-    GX1=(za[X]*za[X])*Ffac;
+    GX1=(za[X]*za[X])*s.Ffac;
 
     // Term GX2
-    GX2 = C = 0.;
-    for( c=0; c<Nc; c++)
+    GX2 = 0.; C = 0.;
+    for( const int c2 : sp_.catOfAn[(size_t)X] )
     {
-        getAlp(  c,  X, alp, alp1 );
-        if (!essentiallyEqual(Alp1[c][X],0.0))
-            alp=Alp1[c][X];
-        if (!essentiallyEqual(Alp2[c][X],0.0))
-            alp1=Alp2[c][X];
-        C = Cphi[c][X]/(2.*sqrt(fabs(za[X]*zc[c])));
-        x_alp = alp*Is;
-        g1 = get_g( x_alp );
-        x_alp = alp1*Is;
-        g2 = get_g( x_alp );
-        B2= Bet0[c][X]+Bet1[c][X]*g1+ (Bet2[c][X]*g2);
-        GX2=GX2+(pmc[c]*(2.*B2+Zfac*(C)));
+        c = c2;
+        C = s.pairC[(size_t)(c*Na+X)];
+        B2 = s.pairB[(size_t)(c*Na+X)];
+        GX2=GX2+(s.mc[c]*(2.*B2+s.Zfac*(C)));
     }
 
     // Term GX3
     GX3 = 0.; GX3a = 0.;
     for( a1=0; a1<Na; a1++)
     {
-        for( c=0; c<Nc; c++)
-        {
-            Psi1[a1][X][c]=Psi1[X][a1][c];
-            GX3a += pmc[c]*Psi1[X][a1][c];
-        }
+        for( const int c2 : sp_.psi1C[(size_t)( X*Na + a1 )] )
+            GX3a += s.mc[c2]*Psi1[X][a1][c2];
         z = za[X];
         z1 = za[a1];
-        Ecalc(z,z1,I,DH_term , Etheta,Ethetap);
-        Theta1[a1][X] = Theta1[X][a1];
+        EcalcT( s, z, z1, s.I, DH_term , Etheta,Ethetap);
         Phi1 = Theta1[X][a1]+Etheta;
 
         if(a1 == X)
@@ -2025,121 +2356,238 @@ double TPitzer::lnGammaX( long int X, double DH_term )
         {
             Q = 1;
         }
-        GX3 = GX3+Q*pma[a1]*(2.*Phi1+GX3a);
+        GX3 = GX3+Q*s.ma[a1]*(2.*Phi1+GX3a);
         GX3a=0.0;
     }
 
     // Term GX4
     GX4 = 0.;
-    for( c=0; c<(Nc-1); c++)
+    for( const auto& p2 : sp_.psiCC[(size_t)X] )
     {
-        for( c1 = c+1; c1<Nc; c1++)
-        {
-            Psi[c1][c][X] = Psi[c][c1][X];
-            GX4 = GX4+(pmc[c]*pmc[c1]*Psi[c][c1][X]);
-        }
+        c = p2.first; c1 = p2.second;
+        GX4 = GX4+(s.mc[c]*s.mc[c1]*Psi[c][c1][X]);
     }
 
     // Term GX5
-    GX5a = 0.;
-    for( c=0; c<Nc; c++)
-    {
-        for( a1=0; a1<Na; a1++)
-        {
-            C = Cphi[c][a1]/(2.*sqrt(fabs(za[a1]*zc[c])));	 // Pitzer-Toughreact Report 2006, equation (A7)
-            GX5a = GX5a+(pmc[c]*pma[a1]* C);
-        }
-    }
+    GX5a = s.pairSumC;
     GX5 = fabs(za[X])*GX5a;
 
     // Term GX6
-    GX6a = GX6b = 0.;
+    GX6a = 0.; GX6b = 0.;
     for( n=0; n<Nn; n++)
-        GX6a += pmn[n]*Lam1[n][X];
+        GX6a += s.mn[n]*Lam1[n][X];
 
-    for( a1=0; a1<Na; a1++)
+    for( const auto& p2 : sp_.eta1XA[(size_t)X] )
     {
-        for( n=0; n<Nn; n++)
-        {
-            GX6b += (pmn[n]*pma[a1]*Eta1[X][a1][n]);
-        }
+        a1 = p2.first; n = p2.second;
+        GX6b += (s.mn[n]*s.ma[a1]*Eta1[X][a1][n]);
     }
 
     GX6 = 2.*GX6a + GX6b;
 
     // Neutral-cation-anion term (zeta), as in the neutral and water terms
-    for( n=0; n<Nn; n++)
-        for( c=0; c<Nc; c++)
-            GX6 += pmn[n]*pmc[c]*Zeta[n][c][X];
+    for( const auto& p2 : sp_.zetaNC[(size_t)X] )
+    {
+        n = p2.first; c = p2.second;
+        GX6 += s.mn[n]*s.mc[c]*Zeta[n][c][X];
+    }
 
     // Term GX
     GX = GX1+GX2+GX3+GX4+GX5+GX6;
 
-    actcoeffX = exp(GX);
 
     return GX;
 }
 
+double TPitzer::lnGammaX( long int X, double DH_term )
+{
+    State<double> st = dState();
+    return lnGammaXT( st, X, DH_term );
+}
+
 
 /// Calculate lngammaN - activity coefficient of a neutral species with index N
-double TPitzer::lnGammaN( long int N )
+template<class R>
+R TPitzer::lnGammaNT( State<R>& s, long int N )
 {
     long int c, a, c1, a1;
-    double GN1, GN2, GN3, GN4, GN5, GN;//,
-    double actcoeffN;
-
-    std::vector<double> testc, testa;
-
-    for( c=0; c<(Nc); c++)
-        testc.push_back(pmc[c]);
-
-    for( a=0; a<(Na); a++)
-        testa.push_back(pma[a]);
+    R GN1, GN2, GN3, GN4, GN5, GN;
 
     // Term GN1
     GN1 = 0.;
     for( a=0; a<Na; a++)
-        GN1 = GN1+(pma[a]*2.*Lam1[N][a]);
+        GN1 = GN1+(s.ma[a]*2.*Lam1[N][a]);
 
     // Term GN2
     GN2 = 0.;
     for( c=0; c<Nc; c++)
-        GN2 = GN2+(pmc[c]*2.*Lam[N][c]);
+        GN2 = GN2+(s.mc[c]*2.*Lam[N][c]);
 
     // Term GN3
     GN3 = 0.;
-    for( c=0; c<Nc; c++)
+    for( const auto& p2 : sp_.zetaCA[(size_t)N] )
     {
-        for( a=0; a<Na; a++)
-        {
-            GN3 = GN3+(pmc[c]*pma[a]*Zeta[N][c][a]);
-        }
+        c = p2.first; a = p2.second;
+        GN3 = GN3+(s.mc[c]*s.ma[a]*Zeta[N][c][a]);
     }
 
     GN4 = 0.;
-    for( a=0; a<(Na-1); a++)
+    for( const auto& p2 : sp_.eta1N[(size_t)N] )
     {
-        for( a1=a+1; a1<Na; a1++)
-        {
-            GN4 += (pma[a1]*pma[a]*Eta1[a][a1][N]);
-        }
+        a = p2.first; a1 = p2.second;
+        GN4 += (s.ma[a1]*s.ma[a]*Eta1[a][a1][N]);
     }
 
     GN5 = 0.;
-    for( c=0; c<(Nc-1); c++)
+    for( const auto& p2 : sp_.etaN[(size_t)N] )
     {
-        for( c1=c+1; c1<Nc; c1++)
-        {
-            GN5 += (pmc[c1]*pmc[c]*Eta[c][c1][N]);
-        }
+        c = p2.first; c1 = p2.second;
+        GN5 += (s.mc[c1]*s.mc[c]*Eta[c][c1][N]);
     }
 
     // Term GN
     GN = GN1+GN2+GN3+GN4+GN5;
 
-    actcoeffN = exp(GN);
 
   return GN;
+}
+
+double TPitzer::lnGammaN( long int N )
+{
+    State<double> st = dState();
+    return lnGammaNT( st, N );
+}
+
+
+/// Activity terms of all species for the molalities in s; the solvent entry is ln a(H2O)
+template<class R>
+void TPitzer::calcGammaT( State<R>& s, R* lnG )
+{
+    long int M, N, X;
+
+    // Ionic Strength
+    s.Is = IonicStrT( s );
+    fillPairTermsT( s );
+
+    // F-Factor, Pitzer-Toughreact Report 2006 equation (A6)
+    s.Ffac = F_FactorT( s, Aphi );
+
+    // Z- Term, Pitzer-Toughreact Report 2006 equation (A8)
+    s.Zfac = Z_TermT( s );
+
+    lnG[Ns] = lnActivityH2OT( s, Aphi );
+
+    for( M=0; M<Nc; M++ )
+        lnG[xcx[M]] = lnGammaMT( s, M, Aphi );
+
+    for( X=0; X<Na; X++ )
+        lnG[xax[X]] = lnGammaXT( s, X, Aphi );
+
+    for( N=0; N<Nn; N++ )
+        lnG[xnx[N]] = lnGammaNT( s, N );
+}
+
+
+/// Secants of lnGamma in molality space from plain evaluations, on a local work state:
+/// the members that ExcessProp() reads do not change.
+long int TPitzer::MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                   std::vector<double>& Out )
+{
+    long int ic, ia, in;
+    if( nDir < 0 || (long int)D.size() < nDir*NComp || (long int)h.size() < nDir )
+        return -1;
+    for( ic=0; ic<Nc; ic++ )
+        zc[ic] = aZ[xcx[ic]];
+    for( ia=0; ia<Na; ia++ )
+        za[ia] = aZ[xax[ia]];
+
+    Out.assign( (size_t)( NComp*nDir ), 0. );
+    std::vector<double> mc( (size_t)Nc ), ma( (size_t)Na ), mn( (size_t)Nn ), g0( (size_t)NComp ), g1( (size_t)NComp );
+    std::vector<double> pB, pC;
+    double I_ = 0., Is_ = 0., Ff_ = 0., Zf_ = 0., sumC_ = 0.;
+    State<double> st{ mc.data(), ma.data(), mn.data(), I_, Is_, Ff_, Zf_, sumC_, pB, pC };
+    auto fill = [&]( long int k, double hk ) {
+        for( ic=0; ic<Nc; ic++ ) mc[(size_t)ic] = aM[xcx[ic]] + ( k < 0 ? 0. : hk * D[(size_t)( k*NComp + xcx[ic] )] );
+        for( ia=0; ia<Na; ia++ ) ma[(size_t)ia] = aM[xax[ia]] + ( k < 0 ? 0. : hk * D[(size_t)( k*NComp + xax[ia] )] );
+        for( in=0; in<Nn; in++ ) mn[(size_t)in] = aM[xnx[in]] + ( k < 0 ? 0. : hk * D[(size_t)( k*NComp + xnx[in] )] );
+    };
+    fill( -1, 0. );
+    calcGammaT( st, g0.data() );
+    for( long int k = 0; k < nDir; k++ )
+    {
+        const double hk = h[(size_t)k];
+        if( !( hk > 0. ) )
+            return -1;
+        fill( k, hk );
+        calcGammaT( st, g1.data() );
+        for( long int a = 0; a < NComp; a++ )
+            Out[(size_t)( a*nDir + k )] = ( g1[(size_t)a] - g0[(size_t)a] ) / hk;
+    }
+    for( double v : Out ) if( !std::isfinite( v ) ) return -2;   // a result that is not finite is a failure
+    return 0;
+}
+
+
+/// Exact directional derivatives of lnGamma in molality space, by forward-mode automatic differentiation.
+/// Out[a*nDir+k] = sum_b (d lnGamma_a / d m_b) D[k*NComp+b]; the solvent row is for ln a(H2O).
+/// The model reads the water amount only through the molalities, so D has no solvent entry.
+long int TPitzer::MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir,
+                                                  std::vector<double>& Out )
+{
+    using gems3k::Dual8;
+    const long int nd = Dual8::size();
+    long int ic, ia, in;
+
+    if( nDir < 0 || (long int)D.size() < nDir*NComp )
+        return -1;
+    for( ic=0; ic<Nc; ic++ )
+        zc[ic] = aZ[xcx[ic]];
+    for( ia=0; ia<Na; ia++ )
+        za[ia] = aZ[xax[ia]];
+
+    // At zero ionic strength, a direction that adds ions has an infinite Debye-Hueckel slope: that is a failure
+    {
+        double I0 = 0.;
+        for( ic=0; ic<Nc; ic++ ) I0 += zc[ic]*zc[ic]*aM[xcx[ic]];
+        for( ia=0; ia<Na; ia++ ) I0 += za[ia]*za[ia]*aM[xax[ia]];
+        if( I0 == 0. )
+            for( long int k = 0; k < nDir; k++ )
+            {
+                double dI = 0.;
+                for( ic=0; ic<Nc; ic++ ) dI += zc[ic]*zc[ic]*D[(size_t)( k*NComp + xcx[ic] )];
+                for( ia=0; ia<Na; ia++ ) dI += za[ia]*za[ia]*D[(size_t)( k*NComp + xax[ia] )];
+                if( dI > 0. )
+                    return -2;
+            }
+    }
+
+    Out.assign( (size_t)( NComp*nDir ), 0. );
+    std::vector<Dual8> mc( (size_t)Nc ), ma( (size_t)Na ), mn( (size_t)Nn ), lnG( (size_t)NComp );
+    std::vector<Dual8> pB, pC;
+    Dual8 I_, Is_, Ff_, Zf_, sumC_;
+
+    // Each pass gives up to nd directions
+    for( long int k0 = 0; k0 < nDir; k0 += nd )
+    {
+        const long int kn = std::min( nd, nDir - k0 );
+        auto seed = [&]( long int jj ) {
+            Dual8 m( aM[jj] );
+            for( long int k = 0; k < kn; k++ )
+                m.d[(size_t)k] = D[(size_t)( ( k0 + k )*NComp + jj )];
+            return m;
+        };
+        for( ic=0; ic<Nc; ic++ ) mc[(size_t)ic] = seed( xcx[ic] );
+        for( ia=0; ia<Na; ia++ ) ma[(size_t)ia] = seed( xax[ia] );
+        for( in=0; in<Nn; in++ ) mn[(size_t)in] = seed( xnx[in] );
+        State<Dual8> st{ mc.data(), ma.data(), mn.data(), I_, Is_, Ff_, Zf_, sumC_, pB, pC };
+        ecalcMemoD_.clear();
+        calcGammaT( st, lnG.data() );
+        for( long int a = 0; a < NComp; a++ )
+            for( long int k = 0; k < kn; k++ )
+                Out[(size_t)( a*nDir + k0 + k )] = lnG[(size_t)a].d[(size_t)k];
+    }
+    for( double v : Out ) if( !std::isfinite( v ) ) return -2;   // a result that is not finite is a failure
+    return 0;
 }
 
 
@@ -2250,6 +2698,7 @@ long int TPitzer::ExcessProp( double *Zex )
     OsmCoeffGex=0.0, catGex=0.0, aniGex=0.0, neutGex=0.0;
 
     Is = IonicStr( I );
+    fillPairTerms();
     Ffac = F_Factor( Aphi );
     Zfac = Z_Term();
     OsmCoeffGex = lnGammaH2O( Aphi );
@@ -2278,6 +2727,7 @@ long int TPitzer::ExcessProp( double *Zex )
     // Calculation of bulk Excess Entropy per kilogram of water
     OsmCoeffSex=0.0, catSex=0.0, aniSex=0.0, neutSex=0.0;
     PTcalc( 1 );
+    fillPairTerms();   // the pair terms follow the tables of this pass
     Ffac = F_Factor( dAphidT );
     OsmCoeffSex = lnGammaH2O( dAphidT );
 
@@ -2311,6 +2761,7 @@ long int TPitzer::ExcessProp( double *Zex )
 
     // correct interaction parameters and Debye Hueckel term to T (and P) of system
     PTcalc( 2 );
+    fillPairTerms();   // the pair terms follow the tables of this pass
     Ffac = F_Factor( d2AphidT2 );
 
     // activity and osmotic coefficients
@@ -2533,7 +2984,7 @@ long int TEUNIQUAC::MixMod()
 {
     long int j, i, l, k, w;
     double Mw, /*Xw,*/ b, RR, QQ, K, L, M, gamDH, gamC, gamR, lnGam;//, Gam;
-    b = 1.5; Mw = 0.01801528;
+    b = 1.5; Mw = (MwH2O/1000.);
 
     // get index of water (assumes water is last species in phase)
     w = NComp - 1;
@@ -2637,7 +3088,7 @@ long int TEUNIQUAC::ExcessProp( double *Zex )
                 dtpx, DTPX, con;
     double gDH, gCI, gRI, gCX, gRX, dg, d2g, dgRI, d2gRI,
                 dgRX, d2gRX, dgDH, d2gDH, dgDHdP;
-    b = 1.5; Mw = 0.01801528;
+    b = 1.5; Mw = (MwH2O/1000.);
 
     // get index of water (assumes water is last species in phase)
     w = NComp - 1;
@@ -2784,7 +3235,7 @@ long int TEUNIQUAC::IonicStrength()
 {
     long int j;
     double Mw, Xw;
-    IS = 0.0; Mw = 0.01801528;
+    IS = 0.0; Mw = (MwH2O/1000.);
     Xw = x[NComp-1];
 
     for (j=0; j<(NComp-1); j++)

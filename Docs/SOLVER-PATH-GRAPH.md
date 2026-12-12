@@ -204,16 +204,24 @@ Only the Optima modes can fix the pH or the Eh. See the options guide.
 1. The GEMS3K IPM solver runs. In HOP it makes a cold start. In SHP it makes a warm start.
    - If the node of SHP has never been solved, the solver makes a cold start and writes a warning.
    - If the solver stops because the energy does not improve (`pa_IpmNoProgress`), Optima starts from that
-     point. It first starts warm. If that fails, it makes a cold start.
+     point. It first starts warm. If that fails, it makes a cold start. This stop also applies when the node
+     has a pH or Eh target. The GEMS3K IPM solver does not use the target. Optima uses it.
    - If the solver starts from the leveled solution and fails, GEMS3K solves it again from the usual start.
 2. GEMS3K saves the result of this part.
 3. Optima runs and starts from the saved result.
+   - If the element balance of the Optima result is slightly outside the tolerance, GEMS3K corrects it and
+     checks it again.
+   - Optima refuses a result with a pH below -2 or above 16. In HOP and SHP it keeps the result if the
+     GEMS3K IPM result has the same pH (within 0.05).
 4. The outcome is one of these:
    - Optima succeeds. You get the result of Optima.
    - Optima fails. GEMS3K puts back the saved GEMS3K IPM result. The status is BAD, for example
      `BAD_GEM_HOP`. For this reason, HOP is never worse than the GEMS3K IPM solver alone.
    - The GEMS3K IPM solver failed in step 1. In SHP, the solver first runs again with a cold start. If there is
      still no result, Optima runs alone with a cold start, as in AOP.
+5. As after AOP and SOP, GEMS3K then tries the other copy of a solid solution (`pa_OptimaCopySwap`) and a new
+   composition for a solid solution that is almost gone (`pa_OptimaTpdReseed`). It keeps a result only if
+   its Gibbs energy is lower.
 
 The iteration count of a hybrid call is the sum of the two parts. `GEM_IterationsHOP()` gives the two parts
 separately.

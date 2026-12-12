@@ -43,9 +43,9 @@ const double R_CONSTANT = 8.31451,
 // Conversion factors
                       cal_to_J = 4.184,
                         C_to_K = 273.15,
-                          lg_to_ln = 2.302585093,
-                            ln_to_lg = 0.434294481,
-                             H2O_mol_to_kg = 55.50837344,
+                          lg_to_ln = GEMS3K_LN10,
+                            ln_to_lg = GEMS3K_LOG10E,
+                             H2O_mol_to_kg = GEMS3K_H2O_MOL_PER_KG,
                                Min_phys_amount = 1.66e-24;
 
 //===================================================================
@@ -172,7 +172,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_LogBarrierTau", 0 , 0, 0, "# pa_LogBarrierTau: Optima solver: log-barrier weight for pure single-species phases { 1e-16 }" },
     { "pa_OptimaMaxStepRatio", 0 , 0, 0, "# pa_OptimaMaxStepRatio: reserved, no effect { 0 }" },
     { "pa_PhaseHessianFloor", 0 , 0, 0, "# pa_PhaseHessianFloor: Optima solver: eigenvalue floor (fraction of the largest) for the exact curvature block of non-aqueous solution phases; 0 disables it { 0.01 }" },
-    { "pa_OptimaStallWindow", 0 , 0, 0, "# pa_OptimaStallWindow: Optima solver: abandon a solve when the best error has not improved over this many iterations; 0 = off { 200 }" },
+    { "pa_OptimaStallWindow", 0 , 0, 0, "# pa_OptimaStallWindow: Optima solver: abandon a solve when the best error has not improved over this many iterations; 0 = off { 100 }" },
     { "pa_OptimaMaxSeconds", 0 , 0, 0, "# pa_OptimaMaxSeconds: Optima solver: time limit in seconds for one solve including retries; 0 = off. Results then depend on the machine { 0 }" },
     { "pa_OptimaFDHessian", 0 , 0, 0, "# pa_OptimaFDHessian: Optima solver: 1 = finite-difference Hessian columns, 0 = skip them (cheaper) { 1 }" },
     { "pa_OptimaMoleFracHessian", 0 , 0, 0, "# pa_OptimaMoleFracHessian: Optima solver: ideal-mixing Hessian of non-aqueous solution phases; 0 = diag(1/X), 1 = full mole-fraction Jacobian { 0 }" },
@@ -231,10 +231,10 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaDryOut", 0 , 0, 0, "# pa_OptimaDryOut: Optima solver: when the water runs out, take the water phase out and solve the solids alone; 0 = off, 1 = on { 0 }" },
     { "pa_OptimaTailStop", 0 , 0, 0, "# pa_OptimaTailStop: Optima solver: stop after this many steps with unchanged energy and only trace error left, then check the point; 0 = off { 100 }" },
     { "pa_OptimaTailStopWarm", 0 , 0, 0, "# pa_OptimaTailStopWarm: Optima solver: the same on a warm call; 0 = off { 10 }" },
-    { "pa_OptimaTailDryOnly", 0 , 0, 0, "# pa_OptimaTailDryOnly: Optima solver: where the tail stop acts; 0 = always, 1 = after the water phase was taken out, 2 = also in a warm call left with error only on vanished solid solutions { 2 }" },
+    { "pa_OptimaTailDryOnly", 0 , 0, 0, "# pa_OptimaTailDryOnly: Optima solver: where the tail stop acts; 0 = always, 1 = after the water phase was taken out, 2 = also in a warm call left with error only on vanished solid solutions, 3 = as 2 also in a cold call, 4 = as 3 and the hold also after a phase-selection solve { 4 }" },
     { "pa_OptimaWaterKeep", 0 , 0, 0, "# pa_OptimaWaterKeep: Optima solver: 1 = keep a converged answer when the water retry fails; 2 = also skip that retry after a checked dry answer; 0 = off { 2 }" },
     { "pa_OptimaSnapLeaving", 0 , 0, 0, "# pa_OptimaSnapLeaving: Optima solver, warm calls: put a species on its floor after it has limited the step this many times in a row on its way to zero; 0 = off { 2 }" },
-    { "pa_OptimaPartialPivLU", 0 , 0, 0, "# pa_OptimaPartialPivLU: Optima solver: use the faster partial-pivot LU for a linear system of at least this size, falling back to full pivoting when an equation would be dropped; 0 = off { 100 }" },
+    { "pa_OptimaPartialPivLU", 0 , 0, 0, "# pa_OptimaPartialPivLU: Optima solver: use the faster partial-pivot LU for a linear system of at least this size, falling back to full pivoting when an equation would be dropped; 0 = off { 80 }" },
     { "pa_IpmQrSortPivot", 0 , 0, 0, "# pa_IpmQrSortPivot: native solver (pa_IpmAugmentedKKT = 2): for a step with at least this many active species, sort the rows of its least-squares system by size and factorise it with column pivoting; 0 = off { 100 }" },
     { "pa_OptimaLSWarmTrials", 0 , 0, 0, "# pa_OptimaLSWarmTrials: Optima solver, warm calls: the line search tries at most this many step lengths; 0 = off (Optima's own 20) { 5 }" },
     { "pa_TpdStrongBasins", 0 , 0, 0, "# pa_TpdStrongBasins: phase-stability check, thorough search: try every start once and follow only the corner, ideal and uniform starts and this many best separate ones; 0 = follow every start { 4 }" },
@@ -250,7 +250,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_RescueBudget", 0 , 0, 0, "# pa_RescueBudget: after the call has used this many iterations, pa_FailRescue skips steps 1-4 (the other solver still runs); 0 = no limit { 100000 }" },
     { "pa_OptimaStallNetFactor", 0 , 0, 0, "# pa_OptimaStallNetFactor: Optima solver: the last re-solve after a stall gets at most this many times the iterations of the stalled solve (at least 2000); 0 = the normal limit { 5 }" },
     { "pa_IpmTwinSplit", 0 , 0, 0, "# pa_IpmTwinSplit: IPM solver: after a warm call, two copies of a solid solution at one composition are checked for a split; if one is found (lower by more than this, RT per mole), the call is solved again cold; 0 = off { 1e-6 }" },
-    { "pa_OptimaTwinLabel", 0 , 0, 0, "# pa_OptimaTwinLabel: Optima: two present copies of one solid solution swap their amounts when the other copy's major end-members fit better; G does not change; 0 = off, 1 = on { 1 }" },
+    { "pa_OptimaTwinLabel", 0 , 0, 0, "# pa_OptimaTwinLabel: Optima: two present copies of one solid solution swap their amounts when the other copy's major end-members fit better; G does not change; 0 = off, 1 = on, 2 = also when only one copy is present { 2 }" },
     { "pa_PhaseSmoothing", 0 , 0, 0, "# pa_PhaseSmoothing: IPM solver: damping of the activity terms of a non-ideal phase between iterations; 1 = by the phase's own non-ideality in solid and melt solutions, only when a correction changes direction (aqueous, sorption and polyelectrolyte phases keep pa_AG/pa_DGC), 0 = the pa_AG/pa_DGC rule { 1 }" },
     { "pa_IpmBalanceStep", 0 , 0, 0, "# pa_IpmBalanceStep: IPM solver: after each step, add the step part that restores the mass balance; 2 = own scaled factor, trace species left out, 3 = as 2 only when outside tolerance, 1 = factor of the step, 0 = off { 3 }" },
     { "pa_PsscCleanupBudget", 0 , 0, 0, "# pa_PsscCleanupBudget: phase selection: a zeroed species of a present solution phase is raised by at most what the bulk can supply; 3 = as 2, and an oversaturated trace pure phase is filled to saturation; 2 = shared budget, no raise from a mole fraction above 1; 1 = budget per raise; 0 = off { 3 }" },
@@ -260,7 +260,57 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_TracePolish", 0 , 0, 0, "# pa_TracePolish: IPM solver: after the solve, each trace element (below this fraction of the system) is solved again with the other potentials fixed; 0 = off { 1e-5 }" },
     { "pa_IpmWarmAbsent", 0 , 0, 0, "# pa_IpmWarmAbsent: IPM solver: after a warm call, an absent solid solution is checked with its exact stability index; if it is supersaturated, the call is solved again cold; 0 = off { 1 }" },
     { "pa_IpmFullStep", 0 , 0, 0, "# pa_IpmFullStep: IPM solver: when the convergence criterion falls below this value and no amount limits the step, the full step is taken without the step-length search; 0 = off { 1e-4 }" },
-    { "pa_IpmKktCond", 0 , 0, 0, "# pa_IpmKktCond: IPM solver (pa_IpmAugmentedKKT > 0): the small normal-equation system is used when its condition estimate is below this value, else the augmented solve; 0 = always the augmented solve { 3e9 }" }
+    { "pa_IpmKktCond", 0 , 0, 0, "# pa_IpmKktCond: IPM solver (pa_IpmAugmentedKKT > 0): the small normal-equation system is used when its condition estimate is below this value, else the augmented solve; 0 = always the augmented solve { 3e9 }" },
+    { "pa_IpmQrGivens", 0 , 0, 0, "# pa_IpmQrGivens: IPM solver (pa_IpmQrSortPivot): a large step of a system with at least this many elements is solved row by row with Givens rotations; 0 = off { 20 }" },
+    { "pa_SatTest", 0 , 0, 0, "# pa_SatTest: GEMS3K IPM solver: a solid that phase selection inserted in this call and that is then undersaturated by more than this value (log10) is removed again, once per call; 0 = off { 1e-4 }" },
+    { "pa_OptimaCopySwap", 0 , 0, 0, "# pa_OptimaCopySwap: Optima solver (AOP/SOP, HOP/SHP): when one of two copies of a solid solution (same end-member formulas and standard energies) holds the phase, its amounts are moved to the other copy and solved warm once; the lower G is kept; 0 = off { 1 }" },
+    { "pa_IpmTwinLabel", 0 , 0, 0, "# pa_IpmTwinLabel: GEMS3K IPM solver: a solid solution held by one of two identical copies is put into the copy whose major end-members fit its composition best; G does not change; 0 = off { 1 }" },
+    { "pa_NoWaterLogO2", 0 , 0, 0, "# pa_NoWaterLogO2: a system without an aqueous phase where nothing fixes the redox level and O2 is a gas species is solved with the O2 fugacity fixed at 10^value bar (native calls use the Optima path); 0 = off { -20 }" },
+    { "pa_IpmNoProgressNoSS", 0 , 0, 0, "# pa_IpmNoProgressNoSS: native solver: the no-progress wait (pa_IpmNoProgress) used while no solid solution is present; 0 = always pa_IpmNoProgress { 100 }" },
+    { "pa_OptimaTpdReseed", 0 , 0, 0, "# pa_OptimaTpdReseed: Optima solver: a solid solution that holds almost nothing but would lower G at another composition is put there and solved once; the lower G is kept; 0 = off { 1 }" },
+    { "pa_OptimaExactActivity", 0 , 0, 0, "# pa_OptimaExactActivity: Optima solver: Hessian columns of solution species from the activity model's exact derivatives. 1 = exact where the finite-difference step is small, the model's secant near the floor; 2 = exact everywhere; 0 = finite differences (default 1)" },
+    { "pa_OptimaHydDissolve", 0 , 0, 0, "# pa_OptimaHydDissolve: Optima solver: when the water phase is absent but would form, the smallest hydrated solid gives its water to it for one solve; 0 = off { 1 }" },
+    { "pa_OptimaWaterCap", 0 , 0, 0, "# pa_OptimaWaterCap: Optima solver: water outweighed by its solutes is put back once in the phase-selection loop, with no solid holding more than half of it for that solve; 0 = off { 1 }" },
+    { "pa_OptimaStallWindowWarm", 0 , 0, 0, "# pa_OptimaStallWindowWarm: Optima solver: a warm call waits at least this many steps before the stall window fires; 0 = as a cold call { 200 }" },
+    { "pa_OptimaEarlyCapWait", 0 , 0, 0, "# pa_OptimaEarlyCapWait: Optima solver: in a cold call the early cap waits up to this many steps while the error still falls; 0 = off { 100 }" },
+    { "pa_OptimaColdTieSeed", 0 , 0, 0, "# pa_OptimaColdTieSeed: Optima solver: in the cold start, a member whose price ties the linear start starts at most at this fraction of its phase amount; 0 = off { 1e-6 }" },
+    { "pa_OptimaFinishPolish", 0 , 0, 0, "# pa_OptimaFinishPolish: Optima solver: an answer from the finishing step gets one short solve from that point, kept if it converges; 0 = off { 1 }" },
+    { "pa_NativeFinishTarget", 0 , 0, 0, "# pa_NativeFinishTarget: GEMS3K IPM solver: the Optima finish of a native call also runs when a pH or Eh target is stored (without the target); 0 = off { 1 }" },
+    { "pa_OptimaLSSkipHessian", 0 , 0, 0, "# pa_OptimaLSSkipHessian: Optima solver: a line-search trial point is evaluated without the Hessian; 0 = off { 1 }" },
+    { "pa_OptimaDryTrapFloor", 0 , 0, 0, "# pa_OptimaDryTrapFloor: Optima solver: a concentrated-brine solve stuck with almost no water is solved again with the water kept at or above this fraction of what the bulk can form, lowered to the model's valid molality, then freed; 0 = off { 0.01 }" },
+    { "pa_IpmBrineDryStart", 0 , 0, 0, "# pa_IpmBrineDryStart: GEMS3K IPM solver, brine water only: a start with less water than this fraction of the most water the bulk can form gets its water raised to that fraction. 0 = off { 0.01 }" },
+    { "pa_HopLegCap", 0 , 0, 0, "# pa_HopLegCap: HOP/SHP without a pH or Eh target: the Optima part after a converged GEMS3K IPM result stops after this many steps; its point is kept if it passed the acceptance test with a lower G, else the GEMS3K IPM result is reported as OK; 0 = off { 1500 }" },
+    { "pa_HopAcceptRepair", 0 , 0, 0, "# pa_HopAcceptRepair: HOP/SHP: the Optima part that starts from a converged GEMS3K IPM result may correct a small element-balance error before its acceptance test; 0 = off { 1 }" },
+    { "pa_HopNoProgTargets", 0 , 0, 0, "# pa_HopNoProgTargets: HOP/SHP: the no-progress stop of the GEMS3K IPM part (pa_IpmNoProgress) also works with a pH or Eh target; 0 = off { 1 }" },
+    { "pa_HopPHAgree", 0 , 0, 0, "# pa_HopPHAgree: HOP/SHP: an Optima result with an extreme pH is kept when the GEMS3K IPM result has a pH within this value; 0 = off { 0.05 }" },
+    { "pa_OptimaPolishGiveUp", 0 , 0, 0, "# pa_OptimaPolishGiveUp: Optima finish polish: it stops after this many steps without halving its optimality error, and the finish answer is kept. 0 = off { 10 }" },
+    { "pa_IpmWarmMbrOptima", 0 , 0, 0, "# pa_IpmWarmMbrOptima: GEMS3K IPM solver, warm start: when the mass balance refinement fails after a phase change, Optima continues from that state before a cold start is tried. 0 = off { 1 }" },
+    { "pa_FixedAmountCheck", 0 , 0, 0, "# pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error. 0 = off { 1 }" },
+    { "pa_NativeRescueCap", 0 , 0, 0, "# pa_NativeRescueCap: GEMS3K IPM solver: the first Optima attempt after a stop without progress gets this step limit (at least pa_NativeOptimaFinish). 0 = pa_NativeOptimaFinish { 2000 }" },
+    { "pa_OptimaStallNetFloor", 0 , 0, 0, "# pa_OptimaStallNetFloor: Optima: the smallest step limit of the last re-solve after a stall (pa_OptimaStallNetFactor sets the multiple of the stall step). Default 1000 { 1000 }" },
+    { "pa_OptimaNetDefer", 0 , 0, 0, "# pa_OptimaNetDefer: Optima part of an AIA/SIA call without an aqueous phase: the last re-solve after a stall runs only in a second try of the call, made when the call fails. 0 = off { 1 }" },
+    { "pa_OptimaStallReseed", 0 , 0, 0, "# pa_OptimaStallReseed: Optima, cold start: when the first solve stalls, a nearly empty non-ideal solid solution that would lower G at another composition is put there and solved again at once. 0 = off { 1 }" },
+    { "pa_OptimaTwinProbe", 0 , 0, 0, "# pa_OptimaTwinProbe: Optima, cold start, no aqueous phase, two non-ideal solid solutions with the same end-members: the first solve stops at this step for the check of pa_OptimaStallReseed. 0 = off { 50 }" },
+    { "pa_OptimaFinishSkip", 0 , 0, 0, "# pa_OptimaFinishSkip: Optima: after a converged solve with a free species at trace level, the finish is skipped when the reduced gradient of every such species is below this value; 0 = off { 1e-6 }" },
+    { "pa_SitWaterActivity", 0 , 0, 0, "# pa_SitWaterActivity: SIT aqueous model: 1 = water activity from the SIT osmotic coefficient (NEA TDB), 0 = ideal water { 1 }" },
+    { "pa_DaviesWaterActivity", 0 , 0, 0, "# pa_DaviesWaterActivity: Davies aqueous model: 1 = water term -0.3 A I^2 of the 0.3 I part (Gibbs-Duhem), 0 = old term { 1 }" },
+    { "pa_SitNeutralSelf", 0 , 0, 0, "# pa_SitNeutralSelf: SIT aqueous model: 1 = a neutral species with itself counts as Pitzer lambda(n,n), 0 = skipped { 1 }" },
+    { "pa_SitMolalScale", 0 , 0, 0, "# pa_SitMolalScale: SIT aqueous model: 1 = molal convention of the Pitzer model (no non-log term), 0 = asymmetric convention { 1 }" },
+    { "pa_SystemWaterMass", 0 , 0, 0, "# pa_SystemWaterMass: aqueous models: 1 = molar mass of water of the system (as the molalities), 0 = constant 18.01528 { 1 }" },
+    { "pa_OptimaTailTraceTpd", 0 , 0, 0, "# pa_OptimaTailTraceTpd: Optima solver, tail-stop answer: 1 = a mixed solid with a trace amount also gets the stability search, 0 = only a mixed solid with all members on their floor { 1 }" },
+    { "pa_OptimaDryTrapStall", 0 , 0, 0, "# pa_OptimaDryTrapStall: Optima solver, retry after the dry trap: 1 = a stage stopped by the stall check counts as failed, 0 = only its own result counts { 1 }" },
+    { "pa_OptimaWaterGuard", 0 , 0, 0, "# pa_OptimaWaterGuard: Optima solver, retry after the dry trap: weight of the water term -w ln n(H2O) in a solve from the last step before the water fell; 0 = off { 1 }" },
+    { "pa_OptimaLowRankSolve", 0 , 0, 0, "# pa_OptimaLowRankSolve: Optima solver, Newton step: 1 = the Hessian is split into its diagonal and a few columns, and a small system is solved (fast for large aqueous phases); 0 = the dense solve { 1 }" },
+    { "pa_OptimaWaterGuardEarly", 0 , 0, 0, "# pa_OptimaWaterGuardEarly: Optima solver, brines: 1 = after one step cut the water more than 5-fold, stop as soon as the water is 100-fold lower and run the water guard at once; 0 = wait for the dry-trap check { 1 }" },
+    { "pa_WarmFloorSeed", 0 , 0, 0, "# pa_WarmFloorSeed: GEMS3K IPM solver, warm start: 1 = species that the last Optima answer set to 0 start from their floor amount; 0 = they start at 0; 2 = as 1, but a pure phase far from saturation (index -1 or lower) starts at 0 { 2 }" },
+    { "pa_IpmTraceSolidWeight", 0 , 0, 0, "# pa_IpmTraceSolidWeight: GEMS3K IPM solver: a present pure solid that still tends to grow is weighted as if it held at least this fraction of the total amount, so a trace amount reaches saturation; 0 = off { 1e-5 }" },
+    { "pa_IpmWaterLost", 0 , 0, 0, "# pa_IpmWaterLost: GEMS3K IPM solver, phase check: an aqueous phase with less water than the minimum is put back if liquid water would form; 0 = off { 1 }" },
+    { "pa_AqActivityPrimal", 0 , 0, 0, "# pa_AqActivityPrimal: GEMS3K IPM solver: when the activities of dissolved species disagree with molality times activity coefficient, the activities and the pH are taken from the amounts; 0 = off { 1 }" },
+    { "pa_PsscLimitBounds", 0 , 0, 0, "# pa_PsscLimitBounds: GEMS3K IPM solver, phase check: a species limit bounds the amount of its phase; a phase with a lower limit above 0 is put in with at least that amount; 0 = such phases are not inserted { 1 }" },
+    { "pa_IpmMolalEnergy", 0 , 0, 0, "# pa_IpmMolalEnergy: GEMS3K IPM solver: for an aqueous phase on the molality scale (Pitzer, SIT), the step-length search uses the Gibbs energy of that scale and the convergence test is 10 times tighter; 0 = the energy of the asymmetric scale { 1 }" },
+    { "pa_OptimaIdealExact", 0 , 0, 0, "# pa_OptimaIdealExact: Optima Hessian: an ideal solid solution or ideal gas mixture gets its exact column (ideal mixing) instead of finite differences; 0 = finite differences { 1 }" },
+    { "pa_OptimaSolutionSecant", 0 , 0, 0, "# pa_OptimaSolutionSecant: Optima Hessian: an end-member near zero in a solution with exact derivatives gets its finite-difference column from that phase's model alone; 0 = a full activity call { 1 }" },
+    { "pa_IpmTraceSolidStop", 0 , 0, 0, "# pa_IpmTraceSolidStop: GEMS3K IPM solver: the solve stops only when every present pure solid that still tends to grow has log10 SI below this value, whatever its amount; 0 = amount-weighted test only { 1e-5 }" }
 };
 
 
@@ -279,7 +329,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 174, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 224, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -636,6 +686,106 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_IpmFullStep, pa_p->IpmFullStep, _comment, false  );
     if( pa_p->IpmKktCond != pa_p_.IpmKktCond )
         prar.writeField(f_pa_IpmKktCond, pa_p->IpmKktCond, _comment, false  );
+    if( pa_p->IpmQrGivens != pa_p_.IpmQrGivens )
+        prar.writeField(f_pa_IpmQrGivens, pa_p->IpmQrGivens, _comment, false  );
+    if( pa_p->SatTest != pa_p_.SatTest )
+        prar.writeField(f_pa_SatTest, pa_p->SatTest, _comment, false  );
+    if( pa_p->OptimaCopySwap != pa_p_.OptimaCopySwap )
+        prar.writeField(f_pa_OptimaCopySwap, pa_p->OptimaCopySwap, _comment, false  );
+    if( pa_p->IpmTwinLabel != pa_p_.IpmTwinLabel )
+        prar.writeField(f_pa_IpmTwinLabel, pa_p->IpmTwinLabel, _comment, false  );
+    if( pa_p->NoWaterLogO2 != pa_p_.NoWaterLogO2 )
+        prar.writeField(f_pa_NoWaterLogO2, pa_p->NoWaterLogO2, _comment, false  );
+    if( pa_p->IpmNoProgressNoSS != pa_p_.IpmNoProgressNoSS )
+        prar.writeField(f_pa_IpmNoProgressNoSS, pa_p->IpmNoProgressNoSS, _comment, false  );
+    if( pa_p->OptimaTpdReseed != pa_p_.OptimaTpdReseed )
+        prar.writeField(f_pa_OptimaTpdReseed, pa_p->OptimaTpdReseed, _comment, false  );
+    if( pa_p->OptimaExactActivity != pa_p_.OptimaExactActivity )
+        prar.writeField(f_pa_OptimaExactActivity, pa_p->OptimaExactActivity, _comment, false  );
+    if( pa_p->OptimaHydDissolve != pa_p_.OptimaHydDissolve )
+        prar.writeField(f_pa_OptimaHydDissolve, pa_p->OptimaHydDissolve, _comment, false  );
+    if( pa_p->OptimaWaterCap != pa_p_.OptimaWaterCap )
+        prar.writeField(f_pa_OptimaWaterCap, pa_p->OptimaWaterCap, _comment, false  );
+    if( pa_p->OptimaStallWindowWarm != pa_p_.OptimaStallWindowWarm )
+        prar.writeField(f_pa_OptimaStallWindowWarm, pa_p->OptimaStallWindowWarm, _comment, false  );
+    if( pa_p->OptimaEarlyCapWait != pa_p_.OptimaEarlyCapWait )
+        prar.writeField(f_pa_OptimaEarlyCapWait, pa_p->OptimaEarlyCapWait, _comment, false  );
+    if( pa_p->OptimaColdTieSeed != pa_p_.OptimaColdTieSeed )
+        prar.writeField(f_pa_OptimaColdTieSeed, pa_p->OptimaColdTieSeed, _comment, false  );
+    if( pa_p->OptimaFinishPolish != pa_p_.OptimaFinishPolish )
+        prar.writeField(f_pa_OptimaFinishPolish, pa_p->OptimaFinishPolish, _comment, false  );
+    if( pa_p->NativeFinishTarget != pa_p_.NativeFinishTarget )
+        prar.writeField(f_pa_NativeFinishTarget, pa_p->NativeFinishTarget, _comment, false  );
+    if( pa_p->OptimaLSSkipHessian != pa_p_.OptimaLSSkipHessian )
+        prar.writeField(f_pa_OptimaLSSkipHessian, pa_p->OptimaLSSkipHessian, _comment, false  );
+    if( pa_p->OptimaDryTrapFloor != pa_p_.OptimaDryTrapFloor )
+        prar.writeField(f_pa_OptimaDryTrapFloor, pa_p->OptimaDryTrapFloor, _comment, false  );
+    if( pa_p->IpmBrineDryStart != pa_p_.IpmBrineDryStart )
+        prar.writeField(f_pa_IpmBrineDryStart, pa_p->IpmBrineDryStart, _comment, false  );
+    if( pa_p->HopLegCap != pa_p_.HopLegCap )
+        prar.writeField(f_pa_HopLegCap, pa_p->HopLegCap, _comment, false  );
+    if( pa_p->HopAcceptRepair != pa_p_.HopAcceptRepair )
+        prar.writeField(f_pa_HopAcceptRepair, pa_p->HopAcceptRepair, _comment, false  );
+    if( pa_p->HopNoProgTargets != pa_p_.HopNoProgTargets )
+        prar.writeField(f_pa_HopNoProgTargets, pa_p->HopNoProgTargets, _comment, false  );
+    if( pa_p->HopPHAgree != pa_p_.HopPHAgree )
+        prar.writeField(f_pa_HopPHAgree, pa_p->HopPHAgree, _comment, false  );
+    if( pa_p->OptimaPolishGiveUp != pa_p_.OptimaPolishGiveUp )
+        prar.writeField(f_pa_OptimaPolishGiveUp, pa_p->OptimaPolishGiveUp, _comment, false  );
+    if( pa_p->IpmWarmMbrOptima != pa_p_.IpmWarmMbrOptima )
+        prar.writeField(f_pa_IpmWarmMbrOptima, pa_p->IpmWarmMbrOptima, _comment, false  );
+    if( pa_p->FixedAmountCheck != pa_p_.FixedAmountCheck )
+        prar.writeField(f_pa_FixedAmountCheck, pa_p->FixedAmountCheck, _comment, false  );
+    if( pa_p->NativeRescueCap != pa_p_.NativeRescueCap )
+        prar.writeField(f_pa_NativeRescueCap, pa_p->NativeRescueCap, _comment, false  );
+    if( pa_p->OptimaStallNetFloor != pa_p_.OptimaStallNetFloor )
+        prar.writeField(f_pa_OptimaStallNetFloor, pa_p->OptimaStallNetFloor, _comment, false  );
+    if( pa_p->OptimaNetDefer != pa_p_.OptimaNetDefer )
+        prar.writeField(f_pa_OptimaNetDefer, pa_p->OptimaNetDefer, _comment, false  );
+    if( pa_p->OptimaStallReseed != pa_p_.OptimaStallReseed )
+        prar.writeField(f_pa_OptimaStallReseed, pa_p->OptimaStallReseed, _comment, false  );
+    if( pa_p->OptimaTwinProbe != pa_p_.OptimaTwinProbe )
+        prar.writeField(f_pa_OptimaTwinProbe, pa_p->OptimaTwinProbe, _comment, false  );
+    if( pa_p->OptimaFinishSkip != pa_p_.OptimaFinishSkip )
+        prar.writeField(f_pa_OptimaFinishSkip, pa_p->OptimaFinishSkip, _comment, false  );
+    if( pa_p->SitWaterActivity != pa_p_.SitWaterActivity )
+        prar.writeField(f_pa_SitWaterActivity, pa_p->SitWaterActivity, _comment, false  );
+    if( pa_p->DaviesWaterActivity != pa_p_.DaviesWaterActivity )
+        prar.writeField(f_pa_DaviesWaterActivity, pa_p->DaviesWaterActivity, _comment, false  );
+    if( pa_p->SitNeutralSelf != pa_p_.SitNeutralSelf )
+        prar.writeField(f_pa_SitNeutralSelf, pa_p->SitNeutralSelf, _comment, false  );
+    if( pa_p->SitMolalScale != pa_p_.SitMolalScale )
+        prar.writeField(f_pa_SitMolalScale, pa_p->SitMolalScale, _comment, false  );
+    if( pa_p->SystemWaterMass != pa_p_.SystemWaterMass )
+        prar.writeField(f_pa_SystemWaterMass, pa_p->SystemWaterMass, _comment, false  );
+    if( pa_p->OptimaTailTraceTpd != pa_p_.OptimaTailTraceTpd )
+        prar.writeField(f_pa_OptimaTailTraceTpd, pa_p->OptimaTailTraceTpd, _comment, false  );
+    if( pa_p->OptimaDryTrapStall != pa_p_.OptimaDryTrapStall )
+        prar.writeField(f_pa_OptimaDryTrapStall, pa_p->OptimaDryTrapStall, _comment, false  );
+    if( pa_p->OptimaWaterGuard != pa_p_.OptimaWaterGuard )
+        prar.writeField(f_pa_OptimaWaterGuard, pa_p->OptimaWaterGuard, _comment, false  );
+    if( pa_p->OptimaLowRankSolve != pa_p_.OptimaLowRankSolve )
+        prar.writeField(f_pa_OptimaLowRankSolve, pa_p->OptimaLowRankSolve, _comment, false  );
+    if( pa_p->OptimaWaterGuardEarly != pa_p_.OptimaWaterGuardEarly )
+        prar.writeField(f_pa_OptimaWaterGuardEarly, pa_p->OptimaWaterGuardEarly, _comment, false  );
+    if( pa_p->WarmFloorSeed != pa_p_.WarmFloorSeed )
+        prar.writeField(f_pa_WarmFloorSeed, pa_p->WarmFloorSeed, _comment, false  );
+    if( pa_p->IpmTraceSolidWeight != pa_p_.IpmTraceSolidWeight )
+        prar.writeField(f_pa_IpmTraceSolidWeight, pa_p->IpmTraceSolidWeight, _comment, false  );
+    if( pa_p->IpmWaterLost != pa_p_.IpmWaterLost )
+        prar.writeField(f_pa_IpmWaterLost, pa_p->IpmWaterLost, _comment, false  );
+    if( pa_p->AqActivityPrimal != pa_p_.AqActivityPrimal )
+        prar.writeField(f_pa_AqActivityPrimal, pa_p->AqActivityPrimal, _comment, false  );
+    if( pa_p->PsscLimitBounds != pa_p_.PsscLimitBounds )
+        prar.writeField(f_pa_PsscLimitBounds, pa_p->PsscLimitBounds, _comment, false  );
+    if( pa_p->IpmMolalEnergy != pa_p_.IpmMolalEnergy )
+        prar.writeField(f_pa_IpmMolalEnergy, pa_p->IpmMolalEnergy, _comment, false  );
+    if( pa_p->OptimaIdealExact != pa_p_.OptimaIdealExact )
+        prar.writeField(f_pa_OptimaIdealExact, pa_p->OptimaIdealExact, _comment, false  );
+    if( pa_p->OptimaSolutionSecant != pa_p_.OptimaSolutionSecant )
+        prar.writeField(f_pa_OptimaSolutionSecant, pa_p->OptimaSolutionSecant, _comment, false  );
+    if( pa_p->IpmTraceSolidStop != pa_p_.IpmTraceSolidStop )
+        prar.writeField(f_pa_IpmTraceSolidStop, pa_p->IpmTraceSolidStop, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1041,7 +1191,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 174, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 224, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1646,6 +1796,106 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_IpmFullStep: rddar.readArray("pa_IpmFullStep" , &pa_p->IpmFullStep, 1);
             break;
         case f_pa_IpmKktCond: rddar.readArray("pa_IpmKktCond" , &pa_p->IpmKktCond, 1);
+            break;
+        case f_pa_IpmQrGivens: rddar.readArray("pa_IpmQrGivens" , &pa_p->IpmQrGivens, 1);
+            break;
+        case f_pa_SatTest: rddar.readArray("pa_SatTest" , &pa_p->SatTest, 1);
+            break;
+        case f_pa_OptimaCopySwap: rddar.readArray("pa_OptimaCopySwap" , &pa_p->OptimaCopySwap, 1);
+            break;
+        case f_pa_IpmTwinLabel: rddar.readArray("pa_IpmTwinLabel" , &pa_p->IpmTwinLabel, 1);
+            break;
+        case f_pa_NoWaterLogO2: rddar.readArray("pa_NoWaterLogO2" , &pa_p->NoWaterLogO2, 1);
+            break;
+        case f_pa_IpmNoProgressNoSS: rddar.readArray("pa_IpmNoProgressNoSS" , &pa_p->IpmNoProgressNoSS, 1);
+            break;
+        case f_pa_OptimaTpdReseed: rddar.readArray("pa_OptimaTpdReseed" , &pa_p->OptimaTpdReseed, 1);
+                break;
+        case f_pa_OptimaExactActivity: rddar.readArray("pa_OptimaExactActivity" , &pa_p->OptimaExactActivity, 1);
+            break;
+        case f_pa_OptimaHydDissolve: rddar.readArray("pa_OptimaHydDissolve" , &pa_p->OptimaHydDissolve, 1);
+            break;
+        case f_pa_OptimaWaterCap: rddar.readArray("pa_OptimaWaterCap" , &pa_p->OptimaWaterCap, 1);
+            break;
+        case f_pa_OptimaStallWindowWarm: rddar.readArray("pa_OptimaStallWindowWarm" , &pa_p->OptimaStallWindowWarm, 1);
+            break;
+        case f_pa_OptimaEarlyCapWait: rddar.readArray("pa_OptimaEarlyCapWait" , &pa_p->OptimaEarlyCapWait, 1);
+            break;
+        case f_pa_OptimaColdTieSeed: rddar.readArray("pa_OptimaColdTieSeed" , &pa_p->OptimaColdTieSeed, 1);
+            break;
+        case f_pa_OptimaFinishPolish: rddar.readArray("pa_OptimaFinishPolish" , &pa_p->OptimaFinishPolish, 1);
+            break;
+        case f_pa_NativeFinishTarget: rddar.readArray("pa_NativeFinishTarget" , &pa_p->NativeFinishTarget, 1);
+            break;
+        case f_pa_OptimaLSSkipHessian: rddar.readArray("pa_OptimaLSSkipHessian" , &pa_p->OptimaLSSkipHessian, 1);
+            break;
+        case f_pa_OptimaDryTrapFloor: rddar.readArray("pa_OptimaDryTrapFloor" , &pa_p->OptimaDryTrapFloor, 1);
+            break;
+        case f_pa_IpmBrineDryStart: rddar.readArray("pa_IpmBrineDryStart" , &pa_p->IpmBrineDryStart, 1);
+            break;
+        case f_pa_HopLegCap: rddar.readArray("pa_HopLegCap" , &pa_p->HopLegCap, 1);
+            break;
+        case f_pa_HopAcceptRepair: rddar.readArray("pa_HopAcceptRepair" , &pa_p->HopAcceptRepair, 1);
+            break;
+        case f_pa_HopNoProgTargets: rddar.readArray("pa_HopNoProgTargets" , &pa_p->HopNoProgTargets, 1);
+            break;
+        case f_pa_HopPHAgree: rddar.readArray("pa_HopPHAgree" , &pa_p->HopPHAgree, 1);
+            break;
+        case f_pa_OptimaPolishGiveUp: rddar.readArray("pa_OptimaPolishGiveUp" , &pa_p->OptimaPolishGiveUp, 1);
+            break;
+        case f_pa_IpmWarmMbrOptima: rddar.readArray("pa_IpmWarmMbrOptima" , &pa_p->IpmWarmMbrOptima, 1);
+            break;
+        case f_pa_FixedAmountCheck: rddar.readArray("pa_FixedAmountCheck" , &pa_p->FixedAmountCheck, 1);
+            break;
+        case f_pa_NativeRescueCap: rddar.readArray("pa_NativeRescueCap" , &pa_p->NativeRescueCap, 1);
+            break;
+        case f_pa_OptimaStallNetFloor: rddar.readArray("pa_OptimaStallNetFloor" , &pa_p->OptimaStallNetFloor, 1);
+            break;
+        case f_pa_OptimaNetDefer: rddar.readArray("pa_OptimaNetDefer" , &pa_p->OptimaNetDefer, 1);
+            break;
+        case f_pa_OptimaStallReseed: rddar.readArray("pa_OptimaStallReseed" , &pa_p->OptimaStallReseed, 1);
+            break;
+        case f_pa_OptimaTwinProbe: rddar.readArray("pa_OptimaTwinProbe" , &pa_p->OptimaTwinProbe, 1);
+            break;
+        case f_pa_OptimaFinishSkip: rddar.readArray("pa_OptimaFinishSkip" , &pa_p->OptimaFinishSkip, 1);
+            break;
+        case f_pa_SitWaterActivity: rddar.readArray("pa_SitWaterActivity" , &pa_p->SitWaterActivity, 1);
+            break;
+        case f_pa_DaviesWaterActivity: rddar.readArray("pa_DaviesWaterActivity" , &pa_p->DaviesWaterActivity, 1);
+            break;
+        case f_pa_SitNeutralSelf: rddar.readArray("pa_SitNeutralSelf" , &pa_p->SitNeutralSelf, 1);
+            break;
+        case f_pa_SitMolalScale: rddar.readArray("pa_SitMolalScale" , &pa_p->SitMolalScale, 1);
+            break;
+        case f_pa_SystemWaterMass: rddar.readArray("pa_SystemWaterMass" , &pa_p->SystemWaterMass, 1);
+            break;
+        case f_pa_OptimaTailTraceTpd: rddar.readArray("pa_OptimaTailTraceTpd" , &pa_p->OptimaTailTraceTpd, 1);
+            break;
+        case f_pa_OptimaDryTrapStall: rddar.readArray("pa_OptimaDryTrapStall" , &pa_p->OptimaDryTrapStall, 1);
+            break;
+        case f_pa_OptimaWaterGuard: rddar.readArray("pa_OptimaWaterGuard" , &pa_p->OptimaWaterGuard, 1);
+            break;
+        case f_pa_OptimaLowRankSolve: rddar.readArray("pa_OptimaLowRankSolve" , &pa_p->OptimaLowRankSolve, 1);
+            break;
+        case f_pa_OptimaWaterGuardEarly: rddar.readArray("pa_OptimaWaterGuardEarly" , &pa_p->OptimaWaterGuardEarly, 1);
+            break;
+        case f_pa_WarmFloorSeed: rddar.readArray("pa_WarmFloorSeed" , &pa_p->WarmFloorSeed, 1);
+            break;
+        case f_pa_IpmTraceSolidWeight: rddar.readArray("pa_IpmTraceSolidWeight" , &pa_p->IpmTraceSolidWeight, 1);
+            break;
+        case f_pa_IpmWaterLost: rddar.readArray("pa_IpmWaterLost" , &pa_p->IpmWaterLost, 1);
+            break;
+        case f_pa_AqActivityPrimal: rddar.readArray("pa_AqActivityPrimal" , &pa_p->AqActivityPrimal, 1);
+            break;
+        case f_pa_PsscLimitBounds: rddar.readArray("pa_PsscLimitBounds" , &pa_p->PsscLimitBounds, 1);
+            break;
+        case f_pa_IpmMolalEnergy: rddar.readArray("pa_IpmMolalEnergy" , &pa_p->IpmMolalEnergy, 1);
+            break;
+        case f_pa_OptimaIdealExact: rddar.readArray("pa_OptimaIdealExact" , &pa_p->OptimaIdealExact, 1);
+            break;
+        case f_pa_OptimaSolutionSecant: rddar.readArray("pa_OptimaSolutionSecant" , &pa_p->OptimaSolutionSecant, 1);
+            break;
+        case f_pa_IpmTraceSolidStop: rddar.readArray("pa_IpmTraceSolidStop" , &pa_p->IpmTraceSolidStop, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

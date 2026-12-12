@@ -112,22 +112,34 @@ TNode::TNode( const TNode& otherNode )
     multi_ptr()->copyMULTI( *otherNode.multi_base );
     // the targets go with the copy: the registered conditions and which of them came from the DBR
 #ifdef USE_OPTIMA_SOLVER
-    // a pH or Eh condition reads the temperature and settings of its own node, so it is made again for the copy;
+    // a pH, Eh or logO2 condition reads the state of its own node, so it is made again for the copy;
     // this holds for the active conditions and for the program-set ones a DBR target has put aside
     auto rebind = [this]( std::vector<EqControlCondition> conds ) {
+        std::vector<EqControlCondition> kept;
         for( auto& c : conds )
         {
-            if( c.name != "pH" && c.name != "Eh" )
+            if( c.name != "pH" && c.name != "Eh" && c.name != "logO2" )
+            {
+                kept.push_back( c );
                 continue;
+            }
             multi_ptr()->ClearControlConditions();
             if( c.name == "pH" ) multi_ptr()->SetControlCondition_pH( c.target, c.tolerance );
-            else multi_ptr()->SetControlCondition_Eh( c.target, c.tolerance );
+            else if( c.name == "Eh" ) multi_ptr()->SetControlCondition_Eh( c.target, c.tolerance );
+            else if( !multi_ptr()->SetControlCondition_logO2( c.target, c.tolerance ) )
+            {
+                // no usable O2 species in the copy: the condition is not carried over, and the caller is told
+                node_logger->warn( "Node copy: the logO2 target ({}) is not carried over, because the copy has no usable O2 gas species",
+                                   c.target );
+                continue;
+            }
             const EqControlCondition& fresh = multi_ptr()->GetControlConditions().front();
             c.defaultToleranceFn = fresh.defaultToleranceFn;
             c.fixedGradientFn = fresh.fixedGradientFn;
             c.achievedValueFn = fresh.achievedValueFn;
+            kept.push_back( c );
         }
-        return conds; };
+        return kept; };
     apiTarget_pH = rebind( otherNode.apiTarget_pH );
     apiTarget_Eh = rebind( otherNode.apiTarget_Eh );
     multi_ptr()->RestoreControlConditions( rebind( otherNode.multi_base->GetControlConditions() ) );
@@ -234,6 +246,8 @@ void TNode::Get_sMod(int ndx, std::string &sMod)
 thread_local bool g_optimaLineSearchRetry = false;
 thread_local bool g_optimaLSEscapeOff = false;
 thread_local bool g_optimaEscRetryNext = false;   // a failed attempt is re-run with the stall escape off (escretry)
+thread_local bool g_optimaNetSkipped = false;     // this call skipped the stall net and left it to the escretry re-run
+thread_local bool g_netDeferArmed = false;        // pa_OptimaNetDefer armed the re-run (AIA/SIA): only the no-water path skips its net
 // Runs a function when the scope ends, also when an error is thrown.
 template<class F> struct OnScopeExit { F f; ~OnScopeExit() { f(); } };
 template<class F> static OnScopeExit<F> onScopeExit( F f ) { return OnScopeExit<F>{ f }; }
@@ -242,6 +256,8 @@ thread_local bool g_optimaCgSeedArmed = false;
 thread_local bool g_optimaTargetWarned = false;   // the unusual-target warning is shown once per GEM_run()
 thread_local long int g_optimaIterBudget = -1;     // Optima iterations left for this call; -1 = no limit
 thread_local bool g_optimaFixAccept = false;     // Optima takes the full step, clipped to the bounds
+// pa_OptimaHydDissolve: the hydrate step ran in this call
+thread_local bool g_hydDissolveDone = false;
 thread_local OptimaQuickTryWatch g_optimaQuickTry;   // the quick first try's frozen and divergence checks
 extern thread_local bool g_aqueousAbsent;
 extern thread_local bool g_ipmLevelUsed;   // pa_IpmLevelStart (ipm_main.cpp)
@@ -285,6 +301,7 @@ void TMultiBase::BeginCalculation()
     g_optimaTargetWarned = false;
     g_optimaPreSolveEmpty = false;
     g_lvlFullCalls = 0;
+    g_hydDissolveDone = false;
 }
 
 // Warn once when the system holds more than 1e6 mol of elements, more than the solvers are tested for.
@@ -326,10 +343,66 @@ std::string TNode::BulkAmountError() const
               + fmt::format( "{:g}", CNode->bIC[i] ) + " mol";
     }
     if( list.empty() )
-        return "";
+        return FixedAmountError();
     return fmt::format( "The amount of an element is zero, negative or too small: {}. The solvers need at least "
                         "{:g} mol (pa_DB) of each element. Set a small positive amount, for example 1e-9 mol, "
                         "or remove the element and its species from the system.", list, minB );
+}
+
+// pa_FixedAmountCheck: the lower limits of the species must not need more of an element than the bulk holds
+std::string TNode::FixedAmountError() const
+{
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) )
+        return "";
+    // a pH or Eh target adds a titrant, which can supply the element: the solver decides then
+    if( !multi_ptr()->GetControlConditions().empty() )
+        return "";
+    const double minB = multi_ptr()->base_param()->DB;
+#ifdef USE_OPTIMA_SOLVER
+    // pa_NoWaterLogO2: a system without water and with a free redox level gets an O2 target in the solver, which can supply oxygen.
+    // Whether the level is free depends on this call's bulk, which the solver has not read yet: so oxygen is left to the solver
+    // whenever the target can apply to this system.
+    const bool o2Auto = multi_ptr()->NoWaterO2Possible();
+#else
+    const bool o2Auto = false;
+#endif
+    std::string list;
+    for( long int i = 0; i < CSD->nICb; i++ )
+    {
+        const long int ich = IC_xDB_to_xCH( i );
+        if( CSD->ccIC[ich] == IC_CHARGE )
+            continue;
+        if( o2Auto )
+        {
+            std::string nm = CSD->ICNL[ich];
+            nm.erase( nm.find_last_not_of( " \t" ) + 1 );
+            if( nm == "O" )
+                continue;   // the solver decides for oxygen
+        }
+        double need = 0.;
+        bool negative = false;
+        std::string by;
+        for( long int jb = 0; jb < CSD->nDCb && !negative; jb++ )
+        {
+            const double lo = CNode->dll[jb];
+            if( !( lo > 0. ) )
+                continue;
+            const long int jch = DC_xDB_to_xCH( jb );
+            const double a = CSD->A[ jch * CSD->nIC + ich ];
+            if( a < 0. ) negative = true;   // a species that gives the element back: no simple bound
+            else if( a > 0. ) { need += a * lo; if( by.empty() ) by = CSD->DCNL[jch]; }
+        }
+        if( negative || !( need > CNode->bIC[i] * ( 1. + 1e-6 ) + minB ) )
+            continue;
+        if( !list.empty() )
+            list += ", ";
+        list += fmt::format( "{} needs {:g} mol, the bulk holds {:g} mol (for example {})", CSD->ICNL[ich], need, CNode->bIC[i], by );
+    }
+    if( list.empty() )
+        return "";
+    native_trace_decide( "fixedexcess" );
+    return fmt::format( "The lower limits of the species need more of an element than the bulk composition holds: {}. "
+                        "No result can meet these limits. Lower the limits or raise the bulk amount.", list );
 }
 
 namespace {
@@ -671,6 +744,17 @@ static bool callBad( long int st )
         || st == BAD_GEM_HOP || st == BAD_GEM_SHP;
 }
 
+// True if the status of a call is an OK result in any mode
+static bool callOk( long int st )
+{
+    return st == OK_GEM_AIA || st == OK_GEM_SIA || st == OK_GEM_AOP || st == OK_GEM_SOP || st == OK_GEM_ROP
+        || st == OK_GEM_HOP || st == OK_GEM_SHP;
+}
+
+// Above this ionic strength (mol/kg) the aqueous phase is far outside the range of any activity model.
+// The Optima exact slopes use the same limit. GEMS3K_AD_ICMAX overrides it (tests).
+static const double kAqueousIcMax = []{ const char* e = std::getenv( "GEMS3K_AD_ICMAX" ); return e ? std::atof( e ) : 100.; }();
+
 // True if the status of a call is a failure (an error or a bad result) in any mode
 static bool callFailed( long int st )
 {
@@ -686,8 +770,13 @@ static bool callFailed( long int st )
 
 // The layers of one call, outermost first: the call cap, the dry redo, then the quick first try and the
 // solve with its retries. Each layer calls the next one.
+void gems3k_clear_tpd_memo();   // ipm_main.cpp: the phase searches keep their results only within one call
+extern thread_local long int g_gemRunDepth;   // ipm_main.cpp
+
 long int TNode::GEM_run( bool uPrimalSol )
 {
+    struct RunDepth { RunDepth() { g_gemRunDepth++; } ~RunDepth() { g_gemRunDepth--; } } runDepth;
+    gems3k_clear_tpd_memo();
     WarnIfSystemTooLarge();
     gemsSettings();   // reads the settings file once, with the failure report settings
     lastFailureReport_.clear();
@@ -784,6 +873,22 @@ long int TNode::GEM_run( bool uPrimalSol )
             throw;
         }
         g_errorsHandledByCaller--;
+    }
+    // A result whose aqueous phase is above the ionic strength limit is not physical: an OK status becomes BAD
+    if( ( callOk( st ) || callBad( st ) ) && CNode->IC > kAqueousIcMax )
+    {
+        native_trace_decide( "aqrange IS=%.4e limit=%.4e status=%ld", CNode->IC, kAqueousIcMax, st );
+        const std::string why = fmt::format( "the ionic strength of the aqueous phase is {:.3g} mol/kg, above {:g} mol/kg: "
+            "the activity model is far outside its range, so the result is not physical", CNode->IC, kAqueousIcMax );
+        if( callOk( st ) )
+        {
+            st += 1;   // the BAD status of the same mode
+            CNode->NodeStatusCH = st;
+            // the result record was written before this check: this record supersedes its status
+            native_trace_decide( "statusfinal status=%ld was=%ld why=aqrange", st, st - 1 );
+        }
+        ipmlog_error = ipmlog_error.empty() ? why : why + "; " + ipmlog_error;
+        node_logger->warn( "GEM_run(): {}", why );
     }
     try
     {
@@ -1560,6 +1665,7 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
         g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - used );
         RestoreNodeData( fastBefore );
         fastBefore.reset();
+        g_hydDissolveDone = false;   // the full solve may try the hydrate step on the restored input
         CNode->NodeStatusCH = requested;
         clearipmLogError();
     }
@@ -1578,10 +1684,27 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
     const bool warmGoesCold = ( requested == NEED_GEM_SOP || requested == NEED_GEM_SHP )
                               && multi_ptr()->base_param()->OptimaColdRetry == 2;
     const bool escRetryArmed = optimaReq && !lsRetryArmed && !warmGoesCold && multi_ptr()->base_param()->OptimaLineSearch > 0.;
+    // pa_OptimaNetDefer: the Optima part of an AIA/SIA call without an aqueous phase also leaves its stall net to a re-run,
+    // which happens only when the call fails after skipping the net.
+#ifdef USE_OPTIMA_SOLVER
+    const bool netDefer = multi_ptr()->base_param()->OptimaNetDefer > 0 && !kinetics && ( requested == NEED_GEM_AIA || requested == NEED_GEM_SIA )
+                          && multi_ptr()->base_param()->OptimaLineSearch > 0. && !multi_ptr()->HasAqueousPhase();
+#else
+    const bool netDefer = false;   // no Optima part in this build
+#endif
     DbrCopy lsBefore;
-    if( lsRetryArmed || escRetryArmed )
+    // a warm SIA call with uPrimalSol = false starts from the solution kept in MULTI, not from the node data: keep that seed too
+    const bool keepSeed = !uPrimalSol && requested == NEED_GEM_SIA;
+    std::vector<double> seedY, seedX, seedXF, seedYF, seedU, seedLnGam;
+    if( lsRetryArmed || escRetryArmed || netDefer )
     {
         lsBefore = CopyNodeData();
+        if( keepSeed )
+        {
+            const long int L = pmm->L, FI = pmm->FI, N = pmm->N;
+            seedY.assign( pmm->Y, pmm->Y + L ); seedX.assign( pmm->X, pmm->X + L ); seedLnGam.assign( pmm->lnGam, pmm->lnGam + L );
+            seedXF.assign( pmm->XF, pmm->XF + FI ); seedYF.assign( pmm->YF, pmm->YF + FI ); seedU.assign( pmm->U, pmm->U + N );
+        }
     }
     // pa_IpmLevelStart: keep the inputs of a call with a native part, in case its start from the leveled solution fails.
     DbrCopy lvlBefore;
@@ -1591,8 +1714,11 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
     {
         lvlBefore = CopyNodeData();
     }
-    g_optimaEscRetryNext = escRetryArmed;   // the first attempt leaves its last-resort re-solve to that retry
+    g_optimaEscRetryNext = escRetryArmed || netDefer;   // the first attempt leaves its last-resort re-solve to that retry
+    g_optimaNetSkipped = false;
+    g_netDeferArmed = netDefer && !escRetryArmed && !lsRetryArmed;
     long int status = GEM_run_single( uPrimalSol );
+    g_netDeferArmed = false;
     g_optimaEscRetryNext = false;
     if( warmGoesCold && optimaReq && !lsRetryArmed && multi_ptr()->base_param()->OptimaLineSearch > 0.
         && status != OK_GEM_SOP && status != OK_GEM_SHP )
@@ -1603,12 +1729,23 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
     {
         const bool okNow = status == OK_GEM_AOP || status == OK_GEM_SOP || status == OK_GEM_HOP || status == OK_GEM_SHP
                         || status == OK_GEM_AIA || status == OK_GEM_SIA;
-        if( !okNow )
+        if( !okNow && netDefer && !escRetryArmed && !lsRetryArmed && !g_optimaNetSkipped )
+            native_trace_decide( "netdefer rerun=0 requested=%ld first=%ld", (long)requested, (long)status );
+        if( !okNow && ( escRetryArmed || lsRetryArmed || g_optimaNetSkipped ) )
         {
+            if( netDefer && !escRetryArmed && !lsRetryArmed )
+                native_trace_decide( "netdefer rerun=1 requested=%ld first=%ld", (long)requested, (long)status );
             DbrCopy failed = CopyNodeData();
             const std::string failedError = ipmlog_error;
             long int itf = pmm->ITF, itg = pmm->ITG; double seconds = CalcTime;
             RestoreNodeData( lsBefore );                  // the first attempt's INPUTS
+            if( keepSeed && (long int)seedY.size() == pmm->L )   // and its warm seed
+            {
+                std::copy( seedY.begin(), seedY.end(), pmm->Y ); std::copy( seedX.begin(), seedX.end(), pmm->X );
+                std::copy( seedLnGam.begin(), seedLnGam.end(), pmm->lnGam );
+                std::copy( seedXF.begin(), seedXF.end(), pmm->XF ); std::copy( seedYF.begin(), seedYF.end(), pmm->YF );
+                std::copy( seedU.begin(), seedU.end(), pmm->U );
+            }
             CNode->NodeStatusCH = requested;
             if( lsRetryArmed ) g_optimaLineSearchRetry = true; else g_optimaLSEscapeOff = true;
             const long int second = GEM_run_single( uPrimalSol );
@@ -2084,9 +2221,14 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             // native's answer as BAD_GEM_HOP if it fails) - TMultiBase::CalculateEquilibriumStateHOP().
             // SHP is HOP with a warm native leg (with a cold fallback inside).
             // A native leg stopped by pa_IpmNoProgress hands its last state to the Optima leg.
-            NoProgArm arm( CNode->dt <= 0. && multi_ptr()->GetControlConditions().empty() );
+            // Also with a pH or Eh target (pa_HopNoProgTargets): the native leg does not use it, the Optima leg does.
+            NoProgArm arm( CNode->dt <= 0. && ( multi_ptr()->base_param()->HopNoProgTargets > 0
+                                              || multi_ptr()->GetControlConditions().empty() ) );
             CalcTime = multi_ptr()->CalculateEquilibriumStateHOP( NumIterFIA, NumIterIPM,
                                        CNode->NodeStatusCH == NEED_GEM_SHP );
+            // The same checks for a lower valley as after an AOP/SOP call; each keeps only a lower G.
+            CalcTime += multi_ptr()->OptimaCopySwap( NumIterFIA, NumIterIPM );   // pa_OptimaCopySwap
+            CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM );   // pa_OptimaTpdReseed
 #else
             node_logger->warn("GEM_run(): NEED_GEM_HOP/SHP requested but GEMS3K was not built with "
                                "USE_OPTIMA_SOLVER - falling back to the equivalent native {} solve",
@@ -2102,6 +2244,10 @@ long int TNode::GEM_run_single( bool uPrimalSol )
 #ifdef USE_OPTIMA_SOLVER
             CalcTime = multi_ptr()->CalculateEquilibriumStateOptima( NumIterFIA, NumIterIPM,
                                        CNode->NodeStatusCH == NEED_GEM_ROP );
+            if( CNode->NodeStatusCH != NEED_GEM_ROP )
+                CalcTime += multi_ptr()->OptimaCopySwap( NumIterFIA, NumIterIPM );   // pa_OptimaCopySwap
+            if( CNode->NodeStatusCH != NEED_GEM_ROP )
+                CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM );   // pa_OptimaTpdReseed
 #else
             node_logger->warn("GEM_run(): NEED_GEM_AOP/SOP/ROP requested but GEMS3K was not built with "
                                "USE_OPTIMA_SOLVER - falling back to the equivalent native {} solve",
@@ -2119,6 +2265,12 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             {
                 // an error here may be recovered below: it is logged there only if it is not
                 struct HandledErrors { HandledErrors() { g_errorsHandledByCaller++; } ~HandledErrors() { g_errorsHandledByCaller--; } } handled;
+                // pa_NoWaterLogO2: no aqueous phase and nothing fixes the redox level: the Optima path with the O2 target
+                double nwSec = 0.;
+                if( CNode->dt <= 0. && ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA )
+                    && multi_ptr()->NoWaterNativeHandOff( NumIterFIA, NumIterIPM, nwSec ) )
+                    CalcTime = nwSec + multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM );   // pa_OptimaTpdReseed
+                else
                 CalcTime = multi_ptr()->CalculateEquilibriumState( /*RefineLoops,*/ NumIterFIA, NumIterIPM  );
             }
             catch( TError& nerr )
@@ -2172,11 +2324,47 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) && CNode->dt <= 0. )
                 CalcTime += multi_ptr()->NativeOptimaFinish( NumIterFIA, NumIterIPM );
 #endif
+            // pa_AqActivityPrimal: when the activities of dissolved species still disagree with their molality times
+            // activity coefficient, the activities and the pH are taken from the amounts of the answer
+            {
+                MULTI& pm = *multi_ptr()->GetPM();
+                if( multi_ptr()->base_param()->AqActivityPrimal > 0 && !pm.MK && !pm.PZ && pm.FIs > 0 && pm.PHC[0] == PH_AQUEL && pm.Y_la && pm.Y_m && pm.Gamma )
+                {
+                    long int nOff = 0; double worst = 0.;
+                    for( long int j = 0; j < pm.L1[0]; j++ )
+                    {
+                        if( pm.DCC[j] == DC_AQ_SOLVENT || pm.DCC[j] == DC_AQ_SOLVCOM || pm.DCC[j] == DC_AQ_ELECTRON || !( pm.Y_m[j] > 1e-20 ) || !( pm.Gamma[j] > 0. ) ) continue;
+                        const double d = std::fabs( pm.Y_la[j] - std::log10( pm.Y_m[j] * pm.Gamma[j] ) );
+                        if( d > 0.01 ) { nOff++; worst = std::max( worst, d ); }
+                    }
+                    if( nOff )
+                    {
+                        const double pH0 = pm.pH;
+                        for( long int j = 0; j < pm.L1[0]; j++ )
+                        {
+                            if( pm.DCC[j] == DC_AQ_SOLVENT || pm.DCC[j] == DC_AQ_SOLVCOM || pm.DCC[j] == DC_AQ_ELECTRON || !( pm.Y_m[j] > 0. ) || !( pm.Gamma[j] > 0. ) ) continue;
+                            pm.Y_la[j] = std::log10( pm.Y_m[j] * pm.Gamma[j] );
+                            if( pm.DCC[j] == DC_AQ_PROTON ) pm.pH = -pm.Y_la[j];
+                        }
+                        native_trace_decide( "aqactivityprimal species=%ld worst=%.3e pH=%.6f pH_dual=%.6f", nOff, worst, pm.pH, pH0 );
+                        TNode::node_logger->debug( "Activities of {} dissolved species taken from their amounts (pH {:.6f}, from the potentials {:.6f})",
+                                                   nOff, pm.pH, pH0 );
+                    }
+                }
+            }
+            // pa_IpmTwinLabel: name the copies of one solid solution by their major end-members
+            if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA )
+                && !multi_ptr()->GetPM()->MK && !multi_ptr()->GetPM()->PZ )
+                multi_ptr()->OptimaTwinLabel( true );
         }
 
+        // Two solid solutions that are copies of one another: warn once for the loaded system
+        multi_ptr()->CopyDefinitionWarning();
         // Extracting and packing GEM IPM results into work DATABR structure
         packDataBr();
         CNode->IterDone = NumIterFIA+NumIterIPM;
+        // GEM_CalcTime() reports the whole call, also when a later leg (an Optima finish) wrote its own counts
+        pmm->ITF = NumIterFIA; pmm->ITG = NumIterIPM;
         //**************************************************************
         // only for testing output results for files
         //    GEM_write_dbr( "calculated_dbr.dat",  2 /*json*/ );

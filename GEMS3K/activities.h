@@ -258,6 +258,7 @@ typedef struct  /// ACTIVITY - data structure for computing DC activities in pha
 ACTIVITY;
 
 // class TNode;
+struct BASE_PARAM;
 
 class TActivity
 {
@@ -320,6 +321,11 @@ public:
     long int CheckMassBalanceResiduals(double *Y );
     double ConvertGj_toUniformStandardState( double g0, long int j, long int k );
     double PhaseSpecificGamma( long int j, long int jb, long int je, long int k, long int DirFlag = 0L ); // Added 26.06.08
+
+    /// True if phase k uses the non-log term of the asymmetric convention, as in the solver.
+    bool AqNonLogTerm( long int k ) const;
+    /// The node's solver settings; the defaults when there is no node.
+    const BASE_PARAM* activitySettings() const;
     void SetSmoothingFactor( long int mode ); // new smoothing function (3 variants)
 
     // ipm_chemical.cpp

@@ -508,9 +508,12 @@ FINISH: FIN( EPS, M, N, STR, NMB, BASE, UND, UP, U, AA1, A, Q, &ITER);
 //
 extern thread_local unsigned long g_balanceQrEpoch;   // ipm_main.cpp
 
+void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
+
 double TMultiBase::CalculateEquilibriumState(  long int& NumIterFIA, long int& NumIterIPM, bool runKinetics )
 {
   gems3k_timing::Scope timing( gems3k_timing::Native );
+  gems3k_clear_tpd_memo_outside_gem_run();
   double ScFact=1.;
 
   InitalizeGEM_IPM_Data();
@@ -614,6 +617,7 @@ try{
   {
       // a failed solve leaves no answer to compare with, so the next call counts as a changed input
       prevBulkMol_.clear();
+      g_floorSeedProbe.clear();   // the probe belongs to this solve only
 
       if( base_param()->DG > 1e-5 )
          RescaleSystemFromInternal( ScFact );
@@ -630,6 +634,21 @@ try{
   if( base_param()->DG > 1e-5 )
        RescaleSystemFromInternal(  ScFact );
 //  to_text_file( "MultiDump3.txt" );   // Debugging
+  if( FILE* fsp = floorseed_probe_file(); fsp && !g_floorSeedProbe.empty() )
+  {
+      fprintf( fsp, "END T=%.6f b=", pm.TCc );
+      for( long int i = 0; i < pm.N; i++ ) fprintf( fsp, "%s%.10g", i ? "," : "", pm.B[i] );
+      fprintf( fsp, " itf=%ld itg=%ld pz=%ld", (long)pm.ITF, (long)pm.ITG, (long)pm.PZ );
+      for( long int j : g_floorSeedProbe )
+      {
+          if( j < 0 || j >= pm.L ) continue;
+          long int k = 0, jEnd = pm.L1[0];
+          while( j >= jEnd && k + 1 < pm.FI ) { k++; jEnd += pm.L1[k]; }
+          fprintf( fsp, " j%ld:x=%.4e,xf=%.4e,falp=%.4g", j, pm.X[j], pm.XF[k], pm.Falp ? pm.Falp[k] : 0. );
+      }
+      fprintf( fsp, "\n" );
+      g_floorSeedProbe.clear();
+  }
 
   NumIterFIA = pm.ITF;
   NumIterIPM = pm.ITG;
@@ -882,7 +901,10 @@ void TMultiBase::InitalizeGEM_IPM_Data() // Reset internal data formerly MultiIn
     {  //  Smart Initial Approximation mode
        long int j,k;
 
-       loadData( false );  // unpack SysEq record into MULTI
+       // An Optima leg that starts from the state in memory (rescue, finish, HOP/SHP) must not reload the
+       // saved record: in GEMSGUI that record can hold an earlier process step.
+       if( !optima_hop_leg )
+           loadData( false );  // unpack SysEq record into MULTI
 
      bool AllPhasesPure = true;   // Added by DK on 09.03.2010
      // checking if all phases are pure

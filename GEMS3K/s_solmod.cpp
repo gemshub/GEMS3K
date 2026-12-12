@@ -48,6 +48,8 @@ TSolMod::TSolMod( SolutionData *sd ):
         NSub(sd->NSublat), NMoi(sd->NMoiet), R_CONST(8.31451), Tk(sd->T_k), Pbar(sd->P_bar)
 {
     DC_Names = sd->arSM;
+    if( sd->MwH2O > 0. )
+        MwH2O = sd->MwH2O;
 //   NlPh = sd->NlPhs;
 //    NlPc = sd->NlPhC;
     NDQFpc = sd->NDQFpDC;

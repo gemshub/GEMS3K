@@ -42,6 +42,7 @@
 #include "gems3k_impex.h"
 #include "ipm_optima.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <vector>
@@ -142,10 +143,10 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     double PhaseHessianFloor = 0.01;
 
     /// pa_OptimaStallWindow: an Optima solve is given up when its best error has not fallen
-    /// (relative 1e-8) over this many iterations. 0 = off. Default 200. Values below 100 are
+    /// (relative 1e-8) over this many iterations. 0 = off. Default 100. Values below 100 are
     /// not recommended.
     /// In plain words: stops a solve that has stopped making progress, so a retry can start sooner.
-    long int OptimaStallWindow = 200;
+    long int OptimaStallWindow = 100;
 
     /// pa_OptimaMaxSeconds: time limit in seconds for one Optima solve with its retries.
     /// 0 = off (default). A limit makes results depend on the machine, so set it per project only.
@@ -176,7 +177,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int OptimaFDHessianDelay = 0;
 
     /// pa_OptimaDcFloor: lowest species amount in the Optima path, in the solver's internal
-    /// (rescaled) units. 0 (default) = derive it from pa_DHB; > 0 = use this value.
+    /// (rescaled) units. 0 (default) = derive it from pa_DHB, at most 1e-10; > 0 = use this value.
     /// In plain words: how small an amount the Optima solver can represent for an absent species.
     double OptimaDcFloor = 0.;
 
@@ -375,7 +376,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_NativeOptimaFinish: after a native solve (AIA/SIA) where a trace solid phase still tends to grow,
     /// finish with Optima from native's answer and keep the result only if it is better; also when native
     /// stops at its iteration limit or its linear system breaks down. The value is the most Optima
-    /// iterations allowed. 0 = off, default 500.
+    /// iterations allowed. 0 = off, default 500. The finish polish (pa_OptimaFinishPolish) can add up to
+    /// 100 Optima iterations of its own after this limit.
     long int NativeOptimaFinish = 500;
     /// pa_OptimaCollapseCheck: when checking an Optima answer, judge a phase that has vanished by its pure
     /// species, so a phase that should come back is not taken as correctly absent. A pure phase below the
@@ -461,9 +463,10 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaTailStopWarm: the same, on a warm call. 0 = off, default 10.
     long int OptimaTailStopWarm = 10;
     /// pa_OptimaTailDryOnly: where the tail stop acts. 0 = in every solve, 1 = only after pa_OptimaDryOut took
-    /// the water phase out, 2 (default) = there, and in a warm call whose left-over error sits only on members of
-    /// nearly vanished solid solutions.
-    long int OptimaTailDryOnly = 2;
+    /// the water phase out, 2 = there, and in a warm call whose left-over error sits only on members of
+    /// nearly vanished solid solutions, 3 = as 2, and also in a cold call without pH, Eh or O2 targets, 4 (default) = as 3,
+    /// and the hold of those phases also runs after a phase-selection solve that ended on a tail stop.
+    long int OptimaTailDryOnly = 4;
     /// pa_OptimaWaterKeep: 1 = a converged answer is kept when the retry with water put back fails;
     /// 2 = also, a dry answer that passed the tail-stop check is not retried with water (default); 0 = off.
     long int OptimaWaterKeep = 2;
@@ -472,8 +475,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// a little each step. 0 = off, default 2.
     long int OptimaSnapLeaving = 2;
     /// pa_OptimaPartialPivLU: Optima's linear solve uses the faster partial-pivot LU for a matrix of at least this
-    /// size, and redoes a step with today's full-pivot LU only when an equation would be dropped. 0 = off, default 100.
-    long int OptimaPartialPivLU = 100;
+    /// size, and redoes a step with today's full-pivot LU only when an equation would be dropped. 0 = off, default 80.
+    long int OptimaPartialPivLU = 80;
     /// pa_IpmQrSortPivot: with pa_IpmAugmentedKKT = 2, a main-loop step with at least this many active species sorts the rows
     /// of its least-squares system by size and factorises it with column pivoting (faster and more accurate on large systems).
     /// Smaller steps keep the plain loop. 0 = off, default 100.
@@ -529,8 +532,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     double IpmTwinSplit = 1e-6;
     /// pa_OptimaTwinLabel: after an Optima solve, two present copies of one solid solution (same end-members,
     /// standard energies and model parameters) swap their amounts when the other copy's major end-members (class M)
-    /// fit the composition better. G does not change. 0 = off, 1 = on (default).
-    long int OptimaTwinLabel = 1;
+    /// fit the composition better. G does not change. 0 = off, 1 = on, 2 = also when only one copy is present (default).
+    long int OptimaTwinLabel = 2;
     /// pa_PhaseSmoothing: native IPM solver: how the activity terms of a non-ideal phase are damped between
     /// iterations. 1 = in a solid or melt solution, by the phase's own non-ideality, factor 1/(1 + sum of x|ln gamma|),
     /// only when a species' correction changes direction; the aqueous, sorption and polyelectrolyte phases keep the
@@ -571,10 +574,153 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_IpmKktCond: IPM solver with pa_IpmAugmentedKKT > 0: the small normal-equation system is tried first and used when
     /// its condition estimate is below this value; otherwise the step uses the augmented solve. 0 = always the augmented solve.
     double IpmKktCond = 3e9;
+    /// pa_IpmQrGivens: IPM solver with pa_IpmQrSortPivot: a large step of a system with at least this many elements is solved
+    /// row by row with Givens rotations, which skip the zero entries. 0 = off.
+    long int IpmQrGivens = 20;
+    /// pa_SatTest: GEMS3K IPM solver: a solid phase that phase selection inserted in this call, and that is then
+    /// undersaturated by more than this value (log10), is removed again, once per call; it comes back only when
+    /// oversaturated by more than pa_DF. 0 = off.
+    double SatTest = 1e-4;
+    /// pa_OptimaCopySwap: Optima solver (AOP/SOP, HOP/SHP): when one of two copies of a solid solution (same end-member formulas and standard energies) holds the phase and the other is absent, its amounts are moved to the other copy and
+    /// solved warm once; the answer with the lower G is kept. 0 = off.
+    long int OptimaCopySwap = 1;
+    /// pa_IpmTwinLabel: after a GEMS3K IPM solve, a solid solution held by one of two identical copies is put into the copy
+    /// whose major end-members fit its composition best, as pa_OptimaTwinLabel = 2 does for Optima. G does not change. 0 = off.
+    long int IpmTwinLabel = 1;
+    /// pa_NoWaterLogO2: a system without an aqueous phase, where nothing fixes the redox level and O2 is a gas species, is
+    /// solved with the O2 fugacity fixed at 10^value bar (the partial pressure for an ideal gas; Optima target; native calls use
+    /// the Optima path). 0 = off.
+    double NoWaterLogO2 = -20.;
+    /// pa_IpmNoProgressNoSS: native solver: the pa_IpmNoProgress wait used while no solid solution is present; with a solid solution
+    /// present the pa_IpmNoProgress wait is kept. 0 = always pa_IpmNoProgress.
+    long int IpmNoProgressNoSS = 100;
+    /// pa_OptimaTpdReseed: Optima solver (AOP/SOP, HOP/SHP and the no-water hand-off): a solid solution that holds almost nothing but would
+    /// lower G at another composition is put there with a small amount and solved warm once; the lower G is kept. 0 = off.
+    long int OptimaTpdReseed = 1;
+    /// pa_OptimaExactActivity: Optima solver: the Hessian columns of solution species come from the activity model's exact
+    /// derivatives (aqueous: Pitzer, SIT, Helgeson, Davies; solutions: ideal, Guggenheim, Redlich-Kister, regular, Van Laar, Berman). 1 = exact where the finite-difference step is small next to the amount, and the model's own
+    /// secant for a species near the floor (default); 2 = exact for every aqueous column; 0 = finite differences.
+    /// Above 100 molal ionic strength the finite differences are used.
+    long int OptimaExactActivity = 1;
+    /// pa_OptimaHydDissolve: Optima solver: when the water phase is absent but would form and hydrated solids are present,
+    /// the smallest hydrate (at least 4 water, at least 1 % of the water the bulk can form) gives its water to the water phase.
+    /// It is held out for one solve; then a free solve follows. Once per call. 0 = off.
+    long int OptimaHydDissolve = 1;
+    /// pa_OptimaWaterCap: Optima solver: in the phase-selection loop, water outweighed by its solutes is put back once per call.
+    /// During that solve no solid can hold more than half of that water; a free solve follows. 0 = off.
+    long int OptimaWaterCap = 1;
+    /// pa_OptimaStallWindowWarm: Optima solver: a warm call waits at least this many steps before the stall window fires.
+    /// A warm call starts near its answer, so a slow stretch there is often about to succeed. 0 = as a cold call, default 200.
+    long int OptimaStallWindowWarm = 200;
+    /// pa_OptimaEarlyCapWait: Optima solver: in a cold call, the early cap (pa_OptimaEarlyStabilityAt) does not stop a solve
+    /// whose error is still falling; it waits up to this many steps and asks again each step. 0 = off, default 100.
+    long int OptimaEarlyCapWait = 100;
+    /// pa_OptimaColdTieSeed: Optima solver: in the cold start, a member whose price ties the linear start (a degenerate
+    /// choice) starts at most at this fraction of its phase amount. 0 = off, default 1e-6.
+    double OptimaColdTieSeed = 1e-6;
+    /// pa_OptimaFinishPolish: Optima solver: an answer from the finishing step gets one short Optima solve (at most
+    /// 100 steps) from that point; its result is kept if it converges. 0 = off, default 1.
+    long int OptimaFinishPolish = 1;
+    /// pa_NativeFinishTarget: GEMS3K IPM solver: a native call runs the Optima finish also when a pH or Eh target is
+    /// stored on the node; the native call does not use the target, so the finish runs without it. 0 = off, default 1.
+    long int NativeFinishTarget = 1;
+    /// pa_OptimaLSSkipHessian: Optima solver: a line-search trial point evaluates the error only, without the Hessian;
+    /// the accepted point is evaluated in full. Needs an Optima build with this option. 0 = off, default 1.
+    long int OptimaLSSkipHessian = 1;
+    /// pa_OptimaDryTrapFloor: Optima solver: a cold solve of a concentrated-brine system (Pitzer or UNIQUAC water) that
+    /// sits with almost no water while the bulk could form much more is stopped and solved again from its start with
+    /// the water kept at or above this fraction of the most water the bulk can form. The floor is then lowered as far
+    /// as the water model's valid molality allows, and removed for a last free solve. 0 = off, default 0.01.
+    double OptimaDryTrapFloor = 0.01;
+    /// pa_IpmBrineDryStart: GEMS3K IPM solver, brine water (Pitzer, EUNIQUAC or ELVIS) only: a start with less water
+    /// than this fraction of the most water the bulk can form gets its water raised to that fraction. 0 = off, default 0.01.
+    double IpmBrineDryStart = 0.01;
+    /// pa_HopLegCap: HOP/SHP without a pH or Eh target: the Optima part after a converged GEMS3K IPM result stops after
+    /// this many steps. Its point is kept if it passed the acceptance test with a lower G; else the GEMS3K IPM result is
+    /// reported as OK. 0 = off, default 1500.
+    long int HopLegCap = 1500;
+    /// pa_HopAcceptRepair: HOP/SHP: the Optima part that starts from a converged GEMS3K IPM result may correct a small
+    /// element-balance error before its acceptance test. 0 = off, default 1.
+    long int HopAcceptRepair = 1;
+    /// pa_HopNoProgTargets: HOP/SHP: the no-progress stop of the GEMS3K IPM part (pa_IpmNoProgress) also works with a
+    /// pH or Eh target. 0 = off, default 1.
+    long int HopNoProgTargets = 1;
+    /// pa_HopPHAgree: HOP/SHP: an Optima result with an extreme pH is kept when the GEMS3K IPM result has a pH within
+    /// this value. 0 = off, default 0.05.
+    double HopPHAgree = 0.05;
+    /// pa_OptimaPolishGiveUp: Optima finish polish: it stops after this many steps without halving its optimality error, and the finish answer is kept. 0 = off.
+    long int OptimaPolishGiveUp = 10;
+    /// pa_IpmWarmMbrOptima: GEMS3K IPM solver, warm start: when the mass balance refinement fails after a phase change, Optima continues from that state before a cold start is tried. 0 = off.
+    long int IpmWarmMbrOptima = 1;
+    /// pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error. 0 = off.
+    long int FixedAmountCheck = 1;
+    /// pa_NativeRescueCap: GEMS3K IPM solver: the first Optima attempt after a stop without progress gets this step limit (at least pa_NativeOptimaFinish). 0 = pa_NativeOptimaFinish.
+    long int NativeRescueCap = 2000;
+    /// pa_OptimaStallNetFloor: Optima: the smallest step limit of the last re-solve after a stall (pa_OptimaStallNetFactor sets the multiple of the stall step). Default 1000.
+    long int OptimaStallNetFloor = 1000;
+    /// pa_OptimaNetDefer: Optima part of an AIA/SIA call without an aqueous phase: the last re-solve after a stall runs only in a second try of the call, made when the call fails. 0 = off.
+    long int OptimaNetDefer = 1;
+    /// pa_OptimaStallReseed: Optima, cold start: when the first solve stalls, a nearly empty non-ideal solid solution that would lower G at another composition is put there and solved again at once. 0 = off.
+    long int OptimaStallReseed = 1;
+    /// pa_OptimaTwinProbe: Optima, cold start, no aqueous phase, two non-ideal solid solutions with the same end-members: the first solve stops at this step for the check of pa_OptimaStallReseed. 0 = off.
+    long int OptimaTwinProbe = 50;
+    /// pa_OptimaFinishSkip: Optima: after a converged solve with a free species at trace level, the finish is skipped when the reduced gradient of every such species is below this value. 0 = off.
+    double OptimaFinishSkip = 1e-6;
+    /// pa_SitWaterActivity: SIT aqueous model: 1 = the activity of water from the SIT osmotic coefficient (NEA TDB), 0 = ideal water (mole fraction).
+    long int SitWaterActivity = 1;
+    /// pa_DaviesWaterActivity: Davies aqueous model: 1 = the water term of the 0.3 I part is -0.3 A I^2 (Gibbs-Duhem), 0 = the term of versions before 5.4.
+    long int DaviesWaterActivity = 1;
+    /// pa_SitNeutralSelf: SIT aqueous model: 1 = a coefficient of a neutral species with itself counts as Pitzer's lambda(n,n), 0 = it is skipped.
+    long int SitNeutralSelf = 1;
+    /// pa_SitMolalScale: SIT aqueous model: 1 = the molal convention of the Pitzer model (no non-log term in the potentials), 0 = the asymmetric convention of the other aqueous models.
+    long int SitMolalScale = 1;
+    /// pa_SystemWaterMass: aqueous models: 1 = the molar mass of water of the system (the same value as the molalities), 0 = the constant GEMS3K_H2O_MOLAR_MASS.
+    long int SystemWaterMass = 1;
+    /// pa_OptimaTailTraceTpd: Optima solver, tail-stop answer: 1 = a mixed solid with a trace amount also gets the stability search, 0 = only a mixed solid with all members on their floor.
+    long int OptimaTailTraceTpd = 1;
+    /// pa_OptimaDryTrapStall: Optima solver, retry after the dry trap: 1 = a stage stopped by the stall check counts as failed, 0 = only its own result counts.
+    long int OptimaDryTrapStall = 1;
+    /// pa_OptimaWaterGuard: Optima solver, retry after the dry trap: weight of the water term -w ln n(H2O) in a solve from the last step before the water fell; 0 = off.
+    double OptimaWaterGuard = 1.;
+    /// pa_OptimaLowRankSolve: Optima solver, Newton step: 1 = the Hessian is split into its diagonal and a few columns, and a small system is solved (fast for large aqueous phases); 0 = the dense solve.
+    long int OptimaLowRankSolve = 1;
+    /// pa_OptimaWaterGuardEarly: Optima solver, brines: 1 = after one step cut the water more than 5-fold, the solve stops as soon as the water is 100-fold lower and the water guard runs at once; 0 = it waits for the dry-trap check.
+    long int OptimaWaterGuardEarly = 1;
+    /// pa_WarmFloorSeed: GEMS3K IPM solver, warm start: 1 = species that the last Optima answer set to 0 start from their floor amount; 0 = they start at 0; 2 = as 1, but a pure phase far from saturation (index -1 or lower) starts at 0.
+    long int WarmFloorSeed = 2;
+    /// pa_IpmTraceSolidWeight: GEMS3K IPM solver: a present pure solid that still tends to grow is weighted as if it held at least this fraction of the total amount, so a trace amount reaches saturation; 0 = off.
+    double IpmTraceSolidWeight = 1e-5;
+    /// pa_IpmWaterLost: GEMS3K IPM solver, phase check: an aqueous phase with less water than the minimum is put back if liquid water would form; 0 = off.
+    long int IpmWaterLost = 1;
+    /// pa_AqActivityPrimal: GEMS3K IPM solver: when the activities of dissolved species disagree with molality times activity coefficient, the activities and the pH are taken from the amounts; 0 = off.
+    long int AqActivityPrimal = 1;
+    /// pa_PsscLimitBounds: GEMS3K IPM solver, phase check: a species limit bounds the amount of its phase; a phase with a lower limit above 0 is put in with at least that amount; 0 = such phases are not inserted.
+    long int PsscLimitBounds = 1;
+    /// pa_IpmMolalEnergy: GEMS3K IPM solver: for an aqueous phase on the molality scale (Pitzer, SIT), the step-length search uses the Gibbs energy of that scale and the convergence test is 10 times tighter; 0 = the energy of the asymmetric scale.
+    long int IpmMolalEnergy = 1;
+    /// pa_OptimaIdealExact: Optima Hessian: an ideal solid solution or ideal gas mixture gets its exact column (ideal mixing) instead of finite differences; 0 = finite differences.
+    long int OptimaIdealExact = 1;
+    /// pa_OptimaSolutionSecant: Optima Hessian: an end-member near zero in a solution with exact derivatives gets its finite-difference column from that phase's model alone; 0 = a full activity call.
+    long int OptimaSolutionSecant = 1;
+    /// pa_IpmTraceSolidStop: GEMS3K IPM solver: the solve stops only when every present pure solid that still tends to grow has log10 SI below this value, whatever its amount (with the weight of pa_IpmTraceSolidWeight); 0 = amount-weighted test only.
+    double IpmTraceSolidStop = 1e-5;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
 };
+
+/// The largest species floor that pa_DHB can give in the Optima path. A loose mass-balance tolerance must not
+/// lift every species above the amount of a trace element.
+constexpr double kOptimaDcFloorFromDhbMax = 1e-10;
+
+/// The lowest species amount in the Optima path, in internal units: pa_OptimaDcFloor if set,
+/// else pa_DHB, but at most kOptimaDcFloorFromDhbMax.
+inline double optima_dc_floor( const BASE_PARAM* pa )
+{
+    if( !pa ) return 1e-300;
+    if( pa->OptimaDcFloor > 0. ) return pa->OptimaDcFloor;
+    return std::max( std::min( pa->DHB, kOptimaDcFloorFromDhbMax ), 1e-300 );
+}
 
 /// What the quick first try of a cold Optima call has seen so far (pa_OptimaFastFrozen, pa_OptimaFastDiverge,
 /// pa_OptimaFastRises, pa_OptimaFastCollapse);
@@ -609,6 +755,17 @@ extern thread_local OptimaQuickTryWatch g_optimaQuickTry;   // defined in node.c
 /// not computed yet". Deliberately absurd (+7.777777e6) so it cannot pass for a result.
 /// packDataBr() checks for it, so an answer that was never priced is reported.
 constexpr double kTotalGibbsEnergyUnset = 7777777.;
+
+/// pa_NativeFinishTarget: a native call runs the Optima finish also when a pH or Eh target is stored.
+inline bool native_finish_ignores_target( const BASE_PARAM* pa ) { return pa && pa->NativeFinishTarget > 0; }
+
+/// Optima stall window in steps: a warm call waits at least pa_OptimaStallWindowWarm; 0 or less keeps the guard off.
+inline long int optima_stall_window( const BASE_PARAM* pa, bool warm )
+{
+    const long int w = pa->OptimaStallWindow;
+    if( w <= 0 || !warm ) return w;
+    return std::max( w, pa->OptimaStallWindowWarm );
+}
 
 /// Resolves pa_OptimaDimReduce to the pass count the solver attempts: > 0 that count,
 /// otherwise off. The pre-solve runs on a cold Optima leg (pm.pNP == 0) and on a HOP leg.
@@ -1122,6 +1279,10 @@ typedef struct
 }
 MULTI;
 
+/// pa_OptimaTwinProbe resolved for one call: the step at which the first cold Optima solve stops for the check of
+/// pa_OptimaStallReseed, or 0. Used by the solver and by the trace's EFF line (ipm_optima_routes.cpp).
+long int optima_twinprobe_at( const MULTI& pm, const BASE_PARAM* pa, bool warmLeg, bool referenceMode );
+
 /// Indexation in a row of the pmp->SATX[][] array.
 /// [0] - max site density in mkmol/(g sorbent);
 /// [1] - species charge allocated to 0 plane;
@@ -1408,6 +1569,25 @@ public:
     double NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest );
     /// Per phase: 1 if another phase has the same end-members (a miscibility gap needs two copies).
     std::vector<char> PhaseHessianTwins() const;
+    /// Exact columns dF_r/dX_i of the chemical potentials inside the aqueous phase, from the
+    /// activity model's own derivatives, for the species i in cols (system indexes).
+    /// B[r*cols.size()+c] is the column for cols[c], rows r over the phase species [jb, je).
+    /// Returns false where this does not apply; the caller then uses finite differences.
+    bool AqueousExactColumns( const std::vector<long int>& cols, std::vector<double>& B, long int& jb, long int& je );
+    /// The finite-difference secant columns of solutes cols with steps h, from the activity model alone:
+    /// the same quantity as the finite-difference loop, without recomputing the other phases.
+    bool AqueousSecantColumns( const std::vector<long int>& cols, const std::vector<double>& h,
+                               std::vector<double>& B, long int& jb, long int& je );
+    /// True when the aqueous phase can give exact columns; sets its species range [jb, je)
+    bool AqueousExactColumnsApply( long int& jb, long int& je );
+    /// True if phase k uses the non-log term of the asymmetric convention; the Pitzer model, and SIT with pa_SitMolalScale, use the molal convention.
+    bool AqNonLogTerm( long int k ) const;
+    bool MolalEnergyOn() const;   ///< pa_IpmMolalEnergy acts: the aqueous phase is on the molality scale
+    /// True when solution phase k can give exact columns from its model; sets its species range [jb, je)
+    bool SolutionExactColumnsApply( long int k, long int& jb, long int& je );
+    /// Exact columns of F over the amounts of solution phase k (rows of the phase only)
+    bool SolutionExactColumns( long int k, const std::vector<long int>& cols, std::vector<double>& B,
+                               long int& jb, long int& je );
     /// pa_IpmTwinSplit: true when a warm GEMS3K IPM answer has two present copies of one solid solution at
     /// one composition (within 1e-3 in each mole fraction) and the tangent-plane search finds a composition of
     /// that phase lower than the answer by more than pa_IpmTwinSplit (RT per mole). Then the copies should
@@ -1432,14 +1612,14 @@ public:
     void InitalizeGEM_IPM_Data();
     virtual void DC_LoadThermodynamicData( TNode* aNa = nullptr );
 
-#ifdef USE_OPTIMA_SOLVER
-    // Optima solver entry points (USE_OPTIMA_SOLVER builds only).
+    // The data members below exist in every build, so the class layout does not depend on USE_OPTIMA_SOLVER:
+    // a program compiled without the macro reads the same layout as the library (inline GetPM(), Get_solver_G0()).
 
     /// Request dn/db sensitivity derivatives from the Optima solver. Off by default: each
     /// costs an extra solve of the factorised system per bulk-composition column.
     /// Problem::c are mapped to the bulk composition (bec = I), so Sensitivity::xc is dn/db.
     /// In plain words: also computes how the answer would change if the bulk composition
-    /// changed slightly.
+    /// changed slightly. Used only in USE_OPTIMA_SOLVER builds.
     bool optima_want_sensitivity = false;
 
     /// dn/db from the last solve when optima_want_sensitivity was set, row-major
@@ -1448,7 +1628,9 @@ public:
     std::vector<double> optima_dndb;
     long int optima_dndb_rows = 0, optima_dndb_cols = 0;
 
-#endif   // USE_OPTIMA_SOLVER
+    /// Optima solver: copies of a solid solution and how often each was handled (USE_OPTIMA_SOLVER builds only).
+    std::vector<char> phfTwin;
+    std::vector<long int> phfFired;
     /// One flag per phase: has PhaseSelect() already re-inserted this phase at its
     /// composition ceiling rather than at the fixed pa_DFYs during this solve? Sized pm.FI
     /// and cleared in GEM_IPM(). A phase gets one budget-sized insertion; if it is lost
@@ -1456,6 +1638,14 @@ public:
     /// declared outside the USE_OPTIMA_SOLVER block (closed and reopened here, which keeps
     /// the member's position in the class).
     std::vector<char> insBudgetTried;
+    /// pa_SatTest: phases that phase selection inserted in this GEM_IPM() call, and those it then removed again.
+    std::vector<char> pssInserted, pssUndone;
+    /// CopyDefinitionWarning() has run for the system now loaded.
+    bool copyDefChecked = false;
+    /// A newly loaded system has not had its copy-definition check yet.
+    void ClearCopyDefinitionCheck() { copyDefChecked = false; }
+    /// pa_OptimaCopySwap: the last rejected trial on this node (from, to) and how many calls have skipped it since.
+    long int copySwapRejFrom = -1, copySwapRejTo = -1, copySwapRejSkips = 0;
     // Control conditions (pH, Eh targets) exist only with Optima; without it the list stays empty.
     /// Read-only access to the registered control conditions. After a
     /// CalculateEquilibriumStateOptima() call each entry's titrantAmount, achievedValue and
@@ -1500,6 +1690,14 @@ public:
     /// from native's answer (at most pa_NativeOptimaFinish Optima iterations) and keeps the result only
     /// if it is better; otherwise native's answer is put back unchanged. Adds the iterations used.
     double NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIPM );
+    /// pa_OptimaCopySwap: after an AOP, SOP, HOP or SHP call, try the other copy of a solid solution once; keep the lower G.
+    double OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM );
+    /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
+    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM );
+    /// pa_OptimaStallReseed: after a stalled cold solve with amounts x and duals ye, picks the non-ideal solid solution to seed
+    /// and fills trial (the new start). Returns the phase index or -1; moveTo is the empty copy that takes its content (or -1).
+    long int OptimaStallReseedPick( const double* x, const double* ye, const double* xlo, const double* xhi,
+                                    std::vector<double>& trial, long int& moveTo, double& tpd, double& amount );
     /// After a native solve that stopped at its iteration limit (E06IPM): Optima solves from native's last state
     /// (then once from scratch), at most pa_NativeOptimaFinish iterations each. True if it found a clean answer.
     bool NativeOptimaRescue( long int& NumIterFIA, long int& NumIterIPM, double& seconds, bool broken = false );
@@ -1513,6 +1711,14 @@ public:
     /// CalculateEquilibriumStateOptima() call. `tolerance < 0` (the default) uses pa_p->GAS.
     /// In plain words: asks the Optima solver to reach a given redox potential.
     void SetControlCondition_Eh( double Eh_target, double tolerance = -1. );
+    /// Target: log10 of the O2 fugacity (bar) of the gas species O2 (the partial pressure for an ideal gas); titrant O2. Returns false without an O2 gas species.
+    bool SetControlCondition_logO2( double logO2_target, double tolerance = -1. );
+    /// pa_NoWaterLogO2: true for a system without an aqueous phase where O2 is a gas species, nothing fixes the redox level
+    /// and no other species can take or give electrons.
+    bool NoWaterRedoxFree();
+    bool NoWaterO2Possible() const;   ///< the automatic O2 target of NoWaterRedoxFree() can apply to this system at all
+    /// pa_NoWaterLogO2: a native call on such a system solved by the Optima path with the O2 target; false if not applied.
+    bool NoWaterNativeHandOff( long int& NumIterFIA, long int& NumIterIPM, double& seconds );
     /// Removes every registered control condition.
     void ClearControlConditions();
 
@@ -1546,18 +1752,13 @@ public:
     /// -2 for H2, +4 for O2). NaN when an element of j has no chosen valence.
     double RedoxShift( const RedoxFreeCheck& rf, long int j ) const;
     /// Checks whether nothing in the bulk fixes the redox level (pa_OptimaRedoxFree).
-    RedoxFreeCheck CheckRedoxFree() const;
+    RedoxFreeCheck CheckRedoxFree( bool noWater = false ) const;
 
     /// Per-run record of the curvature floor (twin flags, times it fired); see ipm_optima.cpp.
     void PhaseHessianBegin();
     void PhaseHessianEnd();
     /// Warns about copies of a solid solution that ended with the same composition (final answer only).
     void WarnCollapsedTwins();
-    /// pa_OptimaTwinLabel: swaps the amounts of two present, identical copies of one solid solution when the
-    /// other copy's major end-members (class M) fit the composition better. G does not change. Returns the swaps.
-    long int OptimaTwinLabel();
-    std::vector<char> phfTwin;
-    std::vector<long int> phfFired;
 
     bool DetectSolventCollapseAndReseed( const double* x, double upperBound, double& waterSeedOut );
 
@@ -1645,6 +1846,10 @@ public:
     long int CheckMassBalanceResiduals(double *Y );
     double ConvertGj_toUniformStandardState( double g0, long int j, long int k );
     double PhaseSpecificGamma( long int j, long int jb, long int je, long int k, long int DirFlag = 0L ); // Added 26.06.08
+    /// Asymmetry terms of a phase used by PhaseSpecificGamma(): solute, solvent and sorbent.
+    struct PhaseGammaTerms { double nl, nlw, nls; };
+    PhaseGammaTerms PhaseGammaTermsOf( long int k ) const;
+    double PhaseSpecificGamma( long int j, long int k, long int DirFlag, const PhaseGammaTerms& t );
 
     double HelmholtzEnergy( double x );
     double InternalEnergy( double TC, double P );
@@ -1817,6 +2022,7 @@ protected:
                                          double logXw,  char DCCW );
     double GX( double LM  );
     double GXofX();
+    double GXofXLastScale();   ///< GXofX() on the energy scale of the last GX() step
     template<bool Trial> double GibbsSumOfX();   ///< shared phase/species walk of GXofX() and TotalGibbsEnergy()
     void ConvertDCC();
     long int  getXvolume();
@@ -1970,6 +2176,7 @@ protected:
     long int MakeAndSolveSystemOfLinearEquations( long int N, bool initAppr );
     double DikinsCriterion(  long int N, bool initAppr );
     double StepSizeEstimate( bool initAppr );
+    void BrineDryStart( double frac );
     void Restore_Y_YF_Vectors();
     double RescaleToSize( bool standard_size ); // replaced calcSfactor() 30.08.2009 DK
     long int SpeciationCleanup( double AmountThreshold, double ChemPotDiffCutoff ); // added 25.03.10 DK
@@ -2012,8 +2219,8 @@ public:
 
     /// True when ordinary IC i (not a charge row) is numerically trace on the Optima path:
     /// one floor amount does not fit inside its own mass-balance tolerance,
-    /// B_i*pa_DHB < floor, the floor being pa_OptimaDcFloor if set, else pa_DHB, in internal
-    /// units. With pa_DG > 1e-5 this is B_i/sum(B) < 1/pa_DG; otherwise B_i < 1 mol.
+    /// B_i*pa_DHB < floor, the floor being optima_dc_floor(), in internal
+    /// units. With pa_DG > 1e-5 and pa_DHB up to 1e-10 this is B_i/sum(B) < 1/pa_DG; otherwise B_i < 1 mol.
     /// GEM_trace_regimes() keeps its own chemical rule and does not use this.
     /// In plain words: tells whether an element is so dilute that the Optima solver treats
     /// its balance as approximate.
@@ -2032,6 +2239,13 @@ public:
     /// Rebuilds what follows from the amounts pm.Y: pm.X, the phase totals, activities, concentrations and pm.FX.
     /// Used when an answer is put back into MULTI from a node (TNode::SyncMultiWithDataBr()).
     void RefreshFromAmounts();
+    /// pa_OptimaTwinLabel: swaps the amounts of two present, identical copies of one solid solution when the
+    /// other copy's major end-members (class M) fit the composition better. G does not change. Returns the swaps.
+    long int OptimaTwinLabel( bool nativeCall = false );
+    /// Warns once per loaded system about two solid solutions that are copies of one another (same end-member formulas and
+    /// standard energies): keep both only to model a miscibility gap. Changes nothing.
+    /// g0: the standard energies to compare; nullptr uses the solver's own values. A call with g0 always checks.
+    void CopyDefinitionWarning( const double* g0 = nullptr );
     /// True when the last Optima answer marked phase k (MULTI index) as absent at its lower bound.
     bool PhaseFloorParked( long int k ) const
     { return k >= 0 && (size_t)k < phase_floor_parked.size() && phase_floor_parked[(size_t)k]; }
@@ -2072,6 +2286,10 @@ void native_trace_quiet( bool on );
 /// Per-iteration IPM descent record, written when GEMS3K_IPM_PROBE=<path> is set;
 /// nullptr otherwise.
 FILE* ipm_probe_file();
+/// Warm floor-seed record, written when GEMS3K_FLOORSEED_PROBE=<path> is set; nullptr otherwise.
+FILE* floorseed_probe_file();
+/// Species the current warm start found with a floor seed (filled only while the probe file is open).
+extern thread_local std::vector<long int> g_floorSeedProbe;
 
 /// Writes the full run configuration - requested mode, T, P, bulk composition with IC
 /// names, and every BASE_PARAM field in force - into the trace file, once per
@@ -2090,12 +2308,23 @@ struct SolverWork
 };
 extern thread_local SolverWork g_solverWork;   // defined in ipm_main.cpp
 
+/// While one exists, the concentration pass computes only the values that the solution models use.
+/// The values used only in the results (VL, Y_w, IC_m, IC_lm, IC_wm) are computed by the calls after the solve.
+extern thread_local bool g_concLean;   // defined in ipm_chemical2.cpp
+struct ConcLeanScope {
+    bool prev;
+    ConcLeanScope() : prev( g_concLean ) { g_concLean = true; }
+    ~ConcLeanScope() { g_concLean = prev; }
+};
+
 /// Writes one DECIDE record: a choice the solver made during the call (as opposed to
 /// what it was configured with, SET/EFF, or what it returned, KEY). Format
 /// `DECIDE <what> <key>=<value> ...`, no timestamps, so traces of identical runs are
 /// identical. Zero cost when GEMS3K_NATIVE_TRACE_FILE is unset.
 /// In plain words: notes in the trace which optional mechanisms actually fired.
 void native_trace_decide( const char* fmt, ... );
+/// Separator-safe form of a species or phase name for a trace payload (defined in ipm_main.cpp).
+std::string trace_safe_name( std::string s );
 /// True the first time a note is asked for in this thread for this system (first 20 characters of
 /// the system key) and this key; later calls give false, so the caller logs it at debug level.
 /// In plain words: lets a note about a system appear once, not at every step of a process.
@@ -2181,7 +2410,8 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaDryOut, f_pa_OptimaTailStop, f_pa_OptimaTailStopWarm, f_pa_OptimaTailDryOnly, f_pa_OptimaWaterKeep,
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
-    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond
+    f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian, f_pa_OptimaDryTrapFloor, f_pa_IpmBrineDryStart,
+    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly, f_pa_WarmFloorSeed, f_pa_IpmTraceSolidWeight, f_pa_IpmWaterLost, f_pa_AqActivityPrimal, f_pa_PsscLimitBounds, f_pa_IpmMolalEnergy, f_pa_OptimaIdealExact, f_pa_OptimaSolutionSecant, f_pa_IpmTraceSolidStop
 
 } MULTI_DYNAMIC_FIELDS;
 

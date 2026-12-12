@@ -430,7 +430,8 @@ double TMultiBase::DC_PrimalChemicalPotentialUpdate( long int j, long int k )
         if( jc >= pm.L1[k] )
             jc = -1;
     }
-    if( k < pm.FIs && pm.XFA[k] > 1e-12)
+    // Mk is used only by the sorption species, which need Lads and FIat.
+    if( k < pm.FIs && pm.XFA[k] > 1e-12 && pm.Lads && pm.FIat )
     {
            if( jc < 0 ) // phase (carrier) molar mass g/mkmol
               Mk = pm.FWGT[k]/pm.XFA[k]*1e-6;
@@ -700,7 +701,7 @@ TMultiBase::PrimalChemicalPotentials( double F[], double Y[], double YF[], doubl
         {
             pm.logXw = log(pm.YFk);
 
-            if( k>=pm.FIs || pm.sMod[k][SPHAS_TYP] != SM_AQPITZ)
+            if( AqNonLogTerm( k ) )
             {
                NonLogTerm = 1.- pm.YFk / Yf;
             }
@@ -774,10 +775,28 @@ double TMultiBase::DC_GibbsEnergyContribution(
 ///  just copies vector Y[] into X[].
 ///  \return of G(X) in moles.
 //
+// pa_IpmMolalEnergy: the water term per mole of water in the energy of the molality scale, from the start point of the step
+static thread_local bool s_molalOn = false;
+static thread_local bool s_molalLast = false;   // the scale of the last GX() step
+static thread_local double s_molalW = 0.;
+
 double TMultiBase::GX( double LM  )
 {
     g_solverWork.gx++;
     long int i;
+    // pa_IpmMolalEnergy: on the molality scale, the slope of the energy along the step must equal the chemical potentials
+    // that give the step. The solute terms use ln(n/n_w) - 1; the water term is linear, from the start point of the step.
+    s_molalOn = false;
+    if( MolalEnergyOn() )
+    {
+        double yw = 0., ya = 0.;
+        for( i = 0; i < pm.L1[0]; i++ )
+        {   ya += pm.Y[i];
+            if( pm.DCCW[i] == DC_ASYM_CARRIER ) yw += pm.Y[i]; }
+        if( yw >= pm.XwMinM && ya > yw )
+        {   s_molalOn = true;
+            s_molalW = log( yw / ya ) + ( ya - yw ) / yw; }
+    }
 //    double const1= pm.lowPosNum*10.,
 //           const2 = pm.lowPosNum*1000.;
 
@@ -797,7 +816,19 @@ double TMultiBase::GX( double LM  )
         }
     // calculate new total quantities of phases
     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-    return GXofX();
+    const double FX = GXofX();
+    s_molalLast = s_molalOn;
+    s_molalOn = false;
+    return FX;
+}
+
+/// The energy of the amounts pm.X on the same scale as the last GX() step (with its molality-scale water term, if any).
+double TMultiBase::GXofXLastScale()
+{
+    s_molalOn = s_molalLast;
+    const double FX = GXofX();
+    s_molalOn = false;
+    return FX;
 }
 
 /// G(X) of the amounts pm.X with the phase totals pm.XF and pm.XFA, using the solver's rules for which phases and species
@@ -848,10 +879,15 @@ double TMultiBase::GibbsSumOfX()
             {
             case DC_ASYM_SPECIES:
                 Gi = x * ( Gj + log(x) - logXw );
+                if( Trial && s_molalOn && k == 0 )
+                    Gi -= x;   // pa_IpmMolalEnergy
                 break;
             case DC_ASYM_CARRIER:
             case DC_SYMMETRIC:
-                Gi = x * ( Gj + log(x) - logYFk );
+                if( Trial && s_molalOn && k == 0 && pm.DCCW[j] == DC_ASYM_CARRIER )
+                    Gi = x * ( Gj + s_molalW );   // pa_IpmMolalEnergy
+                else
+                    Gi = x * ( Gj + log(x) - logYFk );
                 break;
             case DC_SINGLE:
                 Gi = Gj * x;
@@ -1141,7 +1177,7 @@ void TMultiBase::KarpovsPhaseStabilityCriteria()
          if( pm.YFk > 1e-33 )   // amount of phase or carrier cannot be less than 1e-33 mol!
             {
                pm.logXw = log(pm.YFk);
-               if( k>=pm.FIs || pm.sMod[k][SPHAS_TYP] != SM_AQPITZ)
+               if( AqNonLogTerm( k ) )
                {
                    NonLogTerm = 1.- pm.YFk / YF;
                }
@@ -1381,9 +1417,12 @@ double TMultiBase::PhaseInsertionCeiling( long int j )
 long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &kur, long int CleanupStatus )
 {
     double logSI, PhaseAmount = 0., AmThExp, AmountThreshold = 0.;
+    bool satLow = false;
     double YFcleaned, Yj, YjDiff, YjCleaned=0., MjuPrimal, MjuDual, MjuDiff;
     double CutoffDistortionMBR = 0.1 * pm.DHBM;
     bool KinConstrDC, KinConstrPh;
+    bool aqLost = false;   // pa_IpmWaterLost: the aqueous phase lost its water
+    bool limForced = false;
     bool MassBalanceViolation = false;
     bool NeedToImproveMassBalance = false;
     long int L1k, L1kZeroDCs, k, j, jb = 0, status,
@@ -1481,6 +1520,32 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                KinConstrPh = true;
           } //  j
  //      }
+       // pa_PsscLimitBounds: a limit bounds the amount; it does not hold the phase out of the phase check. Not held out:
+       // a phase whose every species can be above zero (upper limit above 0). A lower limit above 0 makes the phase present:
+       // an absent one is inserted with at least that amount.
+       limForced = false;   // an absent phase with a lower limit: insert it whatever its index
+       {
+           if( pa_p->PsscLimitBounds > 0 && KinConstrPh && pm.PHC[k] != PH_SORPTION && pm.PHC[k] != PH_POLYEL )
+           {
+               bool canForm = true; double dllSum = 0.;
+               for( long int jj = jb; jj < jb + L1k; jj++ )
+               {
+                   if( !( pm.DUL[jj] > pm.DLL[jj] ) && !( pm.DLL[jj] > 0. ) ) canForm = false;   // held at zero
+                   if( pm.DLL[jj] > 0. ) dllSum += pm.DLL[jj];
+               }
+               if( canForm )
+               {
+                   KinConstrPh = false;
+                   limForced = dllSum > 0. && pm.XF[k] < pm.DSM;
+                   if( pm.XF[k] < pm.DSM && ( limForced || pm.Falp[k] >= pa_p->DF ) )
+                   {
+                       native_trace_decide( "psscbounds phase=%s forced=%d logSI=%.3e", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(),
+                                            limForced ? 1 : 0, pm.Falp[k] );
+                       ipm_logger->debug( "Phase check: {} has limits; it is inserted within them", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) );
+                   }
+               }
+           }
+       }
        if( pm.PHC[k] == PH_SORPTION || pm.PHC[k] == PH_POLYEL
                || KinConstrPh == true )
        {
@@ -1490,6 +1555,27 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
 
        PhaseAmount = pm.XF[k];
        logSI = pm.Falp[k];
+       // pa_IpmWaterLost: the aqueous phase with less water than the solver's own minimum is lost if
+       // liquid water would form: allowed (upper limit above 0) and mu(H2O) from the dual above its G0 by more than pa_GAS.
+       // Its own index cannot tell: a cold start writes -1 for an empty mixture, and a trace amount gives a rough value.
+       {
+           const long int w = pm.LO;
+           aqLost = false;
+           if( pa_p->IpmWaterLost > 0 && pm.PHC[k] == PH_AQUEL && pm.XFA && k < pm.FIs && pm.XFA[k] < pm.XwMinM
+               && w >= jb && w < jb + L1k && pm.DUL[w] > 0. )
+           {
+               double mu = 0.;
+               for( long int i = 0; i < pm.N; i++ ) mu += pm.U[i] * pm.A[i + w*pm.N];
+               const double excess = mu - ( pm.G0[w] + ( pm.fDQF ? pm.fDQF[w] : 0. ) );
+               aqLost = excess > pa_p->GAS;
+               native_trace_decide( "waterlost water=%.3e min=%.3e excess=%.3e logSI=%.3e lost=%d", pm.XFA[k], pm.XwMinM,
+                                    excess, logSI, aqLost ? 1 : 0 );
+               if( aqLost )
+                   ipm_logger->debug( "Phase check: the aqueous phase lost its water, but liquid water would form; it is put back" );
+               if( aqLost && logSI < pa_p->DF ) logSI = pa_p->DF;   // enter the insertion case below
+           }
+       }
+       if( limForced && logSI < pa_p->DF ) logSI = pa_p->DF;   // pa_PsscLimitBounds: forced by its lower limit, never zeroed
        if( logSI > -pa_p->DFM && logSI < pa_p->DF && PhaseAmount < pm.DSM )
        {  // Phase is stable and present in zero or less than DS amount - zeroing off
           bool RemFlagDC = false;
@@ -1508,7 +1594,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
        }
        if( logSI >= pa_p->DF )  // 2 - INSERTION CASE
        {  // this phase is stable or over-stable
-           if( PhaseAmount < pm.DSM ) // pm.DFYsM );
+           if( PhaseAmount < pm.DSM || aqLost ) // pm.DFYsM );
            {  // phase appears to be lost - insertion of all components of the phase.
               // Feasibility check first: pm.DFYsM (= pa_DFYs) is a fixed amount, so for a
               // phase whose limiting IC the system barely contains, the insertion would
@@ -1537,41 +1623,52 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                // get the insertion amount on the first member
                if( L1k == 1 || !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID ) )
                   pm.Y[jb] = insAmt; // pa_DFYs for a major phase, the composition ceiling for a trace one
+               // pa_PsscLimitBounds: every species of the inserted phase within its limits
+               if( pa_p->PsscLimitBounds > 0 )
+                  for( long int jj = jb; jj < jb + L1k; jj++ )
+                  {   if( pm.DUL[jj] < 1e6 && pm.Y[jj] > 0.5 * pm.DUL[jj] ) pm.Y[jj] = 0.5 * pm.DUL[jj];
+                      if( pm.DLL[jj] > 0. && pm.Y[jj] < pm.DLL[jj] ) pm.Y[jj] = pm.DLL[jj]; }
                DCinserted += L1k;
                PHinserted++;
                kfr = k;
                MassBalanceViolation = true;
                trAction = budgetSized ? "INSERT_BUDGET" : "INSERT";
+               if( (size_t)k < pssInserted.size() ) pssInserted[(size_t)k] = 1;
            } // otherwise (if present), the phase is cleaned up
            else trAction = "STABLE_PRESENT";
            goto NextPhase;
        }
-       if( logSI <= -pa_p->DFM )  // 3 - ELIMINATION CASE
+       // pa_SatTest: a solid that phase selection inserted in this call at an intermediate state, and that the final
+       // state does not need (logSI below -SatTest), is removed again - once, so that it cannot cycle. Not on the last pass,
+       // which has no pass left to settle the removal.
+       satLow = pm.K2 < 6 && pa_p->SatTest > 0. && ( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS ) && PhaseAmount >= pm.DcMinM
+                && logSI <= -pa_p->SatTest && logSI > -pa_p->DFM && (size_t)k < pssInserted.size()
+                && pssInserted[(size_t)k] && !pssUndone[(size_t)k];
+       if( satLow ) pssUndone[(size_t)k] = 1;
+       if( satLow )
+           native_trace_decide( "sattest remove phase=%s logSI=%.3e amount=%.6e", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(),
+                                logSI, PhaseAmount );
+       if( logSI <= -pa_p->DFM || satLow )  // 3 - ELIMINATION CASE
        {
 //         bool Incomplete = false;
           if( PhaseAmount >= pm.DcMinM )
           {  // this phase is present - checking elimination if unstable
              kur = k;
-             if( PhaseAmount <= AmountThreshold )
-             {   // can be zeroed off
-                for(j=jb; j<jb+L1k; j++)
-                {
-                    if( pm.Y[j] >= pm.DcMinM )
-                        DCremoved++;
-                    pm.Y[j] = 0.;
-                }
-             }
-             else { // Phase amount too high - elimination may break the mass balance
+             // a species is reduced only down to its lower limit; a phase with a lower limit above zero stays at its limits
+             bool limHeld = false;
+             if( PhaseAmount > AmountThreshold )   // Phase amount too high - elimination may break the mass balance
                 MassBalanceViolation = true;
-                for(j=jb; j<jb+L1k; j++)
-                {
-                    if( pm.Y[j] >= pm.DcMinM )
-                        DCremoved++;
-                    pm.Y[j] = 0.;
-                }
+             for(j=jb; j<jb+L1k; j++)
+             {
+                const double floorJ = pm.DLL[j] > 0. ? pm.DLL[j] : 0.;
+                if( floorJ > 0. ) limHeld = true;
+                if( pm.Y[j] >= pm.DcMinM && floorJ == 0. )
+                    DCremoved++;
+                pm.Y[j] = floorJ;
              }
-             PHremoved++;
-             trAction = ( PhaseAmount <= AmountThreshold ) ? "ELIMINATE" : "ELIMINATE_MBVIOL";
+             if( !limHeld )
+                PHremoved++;
+             trAction = limHeld ? "REDUCE_TO_LIMITS" : ( ( PhaseAmount <= AmountThreshold ) ? "ELIMINATE" : "ELIMINATE_MBVIOL" );
           }
           else trAction = "UNSTABLE_ABSENT";
           goto NextPhase;

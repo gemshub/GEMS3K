@@ -56,6 +56,7 @@
                       $$GEMS3K_CPP/ipm_chemical3.cpp \
                       $$GEMS3K_CPP/ipm_chemical4.cpp \
                       $$GEMS3K_CPP/ipm_main.cpp \
+                      $$GEMS3K_CPP/ipm_system_checks.cpp \
                       $$GEMS3K_CPP/ipm_simplex.cpp \
                       $$GEMS3K_CPP/node.cpp \
                       $$GEMS3K_CPP/node2.cpp \

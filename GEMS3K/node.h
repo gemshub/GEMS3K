@@ -711,6 +711,10 @@ public:
     TActivity* pActiv() const  /// Get pointer to TActivity class instance
     { return atp.get(); }
 
+    /// The solver settings of this node. The activity models use them as the solver does.
+    const BASE_PARAM* solverSettings() const
+    { return multi_ptr()->base_param(); }
+
     const MULTI& otherPMM() const
     { 
         if (!pmm) {
@@ -1479,6 +1483,7 @@ protected:
     void WarnIfSystemTooLarge();
     /// Message that names each element with an amount below pa_DB (zero or negative included), or empty.
     std::string BulkAmountError() const;
+    std::string FixedAmountError() const;
     /// Build the failure report of a call, log it within the report limit, and write a dump within the dump limit.
     void ReportFailure( long int requested, long int st );
     /// Write the inputs of the failed call and its report into the dump directory; returns the file list path.
@@ -1577,6 +1582,8 @@ protected:
     /// Test to reload thermodynamic data from grid
     void CheckMtparam();
     virtual void init_into_gems3k();
+    /// Warns when two solid solutions of the loaded system are copies of one another.
+    void warn_copy_definitions_at_load();
     /// Warns about single-species phases whose species is coded as a dissolved species.
     void WarnSolidsCodedAqueous();
 

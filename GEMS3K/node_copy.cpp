@@ -171,6 +171,8 @@ long int  TNode::GEM_init( const char* ipmfiles_lst_name )
 
         // Creating and initializing the TActivity class instance for this TNode instance
         init_into_gems3k();
+        // Two solid solutions that are copies of one another: warn when the system is loaded
+        warn_copy_definitions_at_load();
         node_logger->debug("Initialization of system {}", char_array_to_string(pmm->stkey,EQ_RKLEN));
         return 0;
     }
@@ -195,6 +197,24 @@ long int  TNode::GEM_init( const char* ipmfiles_lst_name )
         ipmlog_file->error("GEM_init error: {}",ipmlog_error);
     }
     return 1;
+}
+
+// Compares the solid solutions with the standard energies of the loaded data at the node temperature and pressure.
+void TNode::warn_copy_definitions_at_load()
+{
+    if( pmm ) multi_ptr()->ClearCopyDefinitionCheck();   // the flag belongs to the system now loaded
+    try
+    {
+        if( !CSD || !pmm || !CNode || CSD->nDC != pmm->L ) return;
+        std::vector<double> g0( (size_t)pmm->L );
+        for( long int j = 0; j < pmm->L; j++ )
+        {
+            g0[(size_t)j] = DC_G0( j, CNode->P, CNode->TK, false );
+            if( g0[(size_t)j] == 7777777. ) return;   // outside the exported grid: the check after the first solve runs instead
+        }
+        multi_ptr()->CopyDefinitionWarning( g0.data() );
+    }
+    catch( ... ) {}   // a check only: the load goes on
 }
 
 void TNode::init_into_gems3k()
@@ -294,6 +314,8 @@ long int  TNode::GEM_init( std::string dch_json, std::string ipm_json,
 
         // Creating and initializing the TActivity class instance for this TNode instance
         init_into_gems3k();
+        // Two solid solutions that are copies of one another: warn when the system is loaded
+        warn_copy_definitions_at_load();
         node_logger->debug("Initialization of system {}", char_array_to_string(pmm->stkey,EQ_RKLEN));
 
         return 0;

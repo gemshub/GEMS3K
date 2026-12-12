@@ -80,6 +80,12 @@ struct TFatalError:
 /// Writes an error text to the log at error level, as Error() does, without throwing.
 void LogError ( const std::string& title, const std::string& message );
 void ErrorIf ( bool error, const std::string& title, const std::string& message );
+/// The same for text literals: the strings are made only when the error happens.
+inline void ErrorIf ( bool error, const char* title, const char* message )
+{
+    if( error )
+        Error( title, message );
+}
 /// Above 0 while the caller handles the error itself: Error() then logs at debug instead of error.
 extern thread_local int g_errorsHandledByCaller;
 /// Set from another thread (a GUI Cancel button) to stop a running calculation at its next check.

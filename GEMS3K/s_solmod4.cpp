@@ -154,7 +154,7 @@ long int THelgeson::MixMod()
 	double sqI, Z2, lgGam, lnGam, Nw, Lgam, lnxw, xw, Lam, sig,
             Phi, Phit, /*zc, za, psi,*/ lnaw, lg_to_ln;
     //zc = 1.; za = 1.;  psi = 1.;
-    lg_to_ln = 2.302585093;
+    lg_to_ln = GEMS3K_LN10;
 
 	// get index of water (assumes water is last species in phase)
 	w = NComp - 1;
@@ -163,8 +163,8 @@ long int THelgeson::MixMod()
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -212,15 +212,15 @@ long int THelgeson::MixMod()
 					// Phi corrected using eq. (190) from Helgeson et al. (1981)
 					Lam = 1. + (ao*B) * sqI;
 					sig = 3./(pow(ao,3.)*pow(B,3.)*pow(IS,(3./2.))) * (Lam-1./Lam-2*log(Lam));
-					// Phi = -2.3025851*(A*sqI*SigTerm/3. + Lgam/(0.0180153*2.*IS) - bgam*IS/2.);
-					// Phi = - log(10.) * (molZ/molT) * ( (zc*za*A*sqI*SigTerm)/3. + (Lgam*psi)/(0.0180153*2.*IS) - bgam*IS/2. );
+					// Phi = -GEMS3K_LN10*(A*sqI*SigTerm/3. + Lgam/((MwH2O/1000.)*2.*IS) - bgam*IS/2.);
+					// Phi = - GEMS3K_LN10 * (molZ/molT) * ( (zc*za*A*sqI*SigTerm)/3. + (Lgam*psi)/((MwH2O/1000.)*2.*IS) - bgam*IS/2. );
 
 					for (k=0; k<(NComp-1); k++)
 					{
                         if ( approximatelyZero(z[k]) && (flagNeut == 0) )
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) );
 						else
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) - bgam*IS/2. );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) - bgam*IS/2. );
 					}
 
 					Phi = Phit/molT;
@@ -248,7 +248,7 @@ long int THelgeson::ExcessProp( double *Zex )
 			dU1dT, dU2dT, dU3dT, dV1dT, dV2dT, dV3dT, d2U1dT2, d2U2dT2, d2U3dT2,
 			d2V1dT2, d2V2dT2, d2V3dT2, dU1dP, dU2dP, dU3dP, dV1dP, dV2dP, dV3dP,
             L, dLdT, d2LdT2, dLdP, /*Z,*/ dZdT, d2ZdT2, dZdP;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 	g = 0.; dgt = 0.; d2gt = 0.; dgp = 0.;
 
 	// get index of water (assumes water is last species in phase)
@@ -258,8 +258,8 @@ long int THelgeson::ExcessProp( double *Zex )
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -384,18 +384,18 @@ long int THelgeson::ExcessProp( double *Zex )
 					{
                         if ( approximatelyZero(z[k]) && (flagNeut == 0) )
 						{
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) );
-							dPhitdT  += - log(10.) * m[k] * ( pow(z[k],2.)*dZdT );
-							d2PhitdT2 += - log(10.) * m[k] * ( pow(z[k],2.)*d2ZdT2 );
-							dPhitdP += - log(10.) * m[k] * ( pow(z[k],2.)*dZdP );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) );
+							dPhitdT  += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdT );
+							d2PhitdT2 += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*d2ZdT2 );
+							dPhitdP += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdP );
 						}
 
 						else
 						{
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) - bgam*IS/2. );
-							dPhitdT  += - log(10.) * m[k] * ( pow(z[k],2.)*dZdT - dbgdT*IS/2. );
-							d2PhitdT2 += - log(10.) * m[k] * ( pow(z[k],2.)*d2ZdT2 - d2bgdT2*IS/2. );
-							dPhitdP += - log(10.) * m[k] * ( pow(z[k],2.)*dZdP - dbgdP*IS/2. );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) - bgam*IS/2. );
+							dPhitdT  += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdT - dbgdT*IS/2. );
+							d2PhitdT2 += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*d2ZdT2 - d2bgdT2*IS/2. );
+							dPhitdP += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdP - dbgdP*IS/2. );
 						}
 					}
 
@@ -482,6 +482,66 @@ long int THelgeson::IdealProp( double *Zid )
 	Zid[5] = Aid;
 	Zid[6] = Uid;
 	return 0;
+}
+
+
+/// The same equations as MixMod(), written on the molalities only: x(H2O) = 1 / (1 + Mw * sum m).
+template<class R> void THelgeson::lnGammaFromMolalitiesT( const R* mm, R* out ) const
+{
+    const long int w = NComp - 1;
+    const double lg_to_ln = GEMS3K_LN10;
+    const double Nw = 1000./MwH2O;
+    R is( 0. ), mt( 0. );
+    for( long int j = 0; j < w; j++ )
+    {
+        is += 0.5 * z[j] * z[j] * mm[j];
+        mt += mm[j];
+    }
+    const R xw = 1. / ( 1. + (MwH2O/1000.) * mt );
+    R Lgam = log( xw ) / lg_to_ln;
+    if( Lgam < -0.7 )
+        Lgam = R( -0.7 );   // the truncation of MixMod(): no slope
+    const R sqI = sqrt( is );
+    for( long int j = 0; j < w; j++ )
+    {
+        R lgGam( 0. );
+        if( noZero( z[j] ) )
+            lgGam = ( - A * z[j] * z[j] * sqI ) / ( 1. + B * ao * sqI ) + bgam * is;
+        else if( flagNeut == 1 )
+            lgGam = bgam * is;
+        out[j] = ( lgGam + Lgam ) * lg_to_ln;
+    }
+    // the solvent entry is ln a(H2O)
+    if( flagH2O == 1 )
+    {
+        const R Lam = 1. + ( ao * B ) * sqI;
+        const R sig = 3. / ( pow( ao, 3. ) * pow( B, 3. ) * pow( is, 1.5 ) ) * ( Lam - 1. / Lam - 2. * log( Lam ) );
+        R Phit( 0. );
+        for( long int k = 0; k < w; k++ )
+        {
+            R t = ( z[k] * z[k] * A * sqI * sig ) / 3. + Lgam / ( (MwH2O/1000.) * mt );
+            if( !( approximatelyZero( z[k] ) && flagNeut == 0 ) )
+                t -= bgam * is / 2.;
+            Phit -= GEMS3K_LN10 * mm[k] * t;
+        }
+        out[w] = - Phit / Nw;
+    }
+    else
+        out[w] = log( xw );
+}
+
+long int THelgeson::MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir,
+                                                    std::vector<double>& Out )
+{
+    return gems3k::molality_directional_derivatives( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                                     m, NComp, D, nDir, Out );
+}
+
+long int THelgeson::MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                     std::vector<double>& Out )
+{
+    return gems3k::molality_secants( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                     m, NComp, D, h, nDir, Out );
 }
 
 
@@ -587,12 +647,12 @@ long int THelgeson::BgammaTP()
 				+ a5*( omgpt*Tk*xborn + 2.*Tk*yborn*domdt - Tk*(1./eps-1.)*d2omdt2 );
 	nbv = a1 + a2/(2600.+Pbar) + a3/(Tk-228.) + a4/((2600.+Pbar)*(Tk-228.))
 				+ a5*(-omgpt*qborn + (1./eps-1.)*domdp);
-	// b_gamma = nbg/(2.*log(10.)*1.98721*Tk);
+	// b_gamma = nbg/(2.*GEMS3K_LN10*1.98721*Tk);
 	// bgam = b_gamma;
-	bgam = nbg/(2.*log(10.)*(1.98721)*Tk)*2./ni;
-	dbgdT = - nbh/(2.*log(10.)*(1.98721)*pow(Tk,2.))*2./ni;
-	d2bgdT2 = - nbj/( 2.*log(10.)*(1.98721)*pow(Tk,2.))*2./ni - 2./Tk*dbgdT;
-	dbgdP = nbv/(2.*log(10.)*(1.98721)*Tk)*2./ni;
+	bgam = nbg/(2.*GEMS3K_LN10*(1.98721)*Tk)*2./ni;
+	dbgdT = - nbh/(2.*GEMS3K_LN10*(1.98721)*pow(Tk,2.))*2./ni;
+	d2bgdT2 = - nbj/( 2.*GEMS3K_LN10*(1.98721)*pow(Tk,2.))*2./ni - 2./Tk*dbgdT;
+	dbgdP = nbv/(2.*GEMS3K_LN10*(1.98721)*Tk)*2./ni;
 
 	return 0;
 }
@@ -829,7 +889,7 @@ long int TDavies::MixMod()
 	long int j, k, w;
 	double sqI, Z2, lgGam, lnGam, Nw, Lgam, lnxw, xw, lgaw, lnaw,
 				sig, zt, zz, lg_to_ln;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 
 	// get index of water (assumes water is last species in phase)
 	w = NComp - 1;
@@ -838,8 +898,8 @@ long int TDavies::MixMod()
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -896,10 +956,13 @@ long int TDavies::MixMod()
 					}
 
 					zz = zt/molT;
-					lgaw = (1./Nw) * ( - molT/log(10.) + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
-					// lgaw = (1./Nw) * ( - molT/log(10.) + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
+					if( flagGD == 1 )   // Gibbs-Duhem integral of the 0.3 I term
+						lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - 0.3*A*IS*IS );
+					else
+						lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
+					// lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
 					if ( flagMol == 0 )
-						lgaw += molT/(Nw)/log(10.) + lnxw/log(10.);
+						lgaw += molT/(Nw)/GEMS3K_LN10 + lnxw/GEMS3K_LN10;
 					lnaw = lgaw * lg_to_ln;
 					lnGam = lnaw - lnxw;
 				}
@@ -920,7 +983,7 @@ long int TDavies::ExcessProp( double *Zex )
 	long int j, k, w;
 	double sqI, Z2, Nw, Lgam, lnxw, xw, lnaw, lgGam, lgaw, sig, zt, zz,
 				dawdt, d2awdt2, dawdp, lg_to_ln, g, dgt, d2gt, dgp;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 	g = 0.; dgt = 0.; d2gt = 0.; dgp = 0.;
 
 	// get index of water (assumes water is last species in phase)
@@ -930,8 +993,8 @@ long int TDavies::ExcessProp( double *Zex )
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -988,14 +1051,15 @@ long int TDavies::ExcessProp( double *Zex )
 					}
 
 					zz = zt/molT;
-					// lgaw = (1./Nw) * ( - molT/log(10.) + 2./3.*A*sqI*sig - 2.*(-0.3)*A*pow(IS,2.) );
-					lgaw = (1./Nw) * ( - molT/log(10.) + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
+					// the factor of A*I^2 in the water term, as in MixMod (pa_DaviesWaterActivity)
+					const double cI2 = ( flagGD == 1 ) ? 0.3 : 2.*(-0.3/zz);
+					lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - cI2*A*pow(IS,2.) );
 					if ( flagMol == 0 )
-						lgaw += molT/(Nw)/log(10.) + lnxw/log(10.);
+						lgaw += molT/(Nw)/GEMS3K_LN10 + lnxw/GEMS3K_LN10;
 					lnaw = lgaw * lg_to_ln;
-					dawdt = (1./Nw) * ( 2./3.*dAdT*sqI*sig - 2.*(-0.3/zz)*dAdT*pow(IS,2.) ) * lg_to_ln;
-					d2awdt2 = (1./Nw) * ( 2./3.*d2AdT2*sqI*sig - 2.*(-0.3/zz)*d2AdT2*pow(IS,2.) ) * lg_to_ln;
-					dawdp = (1./Nw) * ( 2./3.*dAdP*sqI*sig - 2.*(-0.3/zz)*dAdP*pow(IS,2.) ) * lg_to_ln;
+					dawdt = (1./Nw) * ( 2./3.*dAdT*sqI*sig - cI2*dAdT*pow(IS,2.) ) * lg_to_ln;
+					d2awdt2 = (1./Nw) * ( 2./3.*d2AdT2*sqI*sig - cI2*d2AdT2*pow(IS,2.) ) * lg_to_ln;
+					dawdp = (1./Nw) * ( 2./3.*dAdP*sqI*sig - cI2*dAdP*pow(IS,2.) ) * lg_to_ln;
 					LnG[j] = lnaw - lnxw;
 					dLnGdT[j] = dawdt;
 					d2LnGdT2[j] = d2awdt2;
@@ -1071,6 +1135,61 @@ long int TDavies::IdealProp( double *Zid )
 	Zid[5] = Aid;
 	Zid[6] = Uid;
 	return 0;
+}
+
+
+/// The same equations as MixMod(), written on the molalities only: x(H2O) = 1 / (1 + Mw * sum m).
+template<class R> void TDavies::lnGammaFromMolalitiesT( const R* mm, R* out ) const
+{
+    const long int w = NComp - 1;
+    const double lg_to_ln = GEMS3K_LN10;
+    const double Nw = 1000./MwH2O;
+    R is( 0. ), mt( 0. ), zt( 0. );
+    for( long int j = 0; j < w; j++ )
+    {
+        is += 0.5 * z[j] * z[j] * mm[j];
+        mt += mm[j];
+        zt += z[j] * z[j] * mm[j];
+    }
+    const R lnxw = - log( 1. + (MwH2O/1000.) * mt );
+    R Lgam = lnxw / lg_to_ln;
+    if( Lgam < -0.7 )
+        Lgam = R( -0.7 );   // the truncation of MixMod(): no slope
+    const R sqI = sqrt( is );
+    for( long int j = 0; j < w; j++ )
+    {
+        R lgGam( 0. );
+        if( noZero( z[j] ) )
+            lgGam = ( - A * z[j] * z[j] ) * ( sqI / ( 1. + sqI ) - 0.3 * is );
+        out[j] = ( flagMol == 0 ? lgGam + Lgam : lgGam ) * lg_to_ln;
+    }
+    // the solvent entry is ln a(H2O)
+    if( flagH2O == 1 )
+    {
+        const R sig = 3. / sqI * ( 1. + sqI - 1. / ( 1. + sqI ) - 2. * log( 1. + sqI ) );
+        const R zz = zt / mt;
+        R lgaw = ( flagGD == 1 )   // Gibbs-Duhem integral of the 0.3 I term
+            ? R( ( 1. / Nw ) * ( - mt / GEMS3K_LN10 + 2. / 3. * A * sqI * sig - 0.3 * A * is * is ) )
+            : R( ( 1. / Nw ) * ( - mt / GEMS3K_LN10 + 2. / 3. * A * sqI * sig - 2. * ( -0.3 / zz ) * A * is * is ) );
+        if( flagMol == 0 )
+            lgaw += mt / Nw / GEMS3K_LN10 + lnxw / GEMS3K_LN10;
+        out[w] = lgaw * lg_to_ln;
+    }
+    else
+        out[w] = lnxw;
+}
+
+long int TDavies::MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
+{
+    return gems3k::molality_directional_derivatives( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                                     m, NComp, D, nDir, Out );
+}
+
+long int TDavies::MolalitySecants( const std::vector<double>& D, const std::vector<double>& h, long int nDir,
+                                   std::vector<double>& Out )
+{
+    return gems3k::molality_secants( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
+                                     m, NComp, D, h, nDir, Out );
 }
 
 
@@ -1178,7 +1297,7 @@ long int TLimitingLaw::MixMod()
 {
 	long int j, k, w;
 	double sqI, Z2, lgGam, lnGam, Nw, Lgam, lnxw, xw, lnaw, Phi, Phit, lg_to_ln;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 
 	// get index of water (assumes water is last species in phase)
 	w = NComp - 1;
@@ -1187,8 +1306,8 @@ long int TLimitingLaw::MixMod()
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -1233,7 +1352,7 @@ long int TLimitingLaw::MixMod()
 
 					for (k=0; k<(NComp-1); k++)
 					{
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI)/3. + Lgam/(0.0180153*molT) );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI)/3. + Lgam/((MwH2O/1000.)*molT) );
 					}
 
 					Phi = Phit/molT;
@@ -1257,7 +1376,7 @@ long int TLimitingLaw::ExcessProp( double *Zex )
 	long int j, k, w;
 	double sqI, Z2, Nw, Lgam, lnxw, xw, Phi, dPhidT, d2PhidT2, dPhidP,
 			Phit, dPhitdT, d2PhitdT2, dPhitdP, lnaw, lg_to_ln, g, dgt, d2gt, dgp;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 	g = 0.; dgt = 0.; d2gt = 0.; dgp = 0.;
 
 	// get index of water (assumes water is last species in phase)
@@ -1267,8 +1386,8 @@ long int TLimitingLaw::ExcessProp( double *Zex )
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -1310,10 +1429,10 @@ long int TLimitingLaw::ExcessProp( double *Zex )
 
 					for (k=0; k<(NComp-1); k++)
 					{
-						Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI)/3. + Lgam/(0.0180153*molT) );
-						dPhitdT += - log(10.) * m[k] * ( (pow(z[k],2.)*dAdT*sqI)/3. );
-						d2PhitdT2 += - log(10.) * m[k] * ( (pow(z[k],2.)*d2AdT2*sqI)/3. );
-						dPhitdP += - log(10.) * m[k] * ( (pow(z[k],2.)*dAdP*sqI)/3. );
+						Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI)/3. + Lgam/((MwH2O/1000.)*molT) );
+						dPhitdT += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*dAdT*sqI)/3. );
+						d2PhitdT2 += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*d2AdT2*sqI)/3. );
+						dPhitdP += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*dAdP*sqI)/3. );
 					}
 
 					Phi = Phit/molT;
@@ -1524,7 +1643,7 @@ long int TDebyeHueckel::MixMod()
 	long int j, k, w;
 	double sqI, Z2, lgGam, lnGam, Nw, Lgam, Lam, lnaw, lnxw, xw, lg_to_ln,
 				sig, Phi, Phit;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 
 	// get index of water (assumes water is last species in phase)
 	w = NComp - 1;
@@ -1533,8 +1652,8 @@ long int TDebyeHueckel::MixMod()
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -1588,15 +1707,15 @@ long int TDebyeHueckel::MixMod()
 					// Phi corrected using eq. (190) from Helgeson et al. (1981)
 					Lam = 1. + (ao*B) * sqI;
 					sig = 3./(pow(ao,3.)*pow(B,3.)*pow(IS,(3./2.))) * (Lam-1./Lam-2*log(Lam));
-					// Phi = -2.3025851*(A*sqI*SigTerm/3. + Lgam/(0.0180153*2.*IS) - bgam*IS/2.);
-					// Phi = - log(10.) * (molZ/molT) * ( (zc*za*A*sqI*SigTerm)/3. + (Lgam*psi)/(0.0180153*2.*IS) - bgam*IS/2. );
+					// Phi = -GEMS3K_LN10*(A*sqI*SigTerm/3. + Lgam/((MwH2O/1000.)*2.*IS) - bgam*IS/2.);
+					// Phi = - GEMS3K_LN10 * (molZ/molT) * ( (zc*za*A*sqI*SigTerm)/3. + (Lgam*psi)/((MwH2O/1000.)*2.*IS) - bgam*IS/2. );
 
 					for (k=0; k<(NComp-1); k++)
 					{
                         if ( approximatelyZero(z[k]) && (flagNeut == 1) )
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) - bg[k]*IS/2. );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) - bg[k]*IS/2. );
 						else
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) );
 					}
 
 					Phi = Phit/molT;
@@ -1625,7 +1744,7 @@ long int TDebyeHueckel::ExcessProp( double *Zex )
 			dU1dT, dU2dT, dU3dT, dV1dT, dV2dT, dV3dT, d2U1dT2, d2U2dT2, d2U3dT2,
 			d2V1dT2, d2V2dT2, d2V3dT2, dU1dP, dU2dP, dU3dP, dV1dP, dV2dP, dV3dP,
             L, dLdT, d2LdT2, dLdP, /*Z,*/ dZdT, d2ZdT2, dZdP;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 	g = 0.; dgt = 0.; d2gt = 0.; dgp = 0.;
 
 	// get index of water (assumes water is last species in phase)
@@ -1635,8 +1754,8 @@ long int TDebyeHueckel::ExcessProp( double *Zex )
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -1753,19 +1872,19 @@ long int TDebyeHueckel::ExcessProp( double *Zex )
 					{
                         if ( approximatelyZero(z[k]) && (flagNeut == 1) )
 						{
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) - bg[k]*IS/2. );
-							dPhitdT  += - log(10.) * m[k] * ( pow(z[k],2.)*dZdT );
-							d2PhitdT2 += - log(10.) * m[k] * ( pow(z[k],2.)*d2ZdT2 );
-							dPhitdP += - log(10.) * m[k] * ( pow(z[k],2.)*dZdP );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) - bg[k]*IS/2. );
+							dPhitdT  += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdT );
+							d2PhitdT2 += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*d2ZdT2 );
+							dPhitdP += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdP );
 
 						}
 
 						else
 						{
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) );
-							dPhitdT  += - log(10.) * m[k] * ( pow(z[k],2.)*dZdT );
-							d2PhitdT2 += - log(10.) * m[k] * ( pow(z[k],2.)*d2ZdT2 );
-							dPhitdP += - log(10.) * m[k] * ( pow(z[k],2.)*dZdP );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) );
+							dPhitdT  += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdT );
+							d2PhitdT2 += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*d2ZdT2 );
+							dPhitdP += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdP );
 						}
 					}
 
@@ -2005,7 +2124,7 @@ long int TKarpov::MixMod()
 	double sqI, Z2, lgGam, lnGam, Nw, Lgam, lnxw, xw, Lam, sig,
             Phi, Phit, /*psi, zc, za,*/ lnaw, lg_to_ln;
     //zc = 1.; za = 1.; psi = 1.;
-    lg_to_ln = 2.302585093;
+    lg_to_ln = GEMS3K_LN10;
 
 	// get index of water (assumes water is last species in phase)
 	w = NComp - 1;
@@ -2014,8 +2133,8 @@ long int TKarpov::MixMod()
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -2063,15 +2182,15 @@ long int TKarpov::MixMod()
 					// Phi corrected using eq. (190) from Helgeson et al. (1981)
 					Lam = 1. + ao*B*sqI;
 					sig = 3./(pow(ao,3.)*pow(B,3.)*pow(IS,(3./2.))) * (Lam-1./Lam-2*log(Lam));
-					// Phi = -2.3025851*(A*sqI*SigTerm/3. + Lgam/(0.0180153*2.*IS) - bgam*IS/2.);
-					// Phi = - log(10.) * (molZ/molT) * ( (zc*za*A*sqI*SigTerm)/3. + (psi*Lgam)/(0.0180153*2.*IS) - bgam*IS/2. );
+					// Phi = -GEMS3K_LN10*(A*sqI*SigTerm/3. + Lgam/((MwH2O/1000.)*2.*IS) - bgam*IS/2.);
+					// Phi = - GEMS3K_LN10 * (molZ/molT) * ( (zc*za*A*sqI*SigTerm)/3. + (psi*Lgam)/((MwH2O/1000.)*2.*IS) - bgam*IS/2. );
 
 					for (k=0; k<(NComp-1); k++)
 					{
                         if ( approximatelyZero(z[k]) && (flagNeut == 0) )
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) );
 						else
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) - bgam*IS/2. );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) - bgam*IS/2. );
 					}
 
 					Phi = Phit/molT;
@@ -2099,7 +2218,7 @@ long int TKarpov::ExcessProp( double *Zex )
 			dU1dT, dU2dT, dU3dT, dV1dT, dV2dT, dV3dT, d2U1dT2, d2U2dT2, d2U3dT2,
 			d2V1dT2, d2V2dT2, d2V3dT2, dU1dP, dU2dP, dU3dP, dV1dP, dV2dP, dV3dP,
             L, dLdT, d2LdT2, dLdP, /*Z,*/ dZdT, d2ZdT2, dZdP;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 	g = 0.; dgt = 0.; d2gt = 0.; dgp = 0.;
 
 	// get index of water (assumes water is last species in phase)
@@ -2109,8 +2228,8 @@ long int TKarpov::ExcessProp( double *Zex )
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -2227,19 +2346,19 @@ long int TKarpov::ExcessProp( double *Zex )
 					{
                         if ( approximatelyZero(z[k]) && (flagNeut == 0) )
 						{
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) );
-							dPhitdT  += - log(10.) * m[k] * ( pow(z[k],2.)*dZdT );
-							d2PhitdT2 += - log(10.) * m[k] * ( pow(z[k],2.)*d2ZdT2 );
-							dPhitdP += - log(10.) * m[k] * ( pow(z[k],2.)*dZdP );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) );
+							dPhitdT  += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdT );
+							d2PhitdT2 += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*d2ZdT2 );
+							dPhitdP += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdP );
 
 						}
 
 						else
 						{
-							Phit += - log(10.) * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/(0.0180153*molT) - bgam*IS/2. );
-							dPhitdT  += - log(10.) * m[k] * ( pow(z[k],2.)*dZdT - dbgdT*IS/2. );
-							d2PhitdT2 += - log(10.) * m[k] * ( pow(z[k],2.)*d2ZdT2 - d2bgdT2*IS/2. );
-							dPhitdP += - log(10.) * m[k] * ( pow(z[k],2.)*dZdP - dbgdP*IS/2. );
+							Phit += - GEMS3K_LN10 * m[k] * ( (pow(z[k],2.)*A*sqI*sig)/3. + Lgam/((MwH2O/1000.)*molT) - bgam*IS/2. );
+							dPhitdT  += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdT - dbgdT*IS/2. );
+							d2PhitdT2 += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*d2ZdT2 - d2bgdT2*IS/2. );
+							dPhitdP += - GEMS3K_LN10 * m[k] * ( pow(z[k],2.)*dZdP - dbgdP*IS/2. );
 						}
 					}
 
@@ -2434,12 +2553,12 @@ long int TKarpov::BgammaTP()
 				+ a5*( omgpt*Tk*xborn + 2.*Tk*yborn*domdt - Tk*(1./eps-1.)*d2omdt2 );
 	nbv = a1 + a2/(2600.+Pbar) + a3/(Tk-228.) + a4/((2600.+Pbar)*(Tk-228.))
 				+ a5*(-omgpt*qborn + (1./eps-1.)*domdp);
-	// b_gamma = nbg/(2.*log(10.)*1.98721*Tk);
+	// b_gamma = nbg/(2.*GEMS3K_LN10*1.98721*Tk);
 	// bgam = b_gamma;
-	bgam = nbg/(2.*log(10.)*(1.98721)*Tk)*2./ni;
-	dbgdT = - nbh/(2.*log(10.)*(1.98721)*pow(Tk,2.))*2./ni;
-	d2bgdT2 = - nbj/( 2.*log(10.)*(1.98721)*pow(Tk,2.))*2./ni - 2./Tk*dbgdT;
-	dbgdP = nbv/(2.*log(10.)*(1.98721)*Tk)*2./ni;
+	bgam = nbg/(2.*GEMS3K_LN10*(1.98721)*Tk)*2./ni;
+	dbgdT = - nbh/(2.*GEMS3K_LN10*(1.98721)*pow(Tk,2.))*2./ni;
+	d2bgdT2 = - nbj/( 2.*GEMS3K_LN10*(1.98721)*pow(Tk,2.))*2./ni - 2./Tk*dbgdT;
+	dbgdP = nbv/(2.*GEMS3K_LN10*(1.98721)*Tk)*2./ni;
 
 	return 0;
 }
@@ -2681,7 +2800,7 @@ long int TShvarov::MixMod()
 	long int j, k, w;
     double sqI, Z2, lgGam, /*lnGam,*/ Nw, xw, /*lnxw,*/ Lgam,
 				msum, C, lg_to_ln;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 
 	// get index of water (assumes water is last species in phase)
 	w = NComp - 1;
@@ -2690,8 +2809,8 @@ long int TShvarov::MixMod()
 	IonicStrength();
 
 	xw = x[w];
-	Nw = 1000./18.01528;
-	// Lgam = -log10(1.+0.0180153*molT);
+	Nw = 1000./MwH2O;
+	// Lgam = -log10(1.+(MwH2O/1000.)*molT);
 	Lgam = log10(xw);  // Helgeson large gamma simplified
 	if( Lgam < -0.7 )
 		Lgam = -0.7;  // experimental truncation of Lgam to min ln(0.5)
@@ -2766,7 +2885,7 @@ long int TShvarov::ExcessProp( double *Zex )
 				dU1dT, dU2dT, dU3dT, dV1dT, dV2dT, dV3dT, d2U1dT2, d2U2dT2, d2U3dT2,
 				d2V1dT2, d2V2dT2, d2V3dT2, dU1dP, dU2dP, dU3dP, dV1dP, dV2dP, dV3dP,
 				X, dXdT, d2XdT2, dXdP, Z, dZdT, d2ZdT2, dZdP;
-	lg_to_ln = 2.302585093;
+	lg_to_ln = GEMS3K_LN10;
 	g = 0.; dgt = 0.; d2gt = 0.; dgp = 0.;
 
 	// get index of water (assumes water is last species in phase)
@@ -2776,7 +2895,7 @@ long int TShvarov::ExcessProp( double *Zex )
 	IonicStrength();
 
     //xw = x[w];
-	Nw = 1000./18.01528;
+	Nw = 1000./MwH2O;
 	sqI = sqrt(IS);
 	C = (0.5*bgam);
 	dCdT = (0.5*dbgdT);
@@ -3070,12 +3189,12 @@ long int TShvarov::BgammaTP()
 				+ a5*( omgpt*Tk*xborn + 2.*Tk*yborn*domdt - Tk*(1./eps-1.)*d2omdt2 );
 	nbv = a1 + a2/(2600.+Pbar) + a3/(Tk-228.) + a4/((2600.+Pbar)*(Tk-228.))
 				+ a5*(-omgpt*qborn + (1./eps-1.)*domdp);
-	// b_gamma = nbg/(2.*log(10.)*1.98721*Tk);
+	// b_gamma = nbg/(2.*GEMS3K_LN10*1.98721*Tk);
 	// bgam = b_gamma;
-	bgam = nbg/(2.*log(10.)*(1.98721)*Tk)*2./ni;
-	dbgdT = - nbh/(2.*log(10.)*(1.98721)*pow(Tk,2.))*2./ni;
-	d2bgdT2 = - nbj/( 2.*log(10.)*(1.98721)*pow(Tk,2.))*2./ni - 2./Tk*dbgdT;
-	dbgdP = nbv/(2.*log(10.)*(1.98721)*Tk)*2./ni;
+	bgam = nbg/(2.*GEMS3K_LN10*(1.98721)*Tk)*2./ni;
+	dbgdT = - nbh/(2.*GEMS3K_LN10*(1.98721)*pow(Tk,2.))*2./ni;
+	d2bgdT2 = - nbj/( 2.*GEMS3K_LN10*(1.98721)*pow(Tk,2.))*2./ni - 2./Tk*dbgdT;
+	dbgdP = nbv/(2.*GEMS3K_LN10*(1.98721)*Tk)*2./ni;
 
 	return 0;
 }
@@ -3962,7 +4081,7 @@ void TELVIS::ELVIS_DH(double* ELVIS_lnGam_DH1, double* ELVIS_OsmCoeff_DH1)
     // Debye-Huckel Term
     double a0, A_gamma, B_gamma, lambda, b, xbx, rhow, epsw;
     int i,j;
-    double Mw = 0.01801528;
+    double Mw = (MwH2O/1000.);
 
     rhow = RhoW[0];
     epsw  = EpsW[0];
@@ -4041,7 +4160,7 @@ void TELVIS::ELVIS_UNIQUAC( double* ELVIS_lnGam_UNIQUAC1 )
         double gamC = 0.0; double gamR = 0.0;
         //double lnGam = 0.0;
         //double Gam = 0.0;
-        //b = 1.5; Mw = 0.01801528;
+        //b = 1.5; Mw = (MwH2O/1000.);
 
         // get index of water (assumes water is last species in phase)
         w = NComp - 1;
@@ -4222,7 +4341,7 @@ long int TELVIS::ExcessProp( double *Zex )
     vector<double> thetapsi;
     thetapsi.resize(NComp);
 
-    Mw = 0.01801528;
+    Mw = (MwH2O/1000.);
 
     // get index of water (assumes water is last species in phase)
     w = NComp -1;
@@ -4349,7 +4468,7 @@ long int TELVIS::IonicStrength()
 {
         long int j;
         double Mw, Xw;
-        IS = 0.0; Mw = 0.01801528;
+        IS = 0.0; Mw = (MwH2O/1000.);
         Xw = x[NComp-1];
 
         for (j=0; j<(NComp-1); j++)
