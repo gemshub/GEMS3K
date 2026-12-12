@@ -3037,9 +3037,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
 
     double ScFact = 1.;
     const BASE_PARAM* pa_p = base_param();
-    // dcFloor, the species lower bound: pa_OptimaDcFloor if set, else pa_DHB.
-    const double dcFloor = pa_p->OptimaDcFloor > 0. ? pa_p->OptimaDcFloor
-                                                    : std::max( pa_p->DHB, 1e-300 );
+    // dcFloor, the species lower bound: pa_OptimaDcFloor if set, else pa_DHB up to a cap.
+    const double dcFloor = optima_dc_floor( pa_p );
+    if( !( pa_p->OptimaDcFloor > 0. ) && pa_p->DHB > kOptimaDcFloorFromDhbMax )
+        native_trace_decide( "dcfloorcap dhb=%.1e floor=%.1e", pa_p->DHB, dcFloor );
     // pa_OptimaDryRetry: the start for the dry-state retry. Same LP as LPFeasibilitySeed(),
     // but water counts against the total, so H and O go into liquid water first.
     auto waterFirstSeed = [this]( std::vector<double>& nOut ) -> bool
@@ -5289,7 +5290,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                      options.convergence.check ? 1 : 0, lsm, options.backtracksearch.apply_min_max_fix_and_accept ? 1 : 0,
                      options.linesearch.enabled ? "on" : "off", options.errorstatus.significantly_increased,
                      options.errorstatus.significantly_decreased,
-                     pa_p->OptimaDcFloor > 0. ? "pa_OptimaDcFloor" : "pa_DHB", (long)pa_p->OptimaFDHessian );
+                     pa_p->OptimaDcFloor > 0. ? "pa_OptimaDcFloor" : ( pa_p->DHB > kOptimaDcFloorFromDhbMax ? "pa_DHB-capped" : "pa_DHB" ), (long)pa_p->OptimaFDHessian );
             long nloweps = 0, nlowabove = 0, nupfinite = 0;
             double lmin = 1e300, lmax = -1e300;
             for( long int j = 0; j < L; j++ )

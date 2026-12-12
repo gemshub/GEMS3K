@@ -869,11 +869,10 @@ static inline bool cert_species_scorable( const MULTI& pm, const std::vector<dou
 }
 
 /// The numerical floor on a species amount, as CalculateEquilibriumStateOptima() builds its
-/// box lower bounds: pa_OptimaDcFloor when set, else pa_DHB.
+/// box lower bounds (optima_dc_floor).
 static inline double cert_dc_floor( const MULTI& pm, const BASE_PARAM* pa )
 {
-    const double f = pa ? ( pa->OptimaDcFloor > 0. ? pa->OptimaDcFloor : std::max( pa->DHB, 1e-300 ) )
-                        : 1e-300;
+    const double f = optima_dc_floor( pa );
     return std::max( f, pm.DcMinM );
 }
 
@@ -2829,7 +2828,7 @@ bool TMultiBase::ICIsNumericalTrace( long int i ) const
     double sumB = 0.;                                            // SystemTotalMolesIC()'s sum: ordinary ICs
     for( long int k = 0; k < pm.N - pm.E; k++ ) sumB += pm.B[k];
     if( !( sumB > 0. ) ) return false;
-    const double floorInt = pa->OptimaDcFloor > 0. ? pa->OptimaDcFloor : pa->DHB;
+    const double floorInt = optima_dc_floor( pa );
     // the IC's amount in the units the floor is expressed in; B/sum(B) is the same on internal and real amounts
     const double bInt = pa->DG > 1e-5 ? pm.B[i] * ( pa->DG / sumB ) : pm.B[i];
     return bInt * pa->DHB < floorInt;

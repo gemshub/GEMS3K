@@ -42,6 +42,7 @@
 #include "gems3k_impex.h"
 #include "ipm_optima.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <vector>
@@ -176,7 +177,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int OptimaFDHessianDelay = 0;
 
     /// pa_OptimaDcFloor: lowest species amount in the Optima path, in the solver's internal
-    /// (rescaled) units. 0 (default) = derive it from pa_DHB; > 0 = use this value.
+    /// (rescaled) units. 0 (default) = derive it from pa_DHB, at most 1e-10; > 0 = use this value.
     /// In plain words: how small an amount the Optima solver can represent for an absent species.
     double OptimaDcFloor = 0.;
 
@@ -707,6 +708,19 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
 };
+
+/// The largest species floor that pa_DHB can give in the Optima path. A loose mass-balance tolerance must not
+/// lift every species above the amount of a trace element.
+constexpr double kOptimaDcFloorFromDhbMax = 1e-10;
+
+/// The lowest species amount in the Optima path, in internal units: pa_OptimaDcFloor if set,
+/// else pa_DHB, but at most kOptimaDcFloorFromDhbMax.
+inline double optima_dc_floor( const BASE_PARAM* pa )
+{
+    if( !pa ) return 1e-300;
+    if( pa->OptimaDcFloor > 0. ) return pa->OptimaDcFloor;
+    return std::max( std::min( pa->DHB, kOptimaDcFloorFromDhbMax ), 1e-300 );
+}
 
 /// What the quick first try of a cold Optima call has seen so far (pa_OptimaFastFrozen, pa_OptimaFastDiverge,
 /// pa_OptimaFastRises, pa_OptimaFastCollapse);
@@ -2201,7 +2215,7 @@ public:
 
     /// True when ordinary IC i (not a charge row) is numerically trace on the Optima path:
     /// one floor amount does not fit inside its own mass-balance tolerance,
-    /// B_i*pa_DHB < floor, the floor being pa_OptimaDcFloor if set, else pa_DHB, in internal
+    /// B_i*pa_DHB < floor, the floor being optima_dc_floor(), in internal
     /// units. With pa_DG > 1e-5 this is B_i/sum(B) < 1/pa_DG; otherwise B_i < 1 mol.
     /// GEM_trace_regimes() keeps its own chemical rule and does not use this.
     /// In plain words: tells whether an element is so dilute that the Optima solver treats
