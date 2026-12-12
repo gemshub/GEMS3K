@@ -1524,6 +1524,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
        // a phase whose every species can be above zero (upper limit above 0). A lower limit above 0 makes the phase present:
        // an absent one is inserted with at least that amount.
        limForced = false;   // an absent phase with a lower limit: insert it whatever its index
+       bool limHeld = false;   // a phase below DSM whose species already hold their lower limits: kept as it is
        {
            if( pa_p->PsscLimitBounds > 0 && KinConstrPh && pm.PHC[k] != PH_SORPTION && pm.PHC[k] != PH_POLYEL )
            {
@@ -1540,6 +1541,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                    for( long int jj = jb; jj < jb + L1k && !belowLim; jj++ )
                        if( pm.DLL[jj] > 0. && pm.Y[jj] < pm.DLL[jj] * ( 1. - 1e-9 ) ) belowLim = true;
                    limForced = dllSum > 0. && pm.XF[k] < pm.DSM && belowLim;
+                   limHeld = dllSum > 0. && pm.XF[k] < pm.DSM && !belowLim;
                    if( pm.XF[k] < pm.DSM && ( limForced || pm.Falp[k] >= pa_p->DF ) )
                    {
                        native_trace_decide( "psscbounds phase=%s forced=%d logSI=%.3e", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(),
@@ -1577,6 +1579,11 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                    ipm_logger->debug( "Phase check: the aqueous phase lost its water, but liquid water would form; it is put back" );
                if( aqLost && logSI < pa_p->DF ) logSI = pa_p->DF;   // enter the insertion case below
            }
+       }
+       if( limHeld )
+       {   // pa_PsscLimitBounds: already at its lower limits - neither zeroed nor inserted again
+          trAction = "AT_LIMITS";
+          goto NextPhase;
        }
        if( limForced && logSI < pa_p->DF ) logSI = pa_p->DF;   // pa_PsscLimitBounds: forced by its lower limit, never zeroed
        if( logSI > -pa_p->DFM && logSI < pa_p->DF && PhaseAmount < pm.DSM )

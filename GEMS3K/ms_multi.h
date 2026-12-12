@@ -1722,7 +1722,7 @@ public:
     /// pa_NoWaterLogO2: true for a system without an aqueous phase where O2 is a gas species, nothing fixes the redox level
     /// and no other species can take or give electrons.
     bool NoWaterRedoxFree();
-    long int NoWaterO2Species() const;   ///< the O2 species that the automatic target of NoWaterRedoxFree() could use, from the structure only; -1 if none
+    std::vector<long int> NoWaterO2Species() const;   ///< the O2 species that the automatic target of NoWaterRedoxFree() could use, from the structure only
     /// pa_NoWaterLogO2: a native call on such a system solved by the Optima path with the O2 target; false if not applied.
     bool NoWaterNativeHandOff( long int& NumIterFIA, long int& NumIterIPM, double& seconds );
     /// Removes every registered control condition.

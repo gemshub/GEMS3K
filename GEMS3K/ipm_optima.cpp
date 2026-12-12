@@ -564,6 +564,23 @@ void TMultiBase::SetControlCondition_Eh( double Eh_target, double tolerance )
     optima_control_conditions.push_back( c );
 }
 
+/// All gas species O2 (in a gas or fluid phase, formula O2 and nothing else), whatever their limits.
+static std::vector<long int> O2GasSpeciesAll( const MULTI& pm, long int xO )
+{
+    std::vector<long int> all;
+    for( long int k = 0, j0 = 0; k < pm.FI; j0 += pm.L1[k], k++ )
+    {
+        if( !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_FLUID ) ) continue;
+        for( long int j = j0; j < j0 + pm.L1[k]; j++ )
+        {
+            bool only = pm.A[ xO + j*pm.N ] == 2.;
+            for( long int i = 0; i < pm.N && only; i++ ) if( i != xO && pm.A[ i + j*pm.N ] != 0. ) only = false;
+            if( only ) all.push_back( j );
+        }
+    }
+    return all;
+}
+
 /// The gas species O2 (in a gas or fluid phase, formula O2 and nothing else), or -1.
 /// useLimits = false: a species switched off by its upper limit also counts (the limits may still be from the previous call).
 static long int O2GasSpecies( const MULTI& pm, long int xO, bool useLimits = true )
@@ -618,15 +635,15 @@ bool TMultiBase::SetControlCondition_logO2( double logO2_target, double toleranc
 }
 
 /// The parts of NoWaterRedoxFree() that do not depend on the inputs of a call: the setting is on, there is no aqueous
-/// phase, and the system has an O2 gas species. Returns that species (whatever its limits, which may still be from the
-/// previous call), or -1. The caller checks the limit of the current call.
-long int TMultiBase::NoWaterO2Species() const
+/// phase, and the system has O2 gas species. Returns all of them (whatever their limits, which may still be from the
+/// previous call). The caller checks the limits of the current call.
+std::vector<long int> TMultiBase::NoWaterO2Species() const
 {
-    if( base_param()->NoWaterLogO2 == 0. ) return -1;
-    for( long int k = 0; k < pm.FI; k++ ) if( pm.PHC[k] == PH_AQUEL ) return -1;
-    if( node1 == nullptr ) return -1;
+    if( base_param()->NoWaterLogO2 == 0. ) return {};
+    for( long int k = 0; k < pm.FI; k++ ) if( pm.PHC[k] == PH_AQUEL ) return {};
+    if( node1 == nullptr ) return {};
     const long int xO = node1->IC_name_to_xCH( "O" );
-    return xO >= 0 ? O2GasSpecies( pm, xO, false ) : -1;
+    return xO >= 0 ? O2GasSpeciesAll( pm, xO ) : std::vector<long int>();
 }
 
 bool TMultiBase::NoWaterRedoxFree()

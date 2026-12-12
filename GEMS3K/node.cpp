@@ -364,12 +364,13 @@ std::string TNode::FixedAmountError() const
     // whenever the target can apply to this system.
     bool o2Auto = false;
     {
-        const long int jO2 = multi_ptr()->NoWaterO2Species();
-        if( jO2 >= 0 )
-        {   // the upper limit of this call: from the node input if the species is in it, else the loaded value (no call changes it)
+        // any O2 species that this call leaves switched on: its upper limit from the node input if the species is in it,
+        // else the loaded value (no call changes it)
+        for( const long int jO2 : multi_ptr()->NoWaterO2Species() )
+        {
             const long int jb = DC_xCH_to_xDB( jO2 );
             const double dul = jb >= 0 ? CNode->dul[jb] : multi_ptr()->GetPM()->DUL[jO2];
-            o2Auto = dul > 0.;
+            if( dul > 0. ) { o2Auto = true; break; }
         }
     }
 #else
