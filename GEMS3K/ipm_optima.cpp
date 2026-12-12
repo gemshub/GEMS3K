@@ -3050,7 +3050,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
     double ScFact = 1.;
     const BASE_PARAM* pa_p = base_param();
     // dcFloor, the species lower bound: pa_OptimaDcFloor if set, else pa_DHB up to a cap.
-    const double dcFloor = optima_dc_floor( pa_p );
+    double dcFloor = optima_dc_floor( pa_p );   // pa_OptimaFloorFit can lower it below
     if( !( pa_p->OptimaDcFloor > 0. ) && pa_p->DHB > kOptimaDcFloorFromDhbMax )
         native_trace_decide( "dcfloorcap dhb=%.1e floor=%.1e", pa_p->DHB, dcFloor );
     // pa_OptimaDryRetry: the start for the dry-state retry. Same LP as LPFeasibilitySeed(),
@@ -3167,6 +3167,36 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
     // Warn about elements with less material than their species' floor amounts can hold.
     // After rescaling, so pm.B, pm.DLL and dcFloor are in the same internal units.
     SubFloorElementCheck( dcFloor );
+    // pa_OptimaFloorFit: an element with less material than its species need at the floor lowers the floor so that all its species
+    // at the floor use at most its mass-balance tolerance; never below pa_OptimaFloorFit, and a floor already below it is kept.
+    if( pa_p->OptimaFloorFit > 0. && dcFloor > pa_p->OptimaFloorFit )
+    {
+        double fit = dcFloor;
+        long int iWorst = -1;
+        for( long int i = 0; i < pm.N; i++ )
+        {
+            if( !( pm.B[i] > 0. ) || ( pm.ICC && ( pm.ICC[i] == IC_CHARGE || pm.ICC[i] == IC_VOLUME ) ) ) continue;
+            double need = 0., stoich = 0.;
+            for( long int j = 0; j < pm.L; j++ )
+            {
+                const double a = pm.A[i + j*pm.N];
+                if( !( a > 0. ) ) continue;
+                need += a * std::max( pm.DLL ? pm.DLL[j] : 0., dcFloor );
+                stoich += a;
+            }
+            if( !( stoich > 0. ) || need <= pm.B[i] ) continue;
+            const double fi = pm.B[i] * std::max( pa_p->DHB, 1e-300 ) / stoich;
+            if( fi < fit ) { fit = fi; iWorst = i; }
+        }
+        if( iWorst >= 0 )
+        {
+            const double fl = std::max( fit, pa_p->OptimaFloorFit );
+            native_trace_decide( "floorfit ic=%s floor=%.3e from=%.3e", char_array_to_string( pm.SB[iWorst], MAXICNAME ).c_str(), fl, dcFloor );
+            ipm_logger->debug( "Optima: the element {} has less material than its species need at the floor amount; the floor is lowered "
+                               "from {:g} to {:g}", char_array_to_string( pm.SB[iWorst], MAXICNAME ), dcFloor, fl );
+            dcFloor = fl;
+        }
+    }
 
     // Scale of this node's previous solve, so a warm call can tell which species it left at the floor.
     const double prevScFactIn = prev_scfact;

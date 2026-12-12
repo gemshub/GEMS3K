@@ -310,7 +310,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmMolalEnergy", 0 , 0, 0, "# pa_IpmMolalEnergy: GEMS3K IPM solver: for an aqueous phase on the molality scale (Pitzer, SIT), the step-length search uses the Gibbs energy of that scale and the convergence test is 10 times tighter; 0 = the energy of the asymmetric scale { 1 }" },
     { "pa_OptimaIdealExact", 0 , 0, 0, "# pa_OptimaIdealExact: Optima Hessian: an ideal solid solution or ideal gas mixture gets its exact column (ideal mixing) instead of finite differences; 0 = finite differences { 1 }" },
     { "pa_OptimaSolutionSecant", 0 , 0, 0, "# pa_OptimaSolutionSecant: Optima Hessian: an end-member near zero in a solution with exact derivatives gets its finite-difference column from that phase's model alone; 0 = a full activity call { 1 }" },
-    { "pa_IpmTraceSolidStop", 0 , 0, 0, "# pa_IpmTraceSolidStop: GEMS3K IPM solver: the solve stops only when every present pure solid that still tends to grow has log10 SI below this value, whatever its amount; 0 = amount-weighted test only { 1e-5 }" }
+    { "pa_IpmTraceSolidStop", 0 , 0, 0, "# pa_IpmTraceSolidStop: GEMS3K IPM solver: the solve stops only when every present pure solid that still tends to grow has log10 SI below this value, whatever its amount; 0 = amount-weighted test only { 1e-5 }" },
+    { "pa_OptimaFloorFit", 0 , 0, 0, "# pa_OptimaFloorFit: Optima: an element with less material than its species need at the floor amount lowers the floor to fit its mass-balance tolerance, not below this value; 0 = off" }
 };
 
 
@@ -329,7 +330,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 224, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 225, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -786,6 +787,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaSolutionSecant, pa_p->OptimaSolutionSecant, _comment, false  );
     if( pa_p->IpmTraceSolidStop != pa_p_.IpmTraceSolidStop )
         prar.writeField(f_pa_IpmTraceSolidStop, pa_p->IpmTraceSolidStop, _comment, false  );
+    if( pa_p->OptimaFloorFit != pa_p_.OptimaFloorFit )
+        prar.writeField(f_pa_OptimaFloorFit, pa_p->OptimaFloorFit, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1191,7 +1194,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 224, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 225, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1896,6 +1899,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaSolutionSecant: rddar.readArray("pa_OptimaSolutionSecant" , &pa_p->OptimaSolutionSecant, 1);
             break;
         case f_pa_IpmTraceSolidStop: rddar.readArray("pa_IpmTraceSolidStop" , &pa_p->IpmTraceSolidStop, 1);
+            break;
+        case f_pa_OptimaFloorFit: rddar.readArray("pa_OptimaFloorFit" , &pa_p->OptimaFloorFit, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
