@@ -227,6 +227,13 @@ struct NativeHelperScope {
     NativeHelperScope() : prev( g_optimaNativeHelper ) { g_optimaNativeHelper = true; }
     ~NativeHelperScope() { g_optimaNativeHelper = prev; }
 };
+// pa_OptimaHelperTol: the convergence tolerance of this Optima call. A call that serves the GEMS3K IPM solver (its finish, its
+// rescue, the Optima leg of HOP/SHP) converges at least to pa_OptimaHelperTol: a looser pa_OptimaTol is for the Optima modes.
+static double optima_call_tol( const BASE_PARAM* pa, bool hopLeg )
+{
+    if( pa->OptimaHelperTol > 0. && ( g_optimaNativeHelper || hopLeg ) ) return std::min( pa->OptimaTol, pa->OptimaHelperTol );
+    return pa->OptimaTol;
+}
 extern thread_local bool g_aqueousAbsent;     // defined in ipm_chemical2.cpp; set when the aqueous phase has no water
 extern thread_local long int g_lvlFullCalls;  // defined in node.cpp
 extern thread_local bool g_optimaFixAccept;       // defined in node.cpp
@@ -2338,7 +2345,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
     Optima::Options options;
     // max(2000, pa_IIM), or less on the first attempt (pa_OptimaPreSolveFirstIters).
     options.maxiters = (unsigned)passBudget;
-    options.convergence.tolerance = pa_p->OptimaTol;
+    options.convergence.tolerance = optima_call_tol( pa_p, optima_hop_leg );
     options.jumpahead = pa_p->OptimaJumpAhead > 0;   // pa_OptimaJumpAhead
     apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
                              pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
@@ -4545,7 +4552,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             options.maxiters = (unsigned)std::max( 2000L, (long int)pa_p->IIM );
             // pa_OptimaEarlyStabilityAt's cap is enforced in the convergence hook, not as a
             // maxiters clamp, so maxiters keeps the full budget.
-            options.convergence.tolerance = pa_p->OptimaTol;
+            options.convergence.tolerance = optima_call_tol( pa_p, optima_hop_leg );
+            if( options.convergence.tolerance < pa_p->OptimaTol )
+                native_trace_decide( "helpertol tol=%.1e optimatol=%.1e", options.convergence.tolerance, pa_p->OptimaTol );
             // pa_OptimaJumpAhead: a longer step when steps shrink at a steady ratio; never across a bound.
             options.jumpahead = pa_p->OptimaJumpAhead > 0;
             native_trace_decide( "optimajumpahead on=%d", options.jumpahead ? 1 : 0 );
@@ -4718,7 +4727,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         const double kEarlyTrendDropRatio = 0.999;
         // Dual-settled gate: the repair loop's verdict is a stability index computed from the
         // dual, so the trend trigger fires only when max|dw|/max|w| <= pa_OptimaTol.
-        const double kEarlyTrendDualSettled = pa_p->OptimaTol;
+        const double kEarlyTrendDualSettled = optima_call_tol( pa_p, optima_hop_leg );
         // Rate clause: the average fractional fall per evaluation, (1 - frac)/falls, must be
         // at least kEarlyTrendMinRate. Separates a dissolving phase from one that is only
         // settling slowly (where, on a warm leg, the dual gate cannot help). Scale-free in the
@@ -4772,7 +4781,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // pa_OptimaFrozenCut; off when Optima starts from a native answer (HOP/SHP, native finish),
         // where a long still stretch can still end well.
         const long int frozenCutN = runKinetics ? pa_p->OptimaFrozenCut : 0;
-        const double kTailTol = pa_p->OptimaTol;   // pa_OptimaTailStop: the error that still counts
+        const double kTailTol = optima_call_tol( pa_p, optima_hop_leg );   // pa_OptimaTailStop: the error that still counts
         // pa_OptimaTailStop / pa_OptimaTailStopWarm: flat steps needed (a warm call starts next to an answer)
         const long int kTailN = pm.pNP == 1 ? pa_p->OptimaTailStopWarm : pa_p->OptimaTailStop;
         // pa_OptimaTailDryOnly: 0 = every solve, 1 = only the dry solve, 2 = also a warm call whose left-over
