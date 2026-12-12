@@ -5613,8 +5613,8 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
            balKeptNow++;
            TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
        }
-       // A kept correction changed the amounts, so the energy is that of the corrected amounts.
-       pm.FX = balKeptNow > 0 ? GXofX() : FX1;
+       // A kept correction changed the amounts, so the energy is that of the corrected amounts, on the scale of the step.
+       pm.FX = balKeptNow > 0 ? GXofXLastScale() : FX1;
        // temporary
        for(i=4; i>0; i-- )
             pm.logCDvalues[i] = pm.logCDvalues[i-1];
@@ -5684,6 +5684,7 @@ STEP_POINT( "IPM Iteration" );
                     const char ph = pm.PHC[k];
                     if( pm.L1[k] != 1 || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_FLUID || ph == PH_PLASMA ) continue;
                     if( !( pm.Y[jb] > pm.DcMinM ) || pm.RLC[jb] == UPPER_LIM || !( pm.W[jb] > 0. ) ) continue;
+                    if( pm.DUL[jb] - pm.Y[jb] <= pa_p->DKIN ) continue;   // held at its upper limit: it may stay supersaturated
                     const double si = pm.MU[jb] / pm.W[jb] / lg_to_ln;   // unweighted: log10 of the saturation ratio
                     if( si > siW ) { siW = si; kW = k; }
                 }
@@ -6274,7 +6275,9 @@ void TMultiBase::WeightMultipliers( bool square )
           }
           if( !twin )
           {
-              pm.W[jb] = w0;
+              // never more than the room left below an upper limit: the solid cannot grow past it
+              pm.W[jb] = pm.RLC[jb] == BOTH_LIM ? std::min( w0, std::max( pm.DUL[jb] - pm.Y[jb], 0. ) ) : w0;
+              if( !( pm.W[jb] > 0. ) ) continue;
               if( s_ipmTraceSolidW++ == 0 )
               {
                   native_trace_decide( "tracesolidweight phase=%ld amount=%.3e weight=%.3e", k, pm.Y[jb], w0 );

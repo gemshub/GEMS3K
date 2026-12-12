@@ -286,7 +286,7 @@ void TMultiBase::RestoreRedundantDCs( const std::vector<RedundantDCHold>& held )
 void TMultiBase::CopyDefinitionWarning( const double* g0 )
 {
     const double* G = g0 ? g0 : pm.G0;
-    if( ( copyDefChecked && !g0 ) || pm.FIs < 2 || !pm.A || !G ) return;
+    if( ( copyDefChecked && !g0 ) || !pm.A || !G ) return;
     copyDefChecked = true;
     const long int N = pm.N, FIs = pm.FIs;
     std::vector<long int> st( (size_t)FIs + 1, 0 );
@@ -297,14 +297,17 @@ void TMultiBase::CopyDefinitionWarning( const double* g0 )
         {   std::vector<double> f( pm.A + j*N, pm.A + (j+1)*N ); f.push_back( G[j] ); v.push_back( f ); }
         std::sort( v.begin(), v.end() ); return v; };
     auto solid = [&]( long int k ) { return pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS; };
+    // Each solid solution's key is built once; the checks below compare them.
+    std::vector<std::vector<std::vector<double>>> keys( (size_t)FIs );
+    for( long int k = 0; k < FIs; k++ ) if( pm.L1[k] > 1 && solid( k ) ) keys[(size_t)k] = key( k );
     std::string pairs; long int n = 0;
     for( long int a = 0; a < FIs; a++ )
     {
         if( pm.L1[a] < 2 || !solid( a ) ) continue;
-        const auto ka = key( a );
+        const auto& ka = keys[(size_t)a];
         for( long int b = a + 1; b < FIs; b++ )
         {
-            if( pm.L1[b] != pm.L1[a] || !solid( b ) || key( b ) != ka ) continue;
+            if( pm.L1[b] != pm.L1[a] || !solid( b ) || keys[(size_t)b] != ka ) continue;
             auto nm = [&]( long int k ) { std::string t = char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME );
                                           while( !t.empty() && ( t.back() == ' ' || t.back() == '\0' ) ) t.pop_back(); return t; };
             const std::string na = nm( a ), nb = nm( b );
@@ -323,11 +326,11 @@ void TMultiBase::CopyDefinitionWarning( const double* g0 )
     for( long int a = 0; a < FIs; a++ )
     {
         if( pm.L1[a] < 2 || !solid( a ) ) continue;
-        const auto ka = key( a );
+        const auto& ka = keys[(size_t)a];
         for( long int b = 0; b < FIs; b++ )
         {
             if( b == a || pm.L1[b] <= pm.L1[a] || !solid( b ) ) continue;
-            const auto kb = key( b );
+            const auto& kb = keys[(size_t)b];
             if( !std::includes( kb.begin(), kb.end(), ka.begin(), ka.end() ) ) continue;
             auto nm = [&]( long int k ) { std::string t = char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME );
                                           while( !t.empty() && ( t.back() == ' ' || t.back() == '\0' ) ) t.pop_back(); return t; };
@@ -378,9 +381,9 @@ void TMultiBase::CopyDefinitionWarning( const double* g0 )
         {
             const long int b = phOf[(size_t)q];
             if( b < 0 || b == a || !solidAny( b ) ) continue;
-            if( a < FIs && b < FIs && pm.L1[a] == pm.L1[b] && pm.L1[a] > 1 && key( a ) == key( b ) ) continue;   // a copy phase, reported above
             double r;
             if( !multiple( j, q, r ) ) continue;
+            if( a < FIs && b < FIs && pm.L1[a] == pm.L1[b] && pm.L1[a] > 1 && keys[(size_t)a] == keys[(size_t)b] ) continue;   // a copy phase, reported above
             ( std::fabs( r - 1. ) <= 1e-9 ? nExact : nScaled )++;
             if( nExact + nScaled <= 3 )
                 firstPairs += ( firstPairs.empty() ? "" : ", " ) + dcName( q ) + " (" + phName( b ) + ") = " + fmt::format( "{:g}", r ) + " x "

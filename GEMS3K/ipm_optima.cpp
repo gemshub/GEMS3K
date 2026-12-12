@@ -609,6 +609,17 @@ bool TMultiBase::SetControlCondition_logO2( double logO2_target, double toleranc
     return true;
 }
 
+/// The parts of NoWaterRedoxFree() that do not depend on the inputs of a call: the setting is on, there is no aqueous
+/// phase, and the system has an O2 gas species.
+bool TMultiBase::NoWaterO2Possible() const
+{
+    if( base_param()->NoWaterLogO2 == 0. ) return false;
+    for( long int k = 0; k < pm.FI; k++ ) if( pm.PHC[k] == PH_AQUEL ) return false;
+    if( node1 == nullptr ) return false;
+    const long int xO = node1->IC_name_to_xCH( "O" );
+    return xO >= 0 && O2GasSpecies( pm, xO ) >= 0;
+}
+
 bool TMultiBase::NoWaterRedoxFree()
 {
     if( base_param()->NoWaterLogO2 == 0. ) return false;

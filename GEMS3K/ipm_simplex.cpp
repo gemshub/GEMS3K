@@ -617,6 +617,7 @@ try{
   {
       // a failed solve leaves no answer to compare with, so the next call counts as a changed input
       prevBulkMol_.clear();
+      g_floorSeedProbe.clear();   // the probe belongs to this solve only
 
       if( base_param()->DG > 1e-5 )
          RescaleSystemFromInternal( ScFact );
@@ -640,6 +641,7 @@ try{
       fprintf( fsp, " itf=%ld itg=%ld pz=%ld", (long)pm.ITF, (long)pm.ITG, (long)pm.PZ );
       for( long int j : g_floorSeedProbe )
       {
+          if( j < 0 || j >= pm.L ) continue;
           long int k = 0, jEnd = pm.L1[0];
           while( j >= jEnd && k + 1 < pm.FI ) { k++; jEnd += pm.L1[k]; }
           fprintf( fsp, " j%ld:x=%.4e,xf=%.4e,falp=%.4g", j, pm.X[j], pm.XF[k], pm.Falp ? pm.Falp[k] : 0. );

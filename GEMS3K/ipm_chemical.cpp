@@ -777,6 +777,7 @@ double TMultiBase::DC_GibbsEnergyContribution(
 //
 // pa_IpmMolalEnergy: the water term per mole of water in the energy of the molality scale, from the start point of the step
 static thread_local bool s_molalOn = false;
+static thread_local bool s_molalLast = false;   // the scale of the last GX() step
 static thread_local double s_molalW = 0.;
 
 double TMultiBase::GX( double LM  )
@@ -815,6 +816,16 @@ double TMultiBase::GX( double LM  )
         }
     // calculate new total quantities of phases
     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+    const double FX = GXofX();
+    s_molalLast = s_molalOn;
+    s_molalOn = false;
+    return FX;
+}
+
+/// The energy of the amounts pm.X on the same scale as the last GX() step (with its molality-scale water term, if any).
+double TMultiBase::GXofXLastScale()
+{
+    s_molalOn = s_molalLast;
     const double FX = GXofX();
     s_molalOn = false;
     return FX;
@@ -1643,26 +1654,21 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
           if( PhaseAmount >= pm.DcMinM )
           {  // this phase is present - checking elimination if unstable
              kur = k;
-             if( PhaseAmount <= AmountThreshold )
-             {   // can be zeroed off
-                for(j=jb; j<jb+L1k; j++)
-                {
-                    if( pm.Y[j] >= pm.DcMinM )
-                        DCremoved++;
-                    pm.Y[j] = 0.;
-                }
-             }
-             else { // Phase amount too high - elimination may break the mass balance
+             // a species is reduced only down to its lower limit; a phase with a lower limit above zero stays at its limits
+             bool limHeld = false;
+             if( PhaseAmount > AmountThreshold )   // Phase amount too high - elimination may break the mass balance
                 MassBalanceViolation = true;
-                for(j=jb; j<jb+L1k; j++)
-                {
-                    if( pm.Y[j] >= pm.DcMinM )
-                        DCremoved++;
-                    pm.Y[j] = 0.;
-                }
+             for(j=jb; j<jb+L1k; j++)
+             {
+                const double floorJ = pm.DLL[j] > 0. ? pm.DLL[j] : 0.;
+                if( floorJ > 0. ) limHeld = true;
+                if( pm.Y[j] >= pm.DcMinM && floorJ == 0. )
+                    DCremoved++;
+                pm.Y[j] = floorJ;
              }
-             PHremoved++;
-             trAction = ( PhaseAmount <= AmountThreshold ) ? "ELIMINATE" : "ELIMINATE_MBVIOL";
+             if( !limHeld )
+                PHremoved++;
+             trAction = limHeld ? "REDUCE_TO_LIMITS" : ( ( PhaseAmount <= AmountThreshold ) ? "ELIMINATE" : "ELIMINATE_MBVIOL" );
           }
           else trAction = "UNSTABLE_ABSENT";
           goto NextPhase;

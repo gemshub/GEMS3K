@@ -359,8 +359,10 @@ std::string TNode::FixedAmountError() const
         return "";
     const double minB = multi_ptr()->base_param()->DB;
 #ifdef USE_OPTIMA_SOLVER
-    // pa_NoWaterLogO2: a system without water and with a free redox level gets an O2 target in the solver, which can supply oxygen
-    const bool o2Auto = multi_ptr()->NoWaterRedoxFree();
+    // pa_NoWaterLogO2: a system without water and with a free redox level gets an O2 target in the solver, which can supply oxygen.
+    // Whether the level is free depends on this call's bulk, which the solver has not read yet: so oxygen is left to the solver
+    // whenever the target can apply to this system.
+    const bool o2Auto = multi_ptr()->NoWaterO2Possible();
 #else
     const bool o2Auto = false;
 #endif
@@ -2331,7 +2333,7 @@ long int TNode::GEM_run_single( bool uPrimalSol )
                     long int nOff = 0; double worst = 0.;
                     for( long int j = 0; j < pm.L1[0]; j++ )
                     {
-                        if( pm.DCC[j] == DC_AQ_SOLVENT || pm.DCC[j] == DC_AQ_ELECTRON || !( pm.Y_m[j] > 1e-20 ) || !( pm.Gamma[j] > 0. ) ) continue;
+                        if( pm.DCC[j] == DC_AQ_SOLVENT || pm.DCC[j] == DC_AQ_SOLVCOM || pm.DCC[j] == DC_AQ_ELECTRON || !( pm.Y_m[j] > 1e-20 ) || !( pm.Gamma[j] > 0. ) ) continue;
                         const double d = std::fabs( pm.Y_la[j] - std::log10( pm.Y_m[j] * pm.Gamma[j] ) );
                         if( d > 0.01 ) { nOff++; worst = std::max( worst, d ); }
                     }
@@ -2340,7 +2342,7 @@ long int TNode::GEM_run_single( bool uPrimalSol )
                         const double pH0 = pm.pH;
                         for( long int j = 0; j < pm.L1[0]; j++ )
                         {
-                            if( pm.DCC[j] == DC_AQ_SOLVENT || pm.DCC[j] == DC_AQ_ELECTRON || !( pm.Y_m[j] > 0. ) || !( pm.Gamma[j] > 0. ) ) continue;
+                            if( pm.DCC[j] == DC_AQ_SOLVENT || pm.DCC[j] == DC_AQ_SOLVCOM || pm.DCC[j] == DC_AQ_ELECTRON || !( pm.Y_m[j] > 0. ) || !( pm.Gamma[j] > 0. ) ) continue;
                             pm.Y_la[j] = std::log10( pm.Y_m[j] * pm.Gamma[j] );
                             if( pm.DCC[j] == DC_AQ_PROTON ) pm.pH = -pm.Y_la[j];
                         }

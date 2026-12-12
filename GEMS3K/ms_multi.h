@@ -1714,6 +1714,7 @@ public:
     /// pa_NoWaterLogO2: true for a system without an aqueous phase where O2 is a gas species, nothing fixes the redox level
     /// and no other species can take or give electrons.
     bool NoWaterRedoxFree();
+    bool NoWaterO2Possible() const;   ///< the automatic O2 target of NoWaterRedoxFree() can apply to this system at all
     /// pa_NoWaterLogO2: a native call on such a system solved by the Optima path with the O2 target; false if not applied.
     bool NoWaterNativeHandOff( long int& NumIterFIA, long int& NumIterIPM, double& seconds );
     /// Removes every registered control condition.
@@ -2019,6 +2020,7 @@ protected:
                                          double logXw,  char DCCW );
     double GX( double LM  );
     double GXofX();
+    double GXofXLastScale();   ///< GXofX() on the energy scale of the last GX() step
     template<bool Trial> double GibbsSumOfX();   ///< shared phase/species walk of GXofX() and TotalGibbsEnergy()
     void ConvertDCC();
     long int  getXvolume();
