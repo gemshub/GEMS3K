@@ -59,9 +59,12 @@ void TMultiBase::AutoInitialApproximation( )
         EPS = base_param()->EPS; //  13.10.00  KC  DK
         GZ = 1./EPS;
 
+        // pa_PsscLimitBounds 2: in a system of pure phases only, this start is the answer, so it must keep the upper limits
+        bool limStart = base_param()->PsscLimitBounds >= 2;
+        for( long int kk = 0; kk < pm.FI && limStart; kk++ ) if( pm.L1[kk] > 1 ) limStart = false;
         T=0; // Calcuation of all non-zero values in A and G arrays
         for(i=0;i<pm.L;i++)
-            if(fabs(pm.G[i])>1E-19)
+            if(fabs(pm.G[i])>1E-19 || ( limStart && pm.DUL[i] < EPS ))
                 T++;
         for(j=0;j<pm.N;j++)
             for(i=0;i<pm.L;i++)
@@ -75,6 +78,9 @@ void TMultiBase::AutoInitialApproximation( )
         {
             DN[i]=pm.DLL[i];
             DU[i]=/*1e+6;//*/pm.DUL[i];
+            // An upper bound below EPS becomes 0 in SolveSimplex(), which means no bound there: EPS keeps it a bound
+            // (pa_PsscLimitBounds 2; the start is then clipped to the species' own limit).
+            if( limStart && DU[i] < EPS && DU[i] >= DN[i] ) DU[i] = std::max( EPS, DN[i] + EPS );
         }
 
         // for(i=Q;i<Q+pm.N;i++) DU[i]=0.;
@@ -94,12 +100,18 @@ void TMultiBase::AutoInitialApproximation( )
         for(j=0;j<pm.N;j++)
             B1[j]=pm.B[j];
         k=-1;
+        // pa_PsscLimitBounds 2: a species whose upper limit is below EPS is made unattractive, so the start uses it only when
+        // nothing else can hold its elements (an upper bound that small is not a bound for SolveSimplex()).
+        std::vector<double> Gs( pm.G, pm.G + pm.L );
+        if( limStart )
+            for( i = 0; i < pm.L; i++ )
+                if( pm.DUL[i] < EPS ) Gs[(size_t)i] += 1e4 * ( 1. + fabs( pm.G[i] ) );
         for(i=0;i<pm.L;i++)
         {  // Loading non-zero values
-            if(fabs(pm.G[i])>1E-19)
+            if(fabs(Gs[(size_t)i])>1E-19)
             {
                 k++;
-                AA1[k]=-pm.G[i];
+                AA1[k]=-Gs[(size_t)i];
                 NMB[i]=k+1;
             }
             else NMB[i]=k+2;

@@ -3847,6 +3847,21 @@ FORCED_AIA:
    }
 
    IAstatus = GEM_IPM_InitialApproximation( );
+   if( base_param()->PsscLimitBounds >= 2 && IAstatus )
+   {   // pa_PsscLimitBounds 2: a start that is already the answer (pure phases only) keeps every amount within its limits: the simplex start works to pa_EPS, and an amount above its upper
+       // limit has zero weight in the stop test, so the solver would keep it. The balance refinement that follows repairs the totals.
+       long int nClip = 0;
+       for( long int j = 0; j < pm.L; j++ )
+       {
+           if( pm.DUL[j] < 1e6 && pm.Y[j] > pm.DUL[j] ) { pm.Y[j] = pm.DUL[j]; nClip++; }
+           else if( pm.DLL[j] > 0. && pm.Y[j] < pm.DLL[j] ) { pm.Y[j] = pm.DLL[j]; nClip++; }
+       }
+       if( nClip > 0 )
+       {
+           native_trace_decide( "startclip species=%ld", nClip );
+           ipm_logger->debug( "IPM solver: the start put {} species outside their limits; they start at the limit", nClip );
+       }
+   }
    state_probe( pm, "afterIA" );
    if( FILE* ntf = native_trace_file() )
    {
