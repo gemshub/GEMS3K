@@ -8709,8 +8709,18 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             }
             else if( pm.MK == 2 && optima_soft_unconverged )
             {
-                native_trace_decide( "hop-softfail restored=native" );
-                restoreNative( "not converged" );
+                // pa_HopLegCap > 0: a stalled leg is treated as a cut leg, so native's clean answer is reported as OK
+                native_trace_decide( "hop-softfail restored=native status=%s", ( capOn && !mkNative && !pzNative ) ? "ok" : "bad" );
+                restoreNative( "not converged", capOn );
+            }
+            else if( capOn && pm.MK == 0 && mkNative == 0 && pzNative == 0
+                     && pm.FX != kTotalGibbsEnergyUnset && FXsave != kTotalGibbsEnergyUnset
+                     && pm.FX > FXsave + 1e-9 * std::max( 1., std::fabs( FXsave ) ) )
+            {   // the leg converged to a higher G than native's clean answer: native's answer is the better minimum
+                native_trace_decide( "hop-higherg gopt=%.12e gnat=%.12e restored=native status=ok", pm.FX, FXsave );
+                ipm_logger->debug( "HOP: the Optima leg ended at a higher G ({}) than the GEMS3K IPM answer ({}); the IPM answer is kept",
+                                   pm.FX, FXsave );
+                restoreNative( "higher G", true );
             }
         }
         catch( TError& oerr )
