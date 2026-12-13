@@ -2115,6 +2115,10 @@ protected:
     /// phase's amount cannot be told apart at the solver's energy resolution. Read-only.
     /// In plain words: warns when the answer's split between phases is not well defined.
     void EnergyDeterminacyCheck();
+    /// Warns when the make-up of a present solution phase is not fixed by the energy: its members can be
+    /// exchanged with no change of the phase's elements and almost no change of G (for example a multi-site model
+    /// with more end members than site fractions). Leaves the answer unchanged.
+    void MakeupDeterminacyCheck();
     /// A species held at zero by ExcludeRedundantDCs() for the current call, with the
     /// metastability settings RestoreRedundantDCs() puts back.
     struct RedundantDCHold { long int j; char rlc; double dll, dul; };

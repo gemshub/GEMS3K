@@ -1590,18 +1590,27 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
             const bool alone = PhaseModelAlone( k );
             const char smod = pm.sMod[k][SPHAS_TYP];
             // pa_IpmWarmAbsent 2: a phase of two or three members is first scanned on a grid, one evaluation per point; the best
-            // point leads the starts (the iterated starts can use up the budget in a two-cycle and miss a minimum between them)
+            // point leads the starts (the iterated starts can use up the budget in a two-cycle and miss a minimum between them).
+            // A three-member grid includes its edges (one member at 1e-12), where the minimum can lie; the corners are starts already.
             if( base_param()->IpmWarmAbsent >= 2 && ( n == 2 || n == 3 ) && alone )
             {
                 const int g = n == 2 ? 20 : 8;
                 double bestG = 1e300; std::vector<double> yBest;
-                for( int i1 = 1; i1 < g; i1++ )
-                    for( int i2 = ( n == 3 ? 1 : 0 ); i2 <= ( n == 3 ? g - i1 - 1 : 0 ); i2++ )
+                for( int i1 = ( n == 3 ? 0 : 1 ); i1 <= ( n == 3 ? g : g - 1 ); i1++ )
+                    for( int i2 = 0; i2 <= ( n == 3 ? g - i1 : 0 ); i2++ )
                     {
                         std::vector<double> v( (size_t)n );
                         v[0] = (double)i1 / g;
                         if( n == 2 ) v[1] = 1. - v[0];
-                        else { v[1] = (double)i2 / g; v[2] = 1. - v[0] - v[1]; }
+                        else
+                        {
+                            const int i3 = g - i1 - i2;
+                            if( ( i1 == g ) || ( i2 == g ) || ( i3 == g ) ) continue;   // a corner
+                            v[1] = (double)i2 / g; v[2] = (double)i3 / g;
+                            double t = 0.;
+                            for( double& x : v ) { x = std::max( x, 1e-12 ); t += x; }
+                            for( double& x : v ) x /= t;
+                        }
                         restoreBase();
                         for( long int a = 0; a < n; a++ ) { pm.Wx[p0+a] = v[(size_t)a]; pm.lnGam[p0+a] = 0.; }
                         SolModActCoeff( k, smod );
@@ -1611,6 +1620,32 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
                         best = std::max( best, -tpd );
                         if( tpd < bestG ) { bestG = tpd; yBest = v; }
                     }
+                // Refine the best grid point: move one member against another in steps 1/16 .. 1/1024, keep each gain.
+                // A member does not go below 1e-12, so the search can follow an edge.
+                for( double step = 1. / 16.; !yBest.empty() && step > 1. / 1500. && evals < phaseEnd; step *= 0.5 )
+                {
+                    bool moved = true;
+                    while( moved && evals < phaseEnd )
+                    {
+                        moved = false;
+                        for( long int a = 0; a < n && !moved; a++ )
+                            for( long int b = 0; b < n && !moved; b++ )
+                            {
+                                if( a == b || yBest[(size_t)b] <= 1e-12 ) continue;
+                                std::vector<double> v = yBest;
+                                const double dx = std::min( step, v[(size_t)b] - 1e-12 );
+                                v[(size_t)a] += dx; v[(size_t)b] -= dx;
+                                restoreBase();
+                                for( long int q = 0; q < n; q++ ) { pm.Wx[p0+q] = v[(size_t)q]; pm.lnGam[p0+q] = 0.; }
+                                SolModActCoeff( k, smod );
+                                evals++;
+                                double tpd = 0.;
+                                for( long int q = 0; q < n; q++ ) tpd += v[(size_t)q] * ( log( v[(size_t)q] ) + pm.lnGam[p0+q] - c0[(size_t)q] );
+                                best = std::max( best, -tpd );
+                                if( tpd < bestG - 1e-15 ) { bestG = tpd; yBest = v; moved = true; }
+                            }
+                    }
+                }
                 if( !yBest.empty() ) starts.insert( starts.begin(), yBest );
             }
             for( std::vector<double> y : starts )
@@ -3232,6 +3267,203 @@ void TMultiBase::EnergyDeterminacyCheck()
     }
 }
 
+// MakeupDeterminacyCheck: is the make-up of each present solution phase fixed by the energy?
+// For a phase whose model can be evaluated alone, the exchanges of its members that keep the phase's element
+// content (the null space Z of its stoichiometry over members above 1e-6 of the phase, orthonormal columns)
+// leave every other phase unchanged. Along a unit exchange z the energy changes by (1/2) t^2 z'Hz (RT units), with
+//     H z = z/n - (sum z)/N_k + (d lnGamma/d n) z     (the last term by a central difference).
+// The least curvature lambda of Z'HZ fixes the exchange only to t = sqrt( 2 eps_G / lambda ) mol; t / N_k is
+// compared with pa_DeterminacyWarn. eps_G as in EnergyDeterminacyCheck(). The model state is put back.
+void TMultiBase::MakeupDeterminacyCheck()
+{
+    const long int N = pm.N, L = pm.L, FIs = pm.FIs;
+    const bool probe = getenv( "GEMS3K_DETERMINACY_PROBE" ) != nullptr;
+    const double warnRel = (double)base_param()->DeterminacyWarn;
+    if( ( !( warnRel > 0. ) && !probe ) || N < 1 || L < 1 || FIs < 1 || !pm.A || !pm.X || !pm.U || !pm.L1
+        || !pm.Wx || !pm.lnGam || !pm.XF || !phSolMod )
+        return;
+    auto active = [&]( long int j ) {
+        const double x = pm.X[j];
+        if( !( x > 0. ) ) return false;
+        if( pm.DUL && pm.DUL[j] < 1e6 && x >= pm.DUL[j] * ( 1. - 1e-9 ) ) return false;
+        if( pm.DLL && pm.DLL[j] > 0. && x <= pm.DLL[j] * ( 1. + 1e-9 ) ) return false;
+        return true;
+    };
+    double gabs = 0.;
+    for( long int j = 0; j < L; j++ )
+        if( active( j ) ) gabs += fabs( pm.X[j] * DC_DualChemicalPotential( pm.U, pm.A + j*N, pm.NR, j ) );
+    const double epsG = std::numeric_limits<double>::epsilon() * gabs;
+    if( !( epsG > 0. ) ) return;
+
+    // the trial model calls write these; all are put back at the end
+    struct Save { double* p; std::vector<double> v; };
+    std::vector<Save> saved;
+    auto keep = [&saved]( double* p, long int m ) { if( p && m > 0 ) saved.push_back( { p, std::vector<double>( p, p + m ) } ); };
+    keep( pm.Wx, L );  keep( pm.lnGam, L );  keep( pm.lnGmo, L );  keep( pm.Gamma, L );  keep( pm.FitVar, 5 );
+    const std::vector<double> smoothD = smoothPrevD_; const long int smoothIT = smoothPrevIT_;
+
+    long int nWarn = 0; double worstRel = 0.; std::string listed, worstName, worstPair; bool worstFlat = false;
+    for( long int k = 0, p0 = 0; k < FIs; p0 += pm.L1[k], k++ )
+    {
+        const long int n = pm.L1[k], p1 = std::min( p0 + n, L );
+        if( n < 2 || !( pm.XF[k] > pm.DSM ) || !PhaseModelAlone( k ) ) continue;
+        double Nk = 0.;
+        for( long int j = p0; j < p1; j++ ) Nk += std::max( pm.X[j], 0. );
+        if( !( Nk > 0. ) ) continue;
+        std::vector<long int> mem;   // members that take part in the exchanges
+        for( long int j = p0; j < p1; j++ ) if( active( j ) && pm.X[j] >= 1e-6 * Nk ) mem.push_back( j );
+        const long int na = (long int)mem.size();
+        if( na < 2 ) continue;
+        // orthonormal basis of the row space of the phase's stoichiometry, then its complement
+        std::vector<std::vector<double>> Q, Z;
+        auto residual = [na]( std::vector<double> r, const std::vector<std::vector<double>>& B ) {
+            for( const auto& q : B ) { double d = 0.; for( long int a = 0; a < na; a++ ) d += r[(size_t)a] * q[(size_t)a];
+                                       for( long int a = 0; a < na; a++ ) r[(size_t)a] -= d * q[(size_t)a]; }
+            return r; };
+        auto norm = [na]( const std::vector<double>& r ) { double s = 0.; for( long int a = 0; a < na; a++ ) s += r[(size_t)a] * r[(size_t)a]; return sqrt( s ); };
+        for( long int i = 0; i < N; i++ )
+        {
+            std::vector<double> r( (size_t)na );
+            for( long int a = 0; a < na; a++ ) r[(size_t)a] = pm.A[i + mem[(size_t)a]*N];
+            const double n0 = norm( r ); if( !( n0 > 0. ) ) continue;
+            r = residual( r, Q ); const double n1 = norm( r );
+            if( n1 > 1e-9 * n0 ) { for( double& e : r ) e /= n1; Q.push_back( r ); }
+        }
+        for( long int b = 0; b < na; b++ )
+        {
+            std::vector<double> r( (size_t)na, 0. ); r[(size_t)b] = 1.;
+            r = residual( residual( r, Q ), Z ); const double n1 = norm( r );
+            if( n1 > 1e-6 ) { for( double& e : r ) e /= n1; Z.push_back( r ); }
+        }
+        const long int nz = (long int)Z.size();
+        if( nz < 1 ) continue;
+
+        // H z for each basis exchange, from one model call per exchange
+        const char smod = pm.sMod[k][SPHAS_TYP];
+        std::vector<std::vector<double>> HZ( (size_t)nz, std::vector<double>( (size_t)na ) );
+        bool ok = true;
+        try
+        {
+            // central difference; the step moves the smallest member by at most 1e-4 of its amount
+            double xmin = Nk;
+            for( long int j : mem ) xmin = std::min( xmin, pm.X[j] );
+            const double h = 1e-4 * xmin;
+            std::vector<double> gp( (size_t)na );
+            for( long int b = 0; b < nz; b++ )
+            {
+                const std::vector<double>& z = Z[(size_t)b];
+                double sz = 0.; for( double e : z ) sz += e;
+                for( int sgn = 1; sgn >= -1; sgn -= 2 )
+                {
+                    const double Nt = Nk + sgn * h * sz;
+                    for( long int j = p0; j < p1; j++ ) { pm.Wx[j] = std::max( pm.X[j], 0. ) / Nt; pm.lnGam[j] = 0.; }
+                    for( long int a = 0; a < na; a++ ) pm.Wx[mem[(size_t)a]] = ( pm.X[mem[(size_t)a]] + sgn * h * z[(size_t)a] ) / Nt;
+                    SolModActCoeff( k, smod );
+                    if( sgn > 0 ) for( long int a = 0; a < na; a++ ) gp[(size_t)a] = pm.lnGam[mem[(size_t)a]];
+                }
+                for( long int a = 0; a < na; a++ )
+                {
+                    const long int j = mem[(size_t)a];
+                    HZ[(size_t)b][(size_t)a] = z[(size_t)a] / pm.X[j] - sz / Nk + ( gp[(size_t)a] - pm.lnGam[j] ) / ( 2. * h );
+                }
+            }
+        }
+        catch( ... ) { ok = false; }
+        try
+        {   // the model holds the final composition again
+            for( long int j = p0; j < p1; j++ ) { pm.Wx[j] = std::max( pm.X[j], 0. ) / Nk; pm.lnGam[j] = 0.; }
+            SolModActCoeff( k, smod );
+        }
+        catch( ... ) {}
+        if( !ok ) continue;
+
+        // least curvature of M = Z'HZ (symmetric part), by cyclic Jacobi rotations
+        std::vector<double> M( (size_t)(nz*nz) ), V( (size_t)(nz*nz), 0. );
+        for( long int r = 0; r < nz; r++ )
+            for( long int c = 0; c < nz; c++ )
+            {
+                double s1 = 0., s2 = 0.;
+                for( long int a = 0; a < na; a++ ) { s1 += Z[(size_t)r][(size_t)a] * HZ[(size_t)c][(size_t)a];
+                                                     s2 += Z[(size_t)c][(size_t)a] * HZ[(size_t)r][(size_t)a]; }
+                M[(size_t)(r*nz + c)] = 0.5 * ( s1 + s2 );
+            }
+        double meanDiag = 0., idealScale = 0.;   // idealScale: mean ideal-mixing curvature sum z^2/n of the exchanges
+        for( long int r = 0; r < nz; r++ )
+        {
+            V[(size_t)(r*nz + r)] = 1.; meanDiag += fabs( M[(size_t)(r*nz + r)] ) / nz;
+            for( long int a = 0; a < na; a++ ) idealScale += Z[(size_t)r][(size_t)a] * Z[(size_t)r][(size_t)a] / pm.X[mem[(size_t)a]] / nz;
+        }
+        for( int sweep = 0; sweep < 50; sweep++ )
+        {
+            double off = 0.;
+            for( long int r = 0; r < nz; r++ ) for( long int c = r+1; c < nz; c++ ) off += M[(size_t)(r*nz + c)] * M[(size_t)(r*nz + c)];
+            if( !( off > 1e-30 * meanDiag * meanDiag ) ) break;
+            for( long int p = 0; p < nz; p++ )
+                for( long int q = p+1; q < nz; q++ )
+                {
+                    const double apq = M[(size_t)(p*nz + q)];
+                    if( apq == 0. ) continue;
+                    const double th = 0.5 * atan2( 2. * apq, M[(size_t)(q*nz + q)] - M[(size_t)(p*nz + p)] );
+                    const double cs = cos( th ), sn = sin( th );
+                    for( long int i = 0; i < nz; i++ )
+                    {
+                        const double mip = M[(size_t)(i*nz + p)], miq = M[(size_t)(i*nz + q)];
+                        M[(size_t)(i*nz + p)] = cs * mip - sn * miq; M[(size_t)(i*nz + q)] = sn * mip + cs * miq;
+                    }
+                    for( long int i = 0; i < nz; i++ )
+                    {
+                        const double mpi = M[(size_t)(p*nz + i)], mqi = M[(size_t)(q*nz + i)];
+                        M[(size_t)(p*nz + i)] = cs * mpi - sn * mqi; M[(size_t)(q*nz + i)] = sn * mpi + cs * mqi;
+                    }
+                    for( long int i = 0; i < nz; i++ )
+                    {
+                        const double vip = V[(size_t)(i*nz + p)], viq = V[(size_t)(i*nz + q)];
+                        V[(size_t)(i*nz + p)] = cs * vip - sn * viq; V[(size_t)(i*nz + q)] = sn * vip + cs * viq;
+                    }
+                }
+        }
+        long int e = 0;
+        for( long int r = 1; r < nz; r++ ) if( M[(size_t)(r*nz + r)] < M[(size_t)(e*nz + e)] ) e = r;
+        const double lam = M[(size_t)(e*nz + e)];
+        const bool flat = !( lam > 1e-3 * idealScale );   // no curvature above the noise of the difference
+        const double rel = flat ? std::numeric_limits<double>::infinity() : sqrt( 2. * epsG / lam ) / Nk;
+        // the two members that move most along the least-curved exchange
+        std::vector<double> d( (size_t)na, 0. );
+        for( long int r = 0; r < nz; r++ ) for( long int a = 0; a < na; a++ ) d[(size_t)a] += V[(size_t)(r*nz + e)] * Z[(size_t)r][(size_t)a];
+        long int a1 = 0, a2 = -1;
+        for( long int a = 1; a < na; a++ ) if( fabs( d[(size_t)a] ) > fabs( d[(size_t)a1] ) ) a1 = a;
+        for( long int a = 0; a < na; a++ ) if( a != a1 && ( a2 < 0 || fabs( d[(size_t)a] ) > fabs( d[(size_t)a2] ) ) ) a2 = a;
+        const std::string name = trace_safe_name( char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) );
+        const std::string pair = trace_safe_name( char_array_to_string( pm.SM[mem[(size_t)a1]], MAXDCNAME ) ) + "/"
+                               + trace_safe_name( char_array_to_string( pm.SM[mem[(size_t)a2]], MAXDCNAME ) );
+        if( probe )
+            fprintf( stderr, "DETPROBE makeup phase=%s members=%ld exchanges=%ld lambda=%.3e ideal=%.3e rel=%.3e pair=%s\n",
+                     name.c_str(), na, nz, lam, idealScale, rel, pair.c_str() );
+        if( probe )
+            for( long int a = 0; a < na; a++ )
+                fprintf( stderr, "DETPROBE makeup-dir phase=%s member=%s d=%+.6e\n", name.c_str(),
+                         trace_safe_name( char_array_to_string( pm.SM[mem[(size_t)a]], MAXDCNAME ) ).c_str(), d[(size_t)a] );
+        if( warnRel > 0. && rel >= warnRel )
+        {
+            nWarn++;
+            listed += ( listed.empty() ? "" : ", " ) + name + ( flat ? std::string( " (not fixed)" ) : fmt::format( " ({:.2g} %)", 100. * rel ) );
+            if( rel > worstRel || worstName.empty() ) { worstRel = rel; worstName = name; worstPair = pair; worstFlat = flat; }
+        }
+    }
+    for( const Save& c : saved ) std::copy( c.v.begin(), c.v.end(), c.p );
+    smoothPrevD_ = smoothD; smoothPrevIT_ = smoothIT;
+    if( nWarn == 0 ) return;
+    const bool firstTime = first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "undetermined-makeup" );
+    gems_logger->log( firstTime ? spdlog::level::warn : spdlog::level::debug,
+        "The make-up of {} solution phase(s) is not fixed by the energy (worst: {}, {}). Its members can be exchanged "
+        "(mainly {}) with no measurable change of G. The phase amount and its element content are valid. The split "
+        "between the members, and properties that depend on it (for example the volume), are approximate. Phases: {}",
+        nWarn, worstName, worstFlat ? std::string( "not fixed at all" ) : fmt::format( "fixed only to +-{:.2g} %", 100. * worstRel ),
+        worstPair, listed );
+    native_trace_decide( "undetermined-makeup phases=%ld threshold=%.0e worst=%.2e list=%s",
+                         (long)nWarn, warnRel, worstFlat ? 1e300 : worstRel, listed.c_str() );
+}
+
 // A solid phase at a trace amount barely moves, because each step is scaled by the amount itself.
 // If it still tends to grow at the end, the answer may stop short of equilibrium: say so. A single solid
 // left out while it would form (stability index below the insertion threshold) is treated the same way.
@@ -4159,6 +4391,7 @@ FORCED_AIA:
        if( !pm.pNP || present != determinacyPhases_ )
        {
            EnergyDeterminacyCheck();
+           MakeupDeterminacyCheck();
            determinacyPhases_ = present;
        }
        StrandedElementCheck();
