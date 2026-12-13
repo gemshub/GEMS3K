@@ -383,7 +383,7 @@ hand, the project is not correct. To change them, export the project again from 
 
 | Setting | Default | What it does | When it can help | Other values |
 |---|---|---|---|---|
-| `pa_DeterminacyWarn` | 0.01 | Writes a warning when the energy fixes the amount of a phase in the result only to worse than this relative uncertainty. Small amounts are then not reliable. A warm calculation does this check only if the set of phases changed. | Keep it on. It tells you when you must not trust the reported small amounts. | 0 = no warning. |
+| `pa_DeterminacyWarn` | 0.01 | Writes a warning when the energy fixes the amount of a phase in the result only to worse than this relative uncertainty. Small amounts are then not reliable. The same setting also controls a second warning: the energy does not fix the make-up of a solution phase. This occurs in multi-site models that have more end members than site fractions, for example CASH+ and CSH models. The phase amount and its element totals are then correct. The split between the end members is not fixed, and the phase volume can change with this split. A warm calculation does these checks only if the set of phases changed. | Keep it on. It tells you when you must not trust the reported small amounts or the end-member split. | 0 = no warnings. |
 
 ### Both solvers — rescue of failed calls
 
