@@ -1604,7 +1604,7 @@ public:
     /// After a warm solve: the index of an absent solid solution that is supersaturated by its own exact
     /// stability index (ReportAbsentPhaseIndexes()), or -1 if there is none.
     /// The solve is then repeated from a cold start.
-    long int WarmAbsentSolutionCheck();
+    long int WarmAbsentSolutionCheck( double absentBelow = -1. );   ///< absentBelow < 0: a phase counts as absent at or below pa_DS
     /// The leveled solution: species Gibbs LP plus mixed phases at their best compositions,
     /// priced by a tangent-plane search (ipm_level.cpp). Used by the native start and by Optima.
     bool ColumnGenerationSeed( std::vector<double>& nOut, double tol );

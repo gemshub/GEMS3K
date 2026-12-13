@@ -2275,9 +2275,11 @@ long int TNode::GEM_run_single( bool uPrimalSol )
 #ifdef USE_OPTIMA_SOLVER
             NoProgArm arm( CNode->dt <= 0. && multi_ptr()->GetControlConditions().empty()
                            && multi_ptr()->base_param()->NativeOptimaFinish > 0 );
+            bool tpChangedHere = false, warmHere = false;   // this call: new T or P, warm start (pa_IpmWarmAbsent 2)
             try
             {
                 // an error here may be recovered below: it is logged there only if it is not
+                tpChangedHere = pmm->pTPD < 2; warmHere = pmm->pNP != 0;   // read after a rescue (pa_IpmWarmAbsent 2)
                 struct HandledErrors { HandledErrors() { g_errorsHandledByCaller++; } ~HandledErrors() { g_errorsHandledByCaller--; } } handled;
                 // pa_NoWaterLogO2: no aqueous phase and nothing fixes the redox level: the Optima path with the O2 target
                 double nwSec = 0.;
@@ -2321,7 +2323,27 @@ long int TNode::GEM_run_single( bool uPrimalSol )
                     }
                 }
                 else
+                {
                     CalcTime = multi_ptr()->GetPM()->t_elap_sec + optSec;
+                    // pa_IpmWarmAbsent 2: a warm call after a change of T or P that ended through the rescue gets the same
+                    // check of absent phases as the normal warm path; a phase that lowers G sends the call to a cold solve
+                    extern thread_local bool g_tpChangedCall;
+                    g_tpChangedCall = tpChangedHere;   // the rescue's own start reset it
+                    if( warmHere && tpChangedHere && multi_ptr()->base_param()->IpmWarmAbsent >= 2
+                        && multi_ptr()->WarmAbsentSolutionCheck( [&]() { double t = 0.; for( long int kk = 0; kk < pmm->FI; kk++ ) t += pmm->XF[kk];
+                                                                         return 1e-9 * t; }() ) >= 0 )   // an Optima answer keeps absent phases at a floor amount
+                    {
+                        native_trace_decide( "warmabsent-after-rescue cold=1" );
+                        pmm->pNP = 0;
+                        const long int fia0 = NumIterFIA, ipm0 = NumIterIPM;
+                        try
+                        {
+                            CalcTime += multi_ptr()->CalculateEquilibriumState( NumIterFIA, NumIterIPM );
+                            NumIterFIA += fia0; NumIterIPM += ipm0;
+                        }
+                        catch( TError& ) { native_trace_decide( "warmabsent-after-rescue ok=0" ); throw; }
+                    }
+                }
             }
 #else
             CalcTime = multi_ptr()->CalculateEquilibriumState( /*RefineLoops,*/ NumIterFIA, NumIterIPM  );

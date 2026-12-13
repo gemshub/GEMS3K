@@ -1509,6 +1509,7 @@ bool TMultiBase::PhaseModelAlone( long int k ) const
 // index is log10 of the sum of a_j / gamma_j there. Every composition tried gives a valid lower
 // bound, so the best one seen is kept if the repeat does not settle.
 // In plain words: gives a missing mixed phase a real saturation index, not a placeholder.
+static thread_local double s_absentBelow = -1.;   // WarmAbsentSolutionCheck(): absent threshold after an Optima answer
 long int TMultiBase::ReportAbsentPhaseIndexes()
 {
     if( !pm.X || !pm.XF || !pm.XFA || !pm.L1 || !pm.U || !pm.A || !pm.lnGam || !pm.Falp
@@ -1527,7 +1528,7 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
             continue;
         if( pm.sMod[k][SGM_MODE] == SM_IDEAL || pm.sMod[k][SPHAS_TYP] == SM_IDEAL )
             continue;
-        if( !( pm.XF[k] <= pm.DSM ) )
+        if( !( pm.XF[k] <= ( s_absentBelow < 0. ? pm.DSM : s_absentBelow ) ) )
             continue;
         bool allOne = true;
         for( long int j = p0; j < p1; j++ )
@@ -1885,14 +1886,16 @@ struct WarmRedox
 };
 
 
-long int TMultiBase::WarmAbsentSolutionCheck()
+long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
 {
     if( base_param()->IpmWarmAbsent <= 0 || !pm.Falp || !pm.XF || !pm.L1 )
         return -1;
     // the rough index used by phase selection can call a non-ideal solution unstable when both end members are
     // absent; the exact index from the phase's own best composition decides here
     // a zero count means only that no index needed a new value; the scan below still reads them all
+    s_absentBelow = absentBelow;
     ReportAbsentPhaseIndexes();
+    s_absentBelow = -1.;
     long int kWorst = -1;
     // pa_IpmWarmAbsent 2: the index from the phase's own best composition is exact, so a small positive value already means the
     // phase lowers G (near a phase boundary the drive is small although the amount can be large)
@@ -1902,7 +1905,7 @@ long int TMultiBase::WarmAbsentSolutionCheck()
     WarmRedox redox( *this );
     for( long int k = 0, p0 = 0; k < pm.FIs; p0 += pm.L1[k], k++ )
     {
-        if( !( pm.L1[k] > 1 && pm.XF[k] <= pm.DSM && pm.Falp[k] > worst ) )
+        if( !( pm.L1[k] > 1 && pm.XF[k] <= ( absentBelow < 0. ? pm.DSM : absentBelow ) && pm.Falp[k] > worst ) )
             continue;
         // a phase whose members are all held at their upper limits cannot form, whatever its index says
         bool canGrow = !pm.DUL;
@@ -3346,6 +3349,70 @@ bool TMultiBase::TracePolish( double fracTrace )
     for( long int i = 0; i < N; i++ ) nOk += ok[(size_t)i];
     if( !nOk ) { putBackTotals(); return false; }
 
+    // A dry first sweep: if no polished element's potential or amounts would change, the polish would end with "nothing moved"
+    // and put the exact state back; return at once, without the copy of the whole state.
+    {
+        auto muD = [&]( long int j ) { double sm = 0.; for( long int l = 0; l < N; l++ ) sm += pm.U[l] * pm.A[l + j*N]; return sm; };
+        bool change = false;
+        for( long int i = 0; i < N && !change; i++ )
+        {
+            if( !ok[(size_t)i] ) continue;
+            const double ui = pm.U[i];
+            std::vector<long int> S, P;
+            double fixedB = 0.;
+            for( long int j = 0; j < L; j++ )
+            {
+                const double a = pm.A[i + j*N];
+                if( a == 0. ) continue;
+                if( kind[(size_t)j] == 1 ) S.push_back( j );
+                else if( kind[(size_t)j] == 2 && ignored[(size_t)j] ) continue;
+                else if( kind[(size_t)j] == 2 && !( pm.DUL && pm.DUL[j] <= 0. ) ) P.push_back( j );
+                else fixedB += a * pm.X[j];
+            }
+            const double T = pm.B[i] - fixedB;
+            if( !( T > 0. ) ) continue;
+            std::vector<double> base( S.size() );
+            for( size_t q = 0; q < S.size(); q++ ) { const long int j = S[q]; base[q] = muD( j ) - pm.A[i + j*N] * ui - C[(size_t)j]; }
+            auto g = [&]( double u, double* dg ) {
+                double sm = 0., d = 0.;
+                for( size_t q = 0; q < S.size(); q++ )
+                {   const double a = pm.A[i + S[q]*N], x = exp( std::min( base[q] + a * u, 700. ) ); sm += a * x; d += a * a * x; }
+                if( dg ) *dg = d;
+                return sm; };
+            double uCap = 1e300; long int pCap = -1;
+            for( long int pp : P )
+            {   const double a = pm.A[i + pp*N];
+                const double cap = ( C[(size_t)pp] - ( muD( pp ) - a * ui ) ) / a;
+                if( cap < uCap ) { uCap = cap; pCap = pp; } }
+            double u = ui, y = 0.;
+            if( S.empty() )
+            {   if( pCap < 0 ) continue; u = uCap; y = T / pm.A[i + pCap*N]; }
+            else
+            {
+                for( int it = 0; it < 100; it++ )
+                {   double dg; const double gv = g( u, &dg );
+                    if( !( gv > 0. ) || !( dg > 0. ) ) { u += 5.; continue; }
+                    double du = ( log( T ) - log( gv ) ) * gv / dg;
+                    du = std::max( -5., std::min( 5., du ) );
+                    u += du;
+                    if( fabs( du ) < 1e-13 * std::max( 1., fabs( u ) ) ) break; }
+                if( pCap >= 0 && u > uCap )
+                {   u = uCap; y = std::max( 0., ( T - g( uCap, nullptr ) ) / pm.A[i + pCap*N] ); }
+            }
+            if( fabs( u - ui ) >= 1e-12 ) { change = true; break; }
+            double moved = 0.;
+            for( size_t q = 0; q < S.size(); q++ )
+                moved += fabs( pm.A[i + S[q]*N] * ( exp( std::min( base[q] + pm.A[i + S[q]*N] * u, 700. ) ) - pm.X[S[q]] ) );
+            for( long int pp : P ) moved += fabs( pm.A[i + pp*N] * ( ( pp == pCap ? y : 0. ) - pm.X[pp] ) );
+            if( moved > 1e-9 * pm.B[i] ) change = true;
+        }
+        if( !change )
+        {
+            native_trace_decide( "tracepolish-dry ics=%ld nothing=1", nOk );
+            putBackTotals();
+            return false;
+        }
+    }
     // An exact copy, to put everything back if the result is not better.
     std::unique_ptr<TMultiBase> saved( new TMultiBase( node1 ) );
     saved->set_def();
