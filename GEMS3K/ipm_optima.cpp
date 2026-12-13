@@ -2989,6 +2989,9 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
 double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long int& NumIterIPM, bool referenceMode,
                                                     bool runKinetics )
 {
+    // the mass of the solid phases (pmXs in GEMSGUI) of the returned answer, as the GEMS3K IPM solver sets it;
+    // made when the call ends, after the scaling is undone
+    struct SolidMassAtExit { TMultiBase* m; ~SolidMassAtExit() { m->pm.FitVar[0] = m->bfc_mass(); } } solidMassAtExit{ this };
     gems3k_timing::Scope timing( gems3k_timing::OptimaCall );
     gems3k_clear_tpd_memo_outside_gem_run();
     g_optimaCallStart = std::chrono::steady_clock::now();
@@ -8461,6 +8464,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
 double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int& NumIterIPM,
                                                  bool warmNative )
 {
+    // the mass of the solid phases (pmXs in GEMSGUI) of the returned answer, as the GEMS3K IPM solver sets it;
+    // made when the call ends, after the scaling is undone
+    struct SolidMassAtExit { TMultiBase* m; ~SolidMassAtExit() { m->pm.FitVar[0] = m->bfc_mass(); } } solidMassAtExit{ this };
     long int fiaN = 0, ipmN = 0;
     bool nativeOk = true;
     bool noProgWarm = false;   // pa_IpmNoProgress stopped the native leg: Optima starts warm from its last state
