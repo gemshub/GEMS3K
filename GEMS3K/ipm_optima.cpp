@@ -8685,6 +8685,15 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         } legBudget( capOn ? kHopLegCap : -1 );
         // the leg used all its steps (other stop rules also empty the budget, so count the steps)
         auto capHit = [&]() { return capOn && ipmO >= kHopLegCap && ( legBudget.outer < 0 || legBudget.outer > kHopLegCap ); };
+        // native's answer is reported as OK only for the problem native solved: no cancel, no target added by the leg
+        // (for example the automatic O2 target of a dry system), and the same bulk composition
+        auto sameProblem = [&]() {
+            if( CalculationCancelled() || !optima_control_conditions.empty() )
+                return false;
+            for( long int i = 0; i < pm.N; i++ )
+                if( std::fabs( pm.B[i] - Bsave[(size_t)i] ) > 1e-9 * std::max( std::fabs( Bsave[(size_t)i] ), 1e-20 ) )
+                    return false;
+            return true; };
         try
         {
             calcTime += CalculateEquilibriumStateOptima( fiaO, ipmO, false,
@@ -8702,18 +8711,20 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
                                          kHopLegCap, pm.FX, FXsave );
                 else
                 {
+                    const bool asOk = sameProblem();
                     native_trace_decide( "hop-legcap cap=%ld path=returned mk=%ld gopt=%.12e gnat=%.12e restored=native status=%s",
-                                         kHopLegCap, (long)pm.MK, pm.FX, FXsave, ( mkNative || pzNative ) ? "bad" : "ok" );
-                    restoreNative( "leg cut at pa_HopLegCap", true );
+                                         kHopLegCap, (long)pm.MK, pm.FX, FXsave, ( asOk && !mkNative && !pzNative ) ? "ok" : "bad" );
+                    restoreNative( "leg cut at pa_HopLegCap", asOk );
                 }
             }
             else if( pm.MK == 2 && optima_soft_unconverged )
             {
                 // pa_HopLegCap > 0: a stalled leg is treated as a cut leg, so native's clean answer is reported as OK
-                native_trace_decide( "hop-softfail restored=native status=%s", ( capOn && !mkNative && !pzNative ) ? "ok" : "bad" );
-                restoreNative( "not converged", capOn );
+                const bool asOk = capOn && sameProblem();
+                native_trace_decide( "hop-softfail restored=native status=%s", ( asOk && !mkNative && !pzNative ) ? "ok" : "bad" );
+                restoreNative( "not converged", asOk );
             }
-            else if( capOn && pm.MK == 0 && mkNative == 0 && pzNative == 0
+            else if( capOn && pm.MK == 0 && mkNative == 0 && pzNative == 0 && sameProblem()
                      && pm.FX != kTotalGibbsEnergyUnset && FXsave != kTotalGibbsEnergyUnset
                      && pm.FX > FXsave + 1e-9 * std::max( 1., std::fabs( FXsave ) ) )
             {   // the leg converged to a higher G than native's clean answer: native's answer is the better minimum
@@ -8728,10 +8739,11 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             // fiaO/ipmO were set by CalculateEquilibriumStateOptima()'s own catch before it
             // re-threw; the iterations spent are kept, only the state is discarded.
             const bool cut = capHit();
+            const bool asOk = cut && sameProblem();
             if( cut )
                 native_trace_decide( "hop-legcap cap=%ld path=thrown restored=native status=%s", kHopLegCap,
-                                     ( mkNative || pzNative ) ? "bad" : "ok" );
-            restoreNative( oerr.title + ": " + oerr.mess, cut );
+                                     ( asOk && !mkNative && !pzNative ) ? "ok" : "bad" );
+            restoreNative( oerr.title + ": " + oerr.mess, asOk );
         }
     }
 
