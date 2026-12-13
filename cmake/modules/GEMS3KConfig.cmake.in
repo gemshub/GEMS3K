@@ -26,5 +26,12 @@ if(@USE_OPTIMA_SOLVER@)
     endif()
 endif()
 
+# spdlog::spdlog is a public dependency of the exported targets when built without ThermoFun
+# (with ThermoFun, the ThermoFun package brings it in).
+if(NOT @USE_THERMOFUN@ AND @USE_SPDLOG_PRECOMPILED@)
+    include(CMakeFindDependencyMacro)
+    find_dependency(spdlog CONFIG)
+endif()
+
 # Recommended check at the end of a cmake config file.
 check_required_components(GEMS3K)
