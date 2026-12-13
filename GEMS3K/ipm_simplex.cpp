@@ -32,6 +32,7 @@
 #include "activities.h"
 #include "kinetics.h"
 #include "v_service.h"
+#include <exception>
 thread_local bool g_tpChangedCall = false;   // this call has new temperature or pressure (or a new system)
 
 /// Calculation of LPP-based automatic initial approximation of the primal vector x.
@@ -523,11 +524,17 @@ extern thread_local unsigned long g_balanceQrEpoch;   // ipm_main.cpp
 
 void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
 
+extern thread_local bool g_phasePropsDone;   // ipm_chemical3.cpp
+
 double TMultiBase::CalculateEquilibriumState(  long int& NumIterFIA, long int& NumIterIPM, bool runKinetics )
 {
   gems3k_timing::Scope timing( gems3k_timing::Native );
   gems3k_clear_tpd_memo_outside_gem_run();
   double ScFact=1.;
+  // the integral properties of the solution phases of the answer, also on paths that end before the final activity step
+  g_phasePropsDone = false;
+  struct PhasePropsAtExit { TMultiBase* m; int ex = std::uncaught_exceptions();
+      ~PhasePropsAtExit() { if( std::uncaught_exceptions() == ex ) m->PhasePropertiesAtExit(); } } phasePropsAtExit{ this };
 
   InitalizeGEM_IPM_Data();
   g_balanceQrEpoch++;   // a new solve: the balance-step QR factor is made again

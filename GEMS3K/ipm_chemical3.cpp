@@ -32,6 +32,19 @@
 #include "v_detail.h"
 #include "v_service.h"
 
+// set when the integral properties of the solution phases (GPh, HPh, ...) are made in the current call
+thread_local bool g_phasePropsDone = false;
+
+// Makes the integral properties of the solution phases of the answer if this call has not made them yet
+// (the Optima path, and native paths that end before the final activity step).
+void TMultiBase::PhasePropertiesAtExit( bool force )
+{
+    if( g_phasePropsDone && !force )
+        return;
+    try { CalculateActivityCoefficients( LINK_PP_MODE ); }
+    catch( ... ) { }   // the properties stay as they were; the answer itself is not changed
+}
+
 /// Returns current value of smoothing factor for chemical potentials of highly non-ideal DCs
 // added 18.06.2008 DK
 double TMultiBase::SmoothingFactor( )
@@ -401,6 +414,7 @@ TMultiBase::CalculateActivityCoefficients( long int LinkMode  )
         break;
 
     case LINK_PP_MODE: // Mode of calculation of integral solution phase properties
+        g_phasePropsDone = true;
         for( k=0; k<pm.FIs; k++ )
         { // loop on solution phases
             jb = je;

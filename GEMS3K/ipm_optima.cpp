@@ -37,6 +37,7 @@
 //-------------------------------------------------------------------
 //
 
+#include <exception>
 #include <map>
 #include "gems3k_timing.h"
 #include <chrono>
@@ -2986,12 +2987,17 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
     return discard();
 }
 
+extern thread_local bool g_phasePropsDone;   // ipm_chemical3.cpp
+
 double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long int& NumIterIPM, bool referenceMode,
                                                     bool runKinetics )
 {
     // the mass of the solid phases (pmXs in GEMSGUI) of the returned answer, as the GEMS3K IPM solver sets it;
     // made when the call ends, after the scaling is undone
-    struct SolidMassAtExit { TMultiBase* m; ~SolidMassAtExit() { m->pm.FitVar[0] = m->bfc_mass(); } } solidMassAtExit{ this };
+    // and the integral properties of its solution phases (GPh, HPh, SPh, CPh, VPh, APh, UPh), on a normal exit
+    struct SolidMassAtExit { TMultiBase* m; int ex = std::uncaught_exceptions();
+        ~SolidMassAtExit() { m->pm.FitVar[0] = m->bfc_mass(); if( std::uncaught_exceptions() == ex ) m->PhasePropertiesAtExit(); } } solidMassAtExit{ this };
+    g_phasePropsDone = false;
     gems3k_timing::Scope timing( gems3k_timing::OptimaCall );
     gems3k_clear_tpd_memo_outside_gem_run();
     g_optimaCallStart = std::chrono::steady_clock::now();
@@ -8466,7 +8472,9 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
 {
     // the mass of the solid phases (pmXs in GEMSGUI) of the returned answer, as the GEMS3K IPM solver sets it;
     // made when the call ends, after the scaling is undone
-    struct SolidMassAtExit { TMultiBase* m; ~SolidMassAtExit() { m->pm.FitVar[0] = m->bfc_mass(); } } solidMassAtExit{ this };
+    // and the integral properties of its solution phases (GPh, HPh, SPh, CPh, VPh, APh, UPh), on a normal exit
+    struct SolidMassAtExit { TMultiBase* m; int ex = std::uncaught_exceptions();
+        ~SolidMassAtExit() { m->pm.FitVar[0] = m->bfc_mass(); if( std::uncaught_exceptions() == ex ) m->PhasePropertiesAtExit( true ); } } solidMassAtExit{ this };
     long int fiaN = 0, ipmN = 0;
     bool nativeOk = true;
     bool noProgWarm = false;   // pa_IpmNoProgress stopped the native leg: Optima starts warm from its last state

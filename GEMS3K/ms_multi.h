@@ -2053,6 +2053,8 @@ protected:
     void SetSmoothingFactor( long int mode ); // new smoothing function (3 variants)
     // Main call for calculation of activity coefficients on IPM iterations
     long int CalculateActivityCoefficients( long int LinkMode );
+    /// Makes the integral properties of the solution phases of the answer if the current call has not made them.
+    void PhasePropertiesAtExit( bool force = false );
     // Built-in activity coefficient models
     // Generic solution model calls
     void SolModCreate( long int jb, long int jmb, long int jsb, long int jpb, long int jdb,
