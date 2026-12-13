@@ -50,6 +50,8 @@ TSolMod::TSolMod( SolutionData *sd ):
     DC_Names = sd->arSM;
     if( sd->MwH2O > 0. )
         MwH2O = sd->MwH2O;
+    if( sd->MwMolal > 0. )
+        MwMolal = sd->MwMolal;
 //   NlPh = sd->NlPhs;
 //    NlPc = sd->NlPhC;
     NDQFpc = sd->NDQFpDC;

@@ -86,6 +86,7 @@ enum tp_codes {  /// codes for fluid subroutines in EoS models (see v_mod.h)
 struct SolutionData {
     std::string phaseName;
     double MwH2O = 0.;    ///< molar mass of the solvent water in the system, g/mol (0: GEMS3K_H2O_MOLAR_MASS)
+    double MwMolal = 0.;  ///< molar mass of water that converts amounts to molalities, g/mol (0: GEMS3K_H2O_MOLAR_MASS)
     long int NSpecies=1;  ///< Number of species (end members) in the phase
     long int NParams=0;   ///< Total number of non-zero interaction parameters
     long int NPcoefs=0;   ///< Number of coefficients per interaction parameter
@@ -258,6 +259,7 @@ class TSolMod
 
         double R_CONST; ///< R constant
         double MwH2O = GEMS3K_H2O_MOLAR_MASS;   ///< molar mass of the solvent water, g/mol (the system's value when known)
+        double MwMolal = GEMS3K_H2O_MOLAR_MASS; ///< molar mass of water that converts amounts to molalities, g/mol
         double Tk;    	///< Temperature, K
         double Pbar;  	///< Pressure, bar
 
@@ -440,6 +442,8 @@ class TSolMod
 
         /// Sets the molar mass of the solvent water, g/mol (0: GEMS3K_H2O_MOLAR_MASS).
         void setSolventMolarMass( double mw ) { MwH2O = mw > 0. ? mw : GEMS3K_H2O_MOLAR_MASS; }
+        /// Sets the molar mass of water that converts amounts to molalities, g/mol (0: GEMS3K_H2O_MOLAR_MASS).
+        void setMolalityWaterMass( double mw ) { MwMolal = mw > 0. ? mw : GEMS3K_H2O_MOLAR_MASS; }
 
         // copy activity coefficients into provided array lngamma
 		inline void Get_lnGamma( double* lngamma )		

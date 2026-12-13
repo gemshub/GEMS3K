@@ -447,7 +447,7 @@ template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
     }
     for( long int j = 0; j < NComp; j++ )
         out[j] = R( 0. );
-    out[w] = - log( 1. + (MwH2O/1000.) * mt );
+    out[w] = - log( 1. + (MwMolal/1000.) * mt );   // Mw of the molalities: the solver's x(H2O)
     if( is < 1e-6 )
         return;   // MixMod() gives zero there
     const R sqI = sqrt( is );

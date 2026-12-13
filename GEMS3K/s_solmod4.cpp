@@ -486,6 +486,7 @@ long int THelgeson::IdealProp( double *Zid )
 
 
 /// The same equations as MixMod(), written on the molalities only: x(H2O) = 1 / (1 + Mw * sum m).
+/// Mw is the water molar mass of the molalities, so x(H2O) is the solver's mole fraction.
 template<class R> void THelgeson::lnGammaFromMolalitiesT( const R* mm, R* out ) const
 {
     const long int w = NComp - 1;
@@ -497,7 +498,7 @@ template<class R> void THelgeson::lnGammaFromMolalitiesT( const R* mm, R* out ) 
         is += 0.5 * z[j] * z[j] * mm[j];
         mt += mm[j];
     }
-    const R xw = 1. / ( 1. + (MwH2O/1000.) * mt );
+    const R xw = 1. / ( 1. + (MwMolal/1000.) * mt );
     R Lgam = log( xw ) / lg_to_ln;
     if( Lgam < -0.7 )
         Lgam = R( -0.7 );   // the truncation of MixMod(): no slope
@@ -1151,7 +1152,7 @@ template<class R> void TDavies::lnGammaFromMolalitiesT( const R* mm, R* out ) co
         mt += mm[j];
         zt += z[j] * z[j] * mm[j];
     }
-    const R lnxw = - log( 1. + (MwH2O/1000.) * mt );
+    const R lnxw = - log( 1. + (MwMolal/1000.) * mt );
     R Lgam = lnxw / lg_to_ln;
     if( Lgam < -0.7 )
         Lgam = R( -0.7 );   // the truncation of MixMod(): no slope

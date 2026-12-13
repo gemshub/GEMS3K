@@ -499,6 +499,8 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
     // pa_SystemWaterMass: the models use the molar mass of the system's water, as the molalities do
     const BASE_PARAM* bp = activitySettings();
     sd.MwH2O = ( bp->SystemWaterMass > 0 && act.LO >= 0 && act.LO < act.L && act.MM[act.LO] > 0. ) ? act.MM[act.LO] : 0.;
+    // the molalities always use the system's water molar mass
+    sd.MwMolal = ( act.LO >= 0 && act.LO < act.L && act.MM[act.LO] > 0. ) ? act.MM[act.LO] : 0.;
     sd.NParams = act.LsMod[k*3];      // Number of interaction parameters
     sd.NPcoefs = act.LsMod[k*3+2];    // and number of coefs per parameter in PMc table
     sd.MaxOrder =  act.LsMod[k*3+1];  // max. parameter order (cols in IPx)
@@ -520,6 +522,7 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
                 phSolMod[k]->UpdatePT( act.Tc, act.P );
                 // the settings can change between calculations: set them again on the reused model
                 phSolMod[k]->setSolventMolarMass( sd.MwH2O );
+                phSolMod[k]->setMolalityWaterMass( sd.MwMolal );
                 if( auto* sit = dynamic_cast<TSIT*>( phSolMod[k] ) )
                 {
                     sit->setWaterActivity( bp->SitWaterActivity );
