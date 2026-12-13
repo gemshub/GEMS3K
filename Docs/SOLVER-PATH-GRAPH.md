@@ -1,4 +1,4 @@
-# GEMS3K 5.3.2 — solver paths
+# GEMS3K 5.4.0 — solver paths
 
 This page shows what happens when you call `GEM_run()` in each calculation mode. It shows which solver runs
 first. It shows what the solver tries when a calculation fails. It shows when the solver stops.
@@ -215,8 +215,11 @@ Only the Optima modes can fix the pH or the Eh. See the options guide.
      GEMS3K IPM result has the same pH (within 0.05).
 4. The outcome is one of these:
    - Optima succeeds. You get the result of Optima.
-   - Optima fails. GEMS3K puts back the saved GEMS3K IPM result. The status is BAD, for example
-     `BAD_GEM_HOP`. For this reason, HOP is never worse than the GEMS3K IPM solver alone.
+   - The GEMS3K IPM result is clean and the node has no pH or Eh target. Optima stops at its step limit
+     (`pa_HopLegCap`, 1500 steps), does not finish, or ends at a higher G. GEMS3K puts back the saved GEMS3K
+     IPM result. The status is OK. At the step limit, an accepted Optima result with a lower G is kept.
+   - Optima fails in another way. GEMS3K puts back the saved GEMS3K IPM result. The status is BAD, for example
+     `BAD_GEM_HOP`. For these reasons, HOP is never worse than the GEMS3K IPM solver alone.
    - The GEMS3K IPM solver failed in step 1. In SHP, the solver first runs again with a cold start. If there is
      still no result, Optima runs alone with a cold start, as in AOP.
 5. As after AOP and SOP, GEMS3K then tries the other copy of a solid solution (`pa_OptimaCopySwap`) and a new

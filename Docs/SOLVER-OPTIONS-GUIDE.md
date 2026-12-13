@@ -1,4 +1,4 @@
-# GEMS3K 5.3.2 — options guide
+# GEMS3K 5.4.0 — options guide
 
 This guide tells you what is new in this version. It tells you how to choose a solver and how to run it from
 code. It tells you how to change a setting in the project file. It describes each setting and the known
@@ -37,6 +37,36 @@ Some general settings apply to both solvers. Examples are `pa_PE`, `pa_DHB` and 
 [Settings](#settings). That section also shows how to add a setting to a project file.
 
 ## What is new
+
+### In version 5.4
+
+**Faster calculations.** The GEMS3K IPM solver builds and solves its equations in fewer operations, mostly on large systems.
+Optima solves its Newton step with a low-rank method (`pa_OptimaLowRankSolve`). It takes exact derivatives from the activity models
+(`pa_OptimaExactActivity`). It evaluates the line-search trial points without the Hessian (`pa_OptimaLSSkipHessian`).
+In the Optima modes, the default tolerance is now 1e-6 (`pa_OptimaTol`).
+
+**Aqueous models.** The SIT model calculates the activity of water from its osmotic coefficient, as in the NEA TDB guidelines.
+The Davies model uses a water term that agrees with its activity coefficients. The aqueous models use the molar mass of water
+from the system data, as the molalities do. Results of SIT and Davies projects can change a little.
+The settings in [Advanced settings](SOLVER-ADVANCED-SETTINGS.md) give the earlier behaviour.
+
+**More robust calculations.**
+- A brine that loses almost all its water is solved again with water kept.
+- A salt that holds water can give it to an absent water phase that would form.
+- Two solid solutions that are copies of one another get a warning. Optima tries the other copy and keeps the lower G.
+- After a change of temperature or pressure, a warm calculation checks the absent mixing phases (`pa_IpmWarmAbsent`).
+- A pure solid that is still supersaturated keeps the GEMS3K IPM solver running until it is saturated (`pa_IpmTraceSolidStop`).
+- The phase check keeps the lower and upper limits of the species amounts (`pa_PsscLimitBounds`).
+- A system without water and without a redox level is solved at a fixed O2 fugacity (`pa_NoWaterLogO2`).
+
+**Hybrid modes.** In HOP and SHP, the Optima part stops after 1500 steps (`pa_HopLegCap`).
+If it stops, does not finish, or ends at a higher G, HOP keeps the result of the GEMS3K IPM solver.
+
+**New warnings.**
+- A solution phase whose end-member make-up the energy does not fix gets a warning (`pa_DeterminacyWarn`). This occurs in multi-site models.
+- A result with an aqueous ionic strength above 100 mol/kg is BAD. The activity model is then far outside its range.
+
+**Build.** GEMS3K with Optima needs the Optima of gemshub, branch `optima_develop`, commit e41cab6 or later, and Eigen 3.4 or later.
 
 ### In version 5.3
 
@@ -97,8 +127,9 @@ The name of each mode tells you how the calculation starts and which solver does
 | 22 | HOP | **H**ybrid with **OP**tima | GEMS3K IPM solver from scratch. Then Optima refines and checks the result. |
 | 26 | SHP | **S**mart **H**ybrid with o**P**tima | The same as HOP. The GEMS3K IPM part starts from the previous result. |
 
-In HOP, the Optima part can fail. Then GEMS3K keeps the GEMS3K IPM result and marks it. For this reason, HOP
-does not give a worse result than the GEMS3K IPM solver alone.
+In HOP, the Optima part can fail. Then GEMS3K keeps the GEMS3K IPM result and marks it as BAD. If the Optima part stops at its
+step limit, does not finish, or ends at a higher G, GEMS3K keeps the GEMS3K IPM result as OK (`pa_HopLegCap`). For these reasons,
+HOP does not give a worse result than the GEMS3K IPM solver alone.
 
 ### Older programs that use the numbers 10 and 11
 

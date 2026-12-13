@@ -1,4 +1,4 @@
-# GEMS3K 5.3.2 — advanced settings
+# GEMS3K 5.4.0 — advanced settings
 
 These settings are for tests. Keep them at the default value. For the user settings, see the
 [options guide](SOLVER-OPTIONS-GUIDE.md#settings).
@@ -80,7 +80,7 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_FilloutBudget` | 0 (off) | Limits how much the start guess can change the element totals. The limit is a fraction of the amount of each element. | Not tested. |
 | `pa_StabTPD` | 1 (on) | Reports, in the diagnostic trace only, if a mixed phase that is not in the result must be there. | Not tested. |
 | `pa_IpmNoProgress` | 500 (on) | Needs a build with Optima. The GEMS3K IPM solver stops if the energy does not improve for this number of iterations. | 125 and 2000 (two batches; failing test cases): no failure; unstable cement nodes change by less than 1e-6. |
-| `pa_HopLegCap` | 1500 (on) | HOP and SHP without a pH or Eh target. The Optima part stops after this number of steps. If its point passed the acceptance test and has a lower G, HOP keeps it. If not, the GEMS3K IPM result is reported as OK. 0 = off. | 375 and 6000 (two batches): no failure. |
+| `pa_HopLegCap` | 1500 (on) | HOP and SHP without a pH or Eh target. The Optima part stops after this number of steps. If its point passed the acceptance test and has a lower G, HOP keeps it. If not, the GEMS3K IPM result is reported as OK. The same applies when the Optima part stops without a result or ends at a higher G. 0 = off. | 375 and 6000 (two batches): no failure. |
 | `pa_HopAcceptRepair` | 1 (on) | HOP and SHP. The Optima part can correct a small element-balance error before its acceptance test. 0 = off. | Not tested. |
 | `pa_HopNoProgTargets` | 1 (on) | HOP and SHP. The no-progress stop (`pa_IpmNoProgress`) of the GEMS3K IPM part also works with a pH or Eh target. 0 = off. | Not tested. |
 | `pa_HopPHAgree` | 0.05 (on) | HOP and SHP. An Optima result with an extreme pH is kept when the GEMS3K IPM result has a pH within this value. 0 = off. | 0.005 and 0.5 (two batches): no failure. |
@@ -118,6 +118,24 @@ The [Glossary](GLOSSARY.md) explains the special words.
 | `pa_IpmFullStep` | 1e-4 (on) | Near the solution, the GEMS3K IPM solver takes the full step and does not search for the step length. The solver does this when its convergence criterion is below this value. If an amount limits the step, the solver searches for the step length as usual. 0 = off. | 1e-05 and 0.001 (two batches): no failure. |
 | `pa_IpmKktCond` | 3e9 (on) | With `pa_IpmAugmentedKKT` > 0, the GEMS3K IPM solver first makes the small normal-equation system of each step. If its condition estimate is below this value, the solver uses that solution. Otherwise it uses the augmented solve. 0 = always the augmented solve. | 7.5e+08 and 1.2e+10 (two batches): no failure. |
 | `pa_NativeOptimaFinish` | 500 (on) | Needs a build with Optima. A solid can be left out or be in a trace amount and still tend to form. Then Optima finishes the result. The solver keeps the new result only if it is better. The calculation can stop at its iteration limit, or it can fail to solve its equations. Then Optima finishes it from the point where it stopped. A dissolved species can also have an activity that differs from its molality times its activity coefficient by more than 0.01 in log10. Then Optima also finishes the result. | 125 and 2000 (two batches): no failure. |
+| `pa_IpmQrGivens` | 20 (on) | GEMS3K IPM solver. A system with at least this number of elements solves its large step row by row with Givens rotations. This is faster. 0 = off. | Not tested. |
+| `pa_SatTest` | 1e-4 (on) | GEMS3K IPM solver. The phase check can insert a solid. If the solid is then undersaturated by more than this value (log10), the check removes it again, one time in each call. 0 = off. | Not tested. |
+| `pa_IpmNoProgressNoSS` | 100 (on) | GEMS3K IPM solver. The no-progress stop (`pa_IpmNoProgress`) uses this number of iterations while no solid solution is present. 0 = always `pa_IpmNoProgress`. | Not tested. |
+| `pa_IpmTwinLabel` | 1 (on) | GEMS3K IPM solver. Two solid solutions can be copies of one another. If one copy holds the phase, the phase goes into the copy whose major end members fit its composition. G does not change. 0 = off. | Not tested. |
+| `pa_IpmBrineDryStart` | 0.01 (on) | GEMS3K IPM solver, brines only. A start with less water than this fraction of the most water that the bulk can form gets its water raised to this fraction. 0 = off. | Not tested. |
+| `pa_NativeFinishTarget` | 1 (on) | GEMS3K IPM solver. The Optima finish also runs when a pH or Eh target is stored on the node. The finish does not use the target. 0 = off. | Not tested. |
+| `pa_NoWaterLogO2` | −20 (on) | Applies to a system without an aqueous phase, where nothing fixes the redox level and O2 is a gas species. GEMS3K fixes the O2 fugacity at 10^value bar. The GEMS3K IPM modes then use the Optima path. 0 = off. | Not tested. |
+| `pa_OptimaExactActivity` | 1 (on) | Optima solver. The Hessian columns of solution species come from the exact derivatives of the activity model. 1 = exact where the finite-difference step is small, and the secant of the model near the floor. 2 = exact everywhere. 0 = finite differences. | Not tested. |
+| `pa_OptimaLSSkipHessian` | 1 (on) | Optima solver. A line-search trial point is evaluated without the Hessian. The accepted point is evaluated in full. 0 = off. | Not tested. |
+| `pa_OptimaStallWindowWarm` | 200 (on) | Optima solver. A warm calculation waits at least this number of steps before the stall stop (`pa_OptimaStallWindow`) can stop it. 0 = as a cold calculation. | Not tested. |
+| `pa_OptimaEarlyCapWait` | 100 (on) | Optima solver. In a cold calculation, the early stop waits up to this number of steps while the error still decreases. 0 = off. | Not tested. |
+| `pa_OptimaColdTieSeed` | 1e-6 (on) | Optima solver, cold start. A member whose price ties the linear start starts at most at this fraction of its phase amount. 0 = off. | Not tested. |
+| `pa_OptimaFinishPolish` | 1 (on) | Optima solver. A result from the finishing step gets one short solve from that point. GEMS3K keeps it if it converges. 0 = off. | Not tested. |
+| `pa_OptimaCopySwap` | 1 (on) | Optima solver (AOP, SOP, HOP, SHP). If one of two copies of a solid solution holds the phase, Optima moves the amounts to the other copy and solves one time. GEMS3K keeps the lower G. 0 = off. | Not tested. |
+| `pa_OptimaTpdReseed` | 1 (on) | Optima solver. A solid solution that holds almost nothing, but has a lower G at another composition, is put at that composition and solved one time. GEMS3K keeps the lower G. 0 = off. | Not tested. |
+| `pa_OptimaHydDissolve` | 1 (on) | Optima solver. If the water phase is absent but must form, the smallest hydrated solid gives its water to the water phase for one solve. 0 = off. | Not tested. |
+| `pa_OptimaWaterCap` | 1 (on) | Optima solver. Water that is less than its solutes is put back one time in the phase-selection loop. For that solve, no solid holds more than half of it. 0 = off. | Not tested. |
+| `pa_OptimaDryTrapFloor` | 0.01 (on) | Optima solver, brines. A solve that stops with almost no water is solved again. The water stays at or above this fraction of the most water that the bulk can form, then is free again. 0 = off. | Not tested. |
 
 ## Removed settings
 
