@@ -4221,24 +4221,6 @@ FORCED_AIA:
    }
 
    IAstatus = GEM_IPM_InitialApproximation( );
-   if( base_param()->PsscLimitBounds >= 2 && IAstatus )
-   {   // pa_PsscLimitBounds 2: a start that is already the answer (pure phases only) keeps every amount within its limits: the simplex start works to pa_EPS, and an amount above its upper
-       // limit has zero weight in the stop test, so the solver would keep it. A clipped start is not the answer: the IPM solves on from it,
-       // which restores the element totals within the limits or reports a failure.
-       long int nClip = 0;
-       for( long int j = 0; j < pm.L; j++ )
-       {
-           if( pm.DUL[j] < 1e6 && pm.Y[j] > pm.DUL[j] ) { pm.Y[j] = pm.DUL[j]; nClip++; }
-           else if( pm.DLL[j] > 0. && pm.Y[j] < pm.DLL[j] ) { pm.Y[j] = pm.DLL[j]; nClip++; }
-       }
-       if( nClip > 0 )
-       {
-           for( long int j = 0; j < pm.L; j++ ) pm.X[j] = pm.Y[j];
-           IAstatus = false;
-           native_trace_decide( "startclip species=%ld ipm=1", nClip );
-           ipm_logger->debug( "IPM solver: the start put {} species outside their limits; they start at the limit and the IPM solves on", nClip );
-       }
-   }
    state_probe( pm, "afterIA" );
    if( FILE* ntf = native_trace_file() )
    {
@@ -5076,7 +5058,24 @@ to_text_file( "MultiDumpA.txt" );   // Debugging
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );  // also ln activities (DualTh)
 //  STEPWISE (0) - stop point for examining results from LPP-based IA
 STEP_POINT( "End Simplex" );
-        if( AllPhasesPure )     // bugfix DK 09.03.2010   was if(!pm.FIs)
+        // pa_PsscLimitBounds 2: the simplex start works to pa_EPS and can put a pure-phase amount outside its limits.
+        // Such a start is not the answer: it starts at the limits and goes on as an ordinary start, so the
+        // species at zero get their trace amounts and the IPM can restore the element totals.
+        long int nClip = 0;
+        if( AllPhasesPure && base_param()->PsscLimitBounds >= 2 )
+        {
+            for( j = 0; j < pm.L; j++ )
+            {
+                if( pm.DUL[j] < 1e6 && pm.Y[j] > pm.DUL[j] ) { pm.Y[j] = pm.DUL[j]; nClip++; }
+                else if( pm.DLL[j] > 0. && pm.Y[j] < pm.DLL[j] ) { pm.Y[j] = pm.DLL[j]; nClip++; }
+            }
+            if( nClip > 0 )
+            {
+                native_trace_decide( "startclip species=%ld ipm=1", nClip );
+                ipm_logger->debug( "IPM solver: the start put {} species outside their limits; they start at the limit and the IPM solves on", nClip );
+            }
+        }
+        if( AllPhasesPure && nClip == 0 )     // bugfix DK 09.03.2010   was if(!pm.FIs)
         {                       // no multi-component phases!
             pm.W1=0; pm.K2=0;               // set internal counters
             pm.Ec = pm.MK = pm.PZ = 0;

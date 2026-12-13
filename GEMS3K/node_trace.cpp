@@ -77,6 +77,9 @@ std::vector<TNode::TraceRegime> TNode::GEM_trace_regimes( const std::vector<doub
     for( size_t r = 0; r < runFactors.size(); r++ )
     {
         databr_copy( backup.get() );
+        // each trial starts from the copy-swap record on entry, not from an earlier trial's rejection
+        multi_base->copySwapRejFrom = savedSwapFrom; multi_base->copySwapRejTo = savedSwapTo;
+        multi_base->copySwapRejSkips = savedSwapSkips;
         titrEntered_.clear();   // every trial solves the composition in backup, with no titration to undo
         titrSolved_.clear();
         for( long int i : trace ) CNode->bIC[i] = b0[(size_t)i] * runFactors[r];
