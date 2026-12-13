@@ -2067,6 +2067,7 @@ void TMultiBase::StabilityIndexes( void )
     double lnFmol = log( H2O_mol_to_kg );  // may not work with mixed-solvent electrolyte
     double lnPc = 0., Xw = 1., lnXw = 0., lnFugPur=0., YFk;
     bool fRestore; char sModPT = SM_UNDEF;
+    double lnSIpure = 0.;
 
     if( pm.P > 1e-29 )
        lnPc = log( pm.P );
@@ -2104,6 +2105,7 @@ else fRestore = true;
               gamma_primal = 1.;
 
           ln_ax_dual = lg_to_ln * pm.Y_la[j];  // DualTh activity
+          const double ln_ax_exact = ln_ax_dual;   // no floor: a pure phase takes its index from it directly
           if( ln_ax_dual < -214.0 )
               ln_ax_dual = -214.0;
           lnFugPur = pm.fDQF[j];  // Pure gas fugacity or end-member DQF parameter
@@ -2154,11 +2156,13 @@ else fRestore = true;
                      std::string("For double overflow or underflow is guaranteed exp(")+std::to_string(ln_ax_dual)+").");
           }*/
           x_estimate = exp( ln_ax_dual )/ gamma_primal;   // estimate of DC concentration
+          if( L1k == 1 )   // the exact log10 index of a pure phase, also below the floor of exp() above
+              lnSIpure = ln_ax_exact + ( ln_ax_dual - std::max( ln_ax_exact, -214.0 ) ) - log( gamma_primal );
           StabIndex += x_estimate;  // Increment to stability index
           pm.NMU[j] = log( x_estimate );  // may be used for something more constructive
           pm.EMU[j] = x_estimate;         // stored the estimated mole fraction of phase component
        }  // for j
-       logSI = log10( StabIndex );
+       logSI = ( L1k == 1 ) ? lnSIpure / log( 10. ) : log10( StabIndex );
        if( fabs( logSI ) < log10( pm.DSM ) )
            logSI = 0.;
        pm.Falp[k] = logSI; // NormDoubleRound( logSI, 3 );

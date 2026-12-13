@@ -534,7 +534,7 @@ double TMultiBase::CalculateEquilibriumState(  long int& NumIterFIA, long int& N
   // the integral properties of the solution phases of the answer, also on paths that end before the final activity step
   g_phasePropsDone = false;
   struct PhasePropsAtExit { TMultiBase* m; int ex = std::uncaught_exceptions();
-      ~PhasePropsAtExit() { if( std::uncaught_exceptions() == ex ) m->PhasePropertiesAtExit(); } } phasePropsAtExit{ this };
+      ~PhasePropsAtExit() { if( std::uncaught_exceptions() == ex ) { m->PhasePropertiesAtExit(); m->SaturationIndexesAtExit(); } } } phasePropsAtExit{ this };
 
   InitalizeGEM_IPM_Data();
   g_balanceQrEpoch++;   // a new solve: the balance-step QR factor is made again

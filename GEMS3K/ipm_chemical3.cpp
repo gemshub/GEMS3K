@@ -35,6 +35,17 @@
 // set when the integral properties of the solution phases (GPh, HPh, ...) are made in the current call
 thread_local bool g_phasePropsDone = false;
 
+void TMultiBase::SaturationIndexesAtExit()
+{
+    if( !pm.Falp || base_param()->PC >= 2 )
+        return;
+    const double dsmKeep = pm.DSM;
+    pm.DSM = base_param()->DS;   // the amounts are in external units here
+    try { StabilityIndexes(); }
+    catch( ... ) { }
+    pm.DSM = dsmKeep;
+}
+
 // Makes the integral properties of the solution phases of the answer if this call has not made them yet
 // (the Optima path, and native paths that end before the final activity step).
 void TMultiBase::PhasePropertiesAtExit( bool force )
