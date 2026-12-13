@@ -2119,6 +2119,9 @@ protected:
     /// exchanged with no change of the phase's elements and almost no change of G (for example a multi-site model
     /// with more end members than site fractions). Leaves the answer unchanged.
     void MakeupDeterminacyCheck();
+    /// pa_IpmWarmAbsent >= 2: an absent solution phase whose exact index (from ReportAbsentPhaseIndexes()) is above pa_DF,
+    /// so the answer misses a phase that lowers G. Returns its index, or -1.
+    long int SupersaturatedAbsentSolution();
     /// A species held at zero by ExcludeRedundantDCs() for the current call, with the
     /// metastability settings RestoreRedundantDCs() puts back.
     struct RedundantDCHold { long int j; char rlc; double dll, dul; };

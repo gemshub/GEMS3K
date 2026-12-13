@@ -3267,6 +3267,39 @@ void TMultiBase::EnergyDeterminacyCheck()
     }
 }
 
+// SupersaturatedAbsentSolution: reads the exact indexes that ReportAbsentPhaseIndexes() wrote for absent solution phases.
+// A phase above pa_DF should be present, so a result without it is wrong. Same filters as WarmAbsentSolutionCheck().
+long int TMultiBase::SupersaturatedAbsentSolution()
+{
+    if( base_param()->IpmWarmAbsent < 2 || !pm.Falp || !pm.XF || !pm.L1 || !pm.U || !pm.A || !pm.G0 )
+        return -1;
+    WarmRedox redox( *this );
+    long int kWorst = -1;
+    for( long int k = 0, p0 = 0; k < pm.FIs; p0 += pm.L1[k], k++ )
+    {
+        if( !( pm.L1[k] > 1 && pm.XF[k] <= pm.DSM && pm.Falp[k] > base_param()->DF ) )
+            continue;
+        bool canGrow = !pm.DUL;
+        for( long int j = p0; j < p0 + pm.L1[k] && !canGrow; j++ )
+            canGrow = pm.DUL[j] > pm.X[j] * ( 1. + 1e-9 );
+        if( !canGrow )
+            continue;
+        bool anyRedox = false;
+        double sum = 0.;
+        for( long int j = p0; j < p0 + pm.L1[k]; j++ )
+        {
+            if( redox.undetermined( j ) ) { anyRedox = true; continue; }
+            double mu = -pm.G0[j] - ( pm.fDQF ? pm.fDQF[j] : 0. );
+            for( long int i = 0; i < pm.N; i++ ) mu += pm.A[ i + j*pm.N ] * pm.U[i];
+            sum += std::exp( std::min( mu, 700. ) );
+        }
+        if( anyRedox && !( sum > 0. && std::log10( sum ) > base_param()->DF ) )
+            continue;
+        if( kWorst < 0 || pm.Falp[k] > pm.Falp[kWorst] ) kWorst = k;
+    }
+    return kWorst;
+}
+
 // MakeupDeterminacyCheck: is the make-up of each present solution phase fixed by the energy?
 // For a phase whose model can be evaluated alone, the exchanges of its members that keep the phase's element
 // content (the null space Z of its stoichiometry over members above 1e-6 of the phase, orthonormal columns)

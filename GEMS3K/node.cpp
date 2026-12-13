@@ -1797,10 +1797,17 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
             const long int second = GEM_run_single( uPrimalSol );
             g_ipmLevelOff = false;
             itf += pmm->ITF; itg += pmm->ITG; seconds += CalcTime;
-            native_trace_decide( "natlvlretry requested=%ld first=%ld second=%ld", (long)requested, (long)status, (long)second );
-            node_logger->log( retryLevel( isOkStatus( second ) ), "GEM_run(): mode {} failed ({}) after the leveled start - solved again from the ordinary start: {}",
-                               (long)requested, (long)status, isOkStatus( second ) ? "recovered" : "still failed" );
-            if( !isOkStatus( second ) ) { RestoreNodeData( failed ); ipmlog_error = failedError; }
+            // pa_IpmWarmAbsent 2: an OK retry that leaves out a solution phase which should form is not kept
+            const long int kMiss = isOkStatus( second ) ? multi_ptr()->SupersaturatedAbsentSolution() : -1;
+            const bool ok2 = isOkStatus( second ) && kMiss < 0;
+            native_trace_decide( "natlvlretry requested=%ld first=%ld second=%ld missing=%s", (long)requested, (long)status, (long)second,
+                                 kMiss < 0 ? "-" : trace_safe_name( char_array_to_string( pmm->SF[kMiss] + MAXSYMB, MAXPHNAME ) ).c_str() );
+            if( kMiss >= 0 )
+                node_logger->debug( "GEM_run(): the retry from the ordinary start leaves out {} (index {:.3g}); its result is not kept",
+                                    trace_safe_name( char_array_to_string( pmm->SF[kMiss] + MAXSYMB, MAXPHNAME ) ), pmm->Falp[kMiss] );
+            node_logger->log( retryLevel( ok2 ), "GEM_run(): mode {} failed ({}) after the leveled start - solved again from the ordinary start: {}",
+                               (long)requested, (long)status, ok2 ? "recovered" : "still failed" );
+            if( !ok2 ) { RestoreNodeData( failed ); ipmlog_error = failedError; }
             failed.reset();
             pmm->ITF = itf; pmm->ITG = itg; NumIterFIA = itf; NumIterIPM = itg;
             CNode->IterDone = itf + itg; CalcTime = seconds;
