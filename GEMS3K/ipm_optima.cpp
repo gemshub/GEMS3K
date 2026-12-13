@@ -8740,8 +8740,9 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             }
             else if( capOn && pm.MK == 0 && mkNative == 0 && pzNative == 0 && sameProblem()
                      && pm.FX != kTotalGibbsEnergyUnset && FXsave != kTotalGibbsEnergyUnset
-                     && pm.FX > FXsave + 1e-9 * std::max( 1., std::fabs( FXsave ) ) )
-            {   // the leg converged to a higher G than native's clean answer: native's answer is the better minimum
+                     && pm.FX > FXsave + 1e-7 * std::max( 1., std::fabs( FXsave ) ) )
+            {   // the leg converged to a clearly higher G than native's clean answer: native's answer is the better minimum.
+                // Smaller differences are solver noise: a native answer that stops a little early can be lower by ~1e-8.
                 native_trace_decide( "hop-higherg gopt=%.12e gnat=%.12e restored=native status=ok", pm.FX, FXsave );
                 ipm_logger->debug( "HOP: the Optima leg ended at a higher G ({}) than the GEMS3K IPM answer ({}); the IPM answer is kept",
                                    pm.FX, FXsave );
