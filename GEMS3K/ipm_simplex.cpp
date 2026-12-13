@@ -149,8 +149,8 @@ void TMultiBase::AutoInitialApproximation( )
         if( STR) delete[]STR;
         if( NMB) delete[]NMB;
     }
-    catch( TError& xcpt )
-    {
+    catch( ... )
+    {   // any error, also a failed allocation: free the work arrays and pass the same error on
         if( DN) delete[]DN;
         if( DU) delete[]DU;
         if( AA1) delete[]AA1;

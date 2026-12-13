@@ -497,6 +497,20 @@ template<class R> void TSIT::lnGammaFromMolalitiesT( const R* mm, R* out ) const
 
 long int TSIT::MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
 {
+    // on the ionic-strength cutoff (1e-6), a direction that lowers I enters the branch where the charged terms vanish:
+    // the slope there is not the active branch's one, so the caller falls back to finite differences
+    {
+        const long int w = NComp - 1;
+        double is = 0.;
+        for( long int j = 0; j < w; j++ ) is += 0.5 * z[j] * z[j] * m[j];
+        if( nDir > 0 && (long int)D.size() >= nDir*NComp && is >= 1e-6 && is <= 1e-6 * ( 1. + 1e-12 ) )
+            for( long int k = 0; k < nDir; k++ )
+            {
+                double dI = 0.;
+                for( long int j = 0; j < w; j++ ) dI += 0.5 * z[j] * z[j] * D[(size_t)( k*NComp + j )];
+                if( dI < 0. ) return -2;
+            }
+    }
     return gems3k::molality_directional_derivatives( [this]( const auto* mm, auto* out ) { lnGammaFromMolalitiesT( mm, out ); },
                                                      m, NComp, D, nDir, Out );
 }
@@ -584,13 +598,14 @@ void TPitzer::alloc_internal()
     // coefficient[Nc][] allocations
     for(i=0; i<Nc ; i++)
     {
-        Bet0[i]   = new double[Na];
-        Bet1[i]   = new double[Na];
-        Bet2[i]   = new double[Na];
-        Cphi[i]   = new double[Na];
-        Alp1[i]   = new double[Na];
-        Alp2[i]   = new double[Na];
-        Theta[i]  = new double[Nc];
+        // zero by default: the zeroing loop below runs only when the phase has a neutral species
+        Bet0[i]   = new double[Na]();
+        Bet1[i]   = new double[Na]();
+        Bet2[i]   = new double[Na]();
+        Cphi[i]   = new double[Na]();
+        Alp1[i]   = new double[Na]();
+        Alp2[i]   = new double[Na]();
+        Theta[i]  = new double[Nc]();
     }
 
     // coefficient[Nn][] allocations
@@ -2511,7 +2526,15 @@ long int TPitzer::MolalitySecants( const std::vector<double>& D, const std::vect
         for( ia=0; ia<Na; ia++ ) ma[(size_t)ia] = aM[xax[ia]] + ( k < 0 ? 0. : hk * D[(size_t)( k*NComp + xax[ia] )] );
         for( in=0; in<Nn; in++ ) mn[(size_t)in] = aM[xnx[in]] + ( k < 0 ? 0. : hk * D[(size_t)( k*NComp + xnx[in] )] );
     };
+    // a state that is not finite never reaches the pair calculation (some of its tables are set only for finite I)
+    auto finiteState = [&]() {
+        for( double v : mc ) if( !std::isfinite( v ) ) return false;
+        for( double v : ma ) if( !std::isfinite( v ) ) return false;
+        for( double v : mn ) if( !std::isfinite( v ) ) return false;
+        return true; };
     fill( -1, 0. );
+    if( !finiteState() )
+        return -2;
     calcGammaT( st, g0.data() );
     for( long int k = 0; k < nDir; k++ )
     {
@@ -2519,6 +2542,8 @@ long int TPitzer::MolalitySecants( const std::vector<double>& D, const std::vect
         if( !( hk > 0. ) )
             return -1;
         fill( k, hk );
+        if( !finiteState() )
+            return -2;
         calcGammaT( st, g1.data() );
         for( long int a = 0; a < NComp; a++ )
             Out[(size_t)( a*nDir + k )] = ( g1[(size_t)a] - g0[(size_t)a] ) / hk;

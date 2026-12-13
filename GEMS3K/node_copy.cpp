@@ -206,6 +206,10 @@ void TNode::warn_copy_definitions_at_load()
     try
     {
         if( !CSD || !pmm || !CNode || CSD->nDC != pmm->L ) return;
+#ifndef NO_THERMOFUN
+        // with ThermoFun the solver's energies can differ from the exported grid: the check after the first solve uses them
+        if( thermo_engine ) return;
+#endif
         std::vector<double> g0( (size_t)pmm->L );
         for( long int j = 0; j < pmm->L; j++ )
         {

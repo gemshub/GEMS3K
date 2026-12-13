@@ -83,6 +83,7 @@ extern thread_local bool g_optimaTargetWarned;  // defined in node.cpp
 extern thread_local long int g_optimaIterBudget;  // defined in node.cpp; -1 = no limit
 extern thread_local long int g_optimaQuickDropped; // defined in node.cpp
 thread_local bool g_optimaInTrial = false;   // inside an optional post-solve trial (copy swap, reseed)
+thread_local bool g_optimaCappedLeg = false;   // pa_HopLegCap: the Optima leg of HOP/SHP runs under its step cap
 thread_local double g_hopNativePH = std::numeric_limits<double>::quiet_NaN();   // HOP/SHP leg after a converged native leg: native's pH
 void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
 extern thread_local long int g_optimaCapAllowance;   // defined in node.cpp
@@ -4169,8 +4170,12 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             {
                                 long int kk = 0, jj = 0;
                                 while( kk < pm.FIs && i >= jj + pm.L1[kk] ) jj += pm.L1[kk++];
+                                // a member below this amount has no potential of its own (PrimalChemicalPotentials): its row stays 0,
+                                // and such a member itself is left to the finite differences
+                                const double inactiveBelow = std::min( pm.DcMinM, pm.lowPosNum );
                                 if( kk < pm.FIs && pm.XF[kk] > pm.DSM && pm.sMod[kk][SPHAS_TYP] == SM_IDEAL && pm.sMod[kk][SGM_MODE] == SM_IDEAL
-                                    && ( pm.PHC[kk] == PH_SINCOND || pm.PHC[kk] == PH_SINDIS || pm.PHC[kk] == PH_LIQUID || pm.PHC[kk] == PH_GASMIX ) )
+                                    && ( pm.PHC[kk] == PH_SINCOND || pm.PHC[kk] == PH_SINDIS || pm.PHC[kk] == PH_LIQUID || pm.PHC[kk] == PH_GASMIX )
+                                    && !( Xi < inactiveBelow ) )
                                 {
                                     {   // the ideal-mixing column over the same step h as the finite differences: the secant of ln X_i
                                         // and of ln X_F, and the exact 1/X_i where pa_OptimaFloorCurvature asks for it
@@ -4180,7 +4185,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                         {
                                             const double dF = -std::log1p( h / Xf ) / h;
                                             for( long int j = jj; j < jj + pm.L1[kk]; j++ )
-                                                res.fxx(j,i) = dF;
+                                                if( j == i || !( pm.X[j] < inactiveBelow ) ) res.fxx(j,i) = dF;
                                             res.fxx(i,i) += kFloorCurvature ? 1.0 / Xi : std::log1p( h / Xi ) / h;
                                         }
                                     }
@@ -6892,14 +6897,15 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         auto runFinishPolish = [&]( const char* site )
         {
             if( !( pa_p->OptimaFinishPolish > 0 ) || CalculationCancelled() ) return;
-            if( g_optimaInTrial && g_optimaIterBudget == 0 ) return;   // an optional trial with nothing left
+            const bool capped = g_optimaInTrial || g_optimaCappedLeg;   // an optional trial, or a capped HOP leg
+            if( capped && g_optimaIterBudget == 0 ) return;   // nothing left
             const long int savedWindow = stallWatch->window;
             const long int budgetSaved = g_optimaIterBudget;
             stallWatch->window = 0;
             stallWatch->reset();
             stallWatch->timedOut = false;   // set by the solve that the finish repaired
-            const bool inTrial = g_optimaInTrial && budgetSaved >= 0;
-            // its own allowance, also after a used-up budget; inside an optional trial only what the trial has left
+            const bool inTrial = capped && budgetSaved >= 0;
+            // its own allowance, also after a used-up budget; inside an optional trial or a capped leg only what is left
             if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = inTrial ? std::min( 100L, budgetSaved ) : 100;
             const long int polishSet = g_optimaIterBudget;
             stallWatch->polish = true;
@@ -8662,17 +8668,20 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             ipm_logger->warn( "HOP: Optima leg failed after a good native solve ({}). Native's own "
                                "answer is returned as BAD_GEM_HOP. Try: AOP, or check the bulk "
                                "composition for very small amounts", what ); };
-        // native's pH, for the water check of the Optima leg (reset when the leg ends, also on a throw)
-        struct HopPH { HopPH( double v ) { g_hopNativePH = v; } ~HopPH() { g_hopNativePH = std::numeric_limits<double>::quiet_NaN(); } } hopPH( pm.pH );
+        // native's pH, for the water check of the Optima leg (reset when the leg ends, also on a throw); only from a clean
+        // native solve - a failed native leg still seeds the start, but its pH does not vouch for the Optima answer
+        struct HopPH { HopPH( double v ) { g_hopNativePH = v; } ~HopPH() { g_hopNativePH = std::numeric_limits<double>::quiet_NaN(); } }
+            hopPH( ( mkNative == 0 && pzNative == 0 ) ? pm.pH : std::numeric_limits<double>::quiet_NaN() );
         // A leg from native's converged answer usually needs a few steps. One that has not finished after
         // kHopLegCap steps walks a nearly flat direction; native's answer is then kept, as AIA would return it.
         // Not with a pH or Eh target: native's answer does not meet the target.
         const long int kHopLegCap = base_param()->HopLegCap;   // pa_HopLegCap
         const bool capOn = kHopLegCap > 0 && controlsSave.empty();
         struct LegBudget {
-            long int outer;
-            explicit LegBudget( long int n ) : outer( g_optimaIterBudget ) { if( n >= 0 ) g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; }
-            ~LegBudget() { g_optimaIterBudget = outer; }
+            long int outer; bool cappedWas;
+            explicit LegBudget( long int n ) : outer( g_optimaIterBudget ), cappedWas( g_optimaCappedLeg )
+            { if( n >= 0 ) { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; g_optimaCappedLeg = true; } }
+            ~LegBudget() { g_optimaIterBudget = outer; g_optimaCappedLeg = cappedWas; }
         } legBudget( capOn ? kHopLegCap : -1 );
         // the leg used all its steps (other stop rules also empty the budget, so count the steps)
         auto capHit = [&]() { return capOn && ipmO >= kHopLegCap && ( legBudget.outer < 0 || legBudget.outer > kHopLegCap ); };
@@ -8917,6 +8926,10 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         Gnew = pm.FX;
         if( pm.MK || pm.PZ ) why = "notclean";
         else if( !( Gnew < Gans - 1e-8 * std::max( fabs( Gans ), 1. ) ) ) why = "notlower";
+        else if(
+                 [&]() { for( long int i = 0; i < pm.N; i++ )
+                             if( std::fabs( pm.B[i] - Bs[(size_t)i] ) > 1e-9 * std::max( std::fabs( Bs[(size_t)i] ), 1e-12 ) ) return true;
+                         return false; }() ) why = "bulkchanged";   // the trial changed the element totals (e.g. an O2 target added again)
         else accept = true;
     }
     catch( TError& ) { why = "failed"; }
@@ -9056,6 +9069,10 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
         Gnew = pm.FX;
         if( pm.MK || pm.PZ ) why = "notclean";
         else if( !( Gnew < Gans - 1e-8 * std::max( fabs( Gans ), 1. ) ) ) why = "notlower";
+        else if(
+                 [&]() { for( long int i = 0; i < pm.N; i++ )
+                             if( std::fabs( pm.B[i] - Bs[(size_t)i] ) > 1e-9 * std::max( std::fabs( Bs[(size_t)i] ), 1e-12 ) ) return true;
+                         return false; }() ) why = "bulkchanged";   // the trial changed the element totals (e.g. an O2 target added again)
         else accept = true;
     }
     catch( TError& ) { why = "failed"; }

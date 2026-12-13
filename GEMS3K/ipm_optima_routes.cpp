@@ -111,17 +111,17 @@ long int TMultiBase::OptimaStallReseedPick( const double* x, const double* ye, c
     {
         if( !nonIdealSolidSolution( pm, k ) )
             continue;
-        // a phase whose members are all held by their bounds (switched off) cannot be seeded
-        bool movable = false;
-        for( long int j = start[(size_t)k]; j < start[(size_t)k+1] && !movable; j++ )
-            movable = xhi[j] > xlo[j];
-        if( !movable )
+        // a phase whose members are all held by their bounds (switched off) cannot be seeded, nor receive a transfer
+        auto movable = [&]( long int ph ) {
+            for( long int j = start[(size_t)ph]; j < start[(size_t)ph+1]; j++ ) if( xhi[j] > xlo[j] ) return true;
+            return false; };
+        if( !movable( k ) )
             continue;
         std::vector<long int> map; long int to = -1;
         if( !nearlyEmpty( k ) )
         {
             for( long int b = 0; b < pm.FIs && to < 0; b++ )
-                if( b != k && nonIdealSolidSolution( pm, b ) && nearlyEmpty( b ) && sameEndMembers( pm, start, k, b, &map ) )
+                if( b != k && nonIdealSolidSolution( pm, b ) && nearlyEmpty( b ) && movable( b ) && sameEndMembers( pm, start, k, b, &map ) )
                     to = b;
             if( to < 0 )
                 continue;

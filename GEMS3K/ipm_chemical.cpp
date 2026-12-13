@@ -1551,13 +1551,6 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                }
            }
        }
-       if( pm.PHC[k] == PH_SORPTION || pm.PHC[k] == PH_POLYEL
-               || KinConstrPh == true )
-       {
-           trAction = KinConstrPh ? "SKIP_KINCONSTR" : "SKIP_SORPTION";
-           goto NextPhase;  // Temporary workaround
-       }
-
        PhaseAmount = pm.XF[k];
        logSI = pm.Falp[k];
        // pa_IpmWaterLost: the aqueous phase with less water than the solver's own minimum is lost if
@@ -1580,6 +1573,14 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                if( aqLost && logSI < pa_p->DF ) logSI = pa_p->DF;   // enter the insertion case below
            }
        }
+       // a limit on an unrelated member (e.g. a switched-off solute) does not hold back the recovery of lost water
+       if( pm.PHC[k] == PH_SORPTION || pm.PHC[k] == PH_POLYEL
+               || ( KinConstrPh == true && !aqLost ) )
+       {
+           trAction = KinConstrPh ? "SKIP_KINCONSTR" : "SKIP_SORPTION";
+           goto NextPhase;  // Temporary workaround
+       }
+
        if( limHeld )
        {   // pa_PsscLimitBounds: already at its lower limits - neither zeroed nor inserted again
           trAction = "AT_LIMITS";
@@ -1666,16 +1667,18 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
              kur = k;
              // a species is reduced only down to its lower limit; a phase with a lower limit above zero stays at its limits
              bool limHeld = false;
-             if( PhaseAmount > AmountThreshold )   // Phase amount too high - elimination may break the mass balance
-                MassBalanceViolation = true;
+             double removed = 0.;   // amount actually taken out; a phase held at its lower limits loses only the excess
              for(j=jb; j<jb+L1k; j++)
              {
                 const double floorJ = pm.DLL[j] > 0. ? pm.DLL[j] : 0.;
                 if( floorJ > 0. ) limHeld = true;
                 if( pm.Y[j] >= pm.DcMinM && floorJ == 0. )
                     DCremoved++;
+                removed += std::max( pm.Y[j] - floorJ, 0. );
                 pm.Y[j] = floorJ;
              }
+             if( ( limHeld ? removed : PhaseAmount ) > AmountThreshold )   // too much taken out - the mass balance may break
+                MassBalanceViolation = true;
              if( !limHeld )
                 PHremoved++;
              trAction = limHeld ? "REDUCE_TO_LIMITS" : ( ( PhaseAmount <= AmountThreshold ) ? "ELIMINATE" : "ELIMINATE_MBVIOL" );

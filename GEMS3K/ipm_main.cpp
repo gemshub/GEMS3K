@@ -1568,6 +1568,18 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
             c0[(size_t)(j-p0)] = au - ( pm.G0[j] + pm.fDQF[j] );
         }
         double best = -1e300;
+        // a member switched off by its upper limit (DUL <= 0) stays at a negligible fraction in every trial composition
+        std::vector<char> off( (size_t)n, 0 );
+        bool anyOff = false, anyOn = false;
+        for( long int a = 0; a < n; a++ )
+        {   off[(size_t)a] = pm.DUL && pm.DUL[p0+a] <= 0.;
+            if( off[(size_t)a] ) anyOff = true; else anyOn = true; }
+        if( !anyOn ) continue;
+        auto clampOff = [&]( std::vector<double>& v ) {
+            if( !anyOff ) return;
+            double t = 0.;
+            for( long int a = 0; a < n; a++ ) { if( off[(size_t)a] ) v[(size_t)a] = 1e-30; t += v[(size_t)a]; }
+            for( double& x : v ) x /= t; };
         try
         {
             // Starts: the ideal-activity guess, the centroid and each corner. Half steps, so a two-cycle settles.
@@ -1586,6 +1598,7 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
                 v[(size_t)a] = 1. - 1e-6;
                 starts.push_back( v );
             }
+            for( auto& v : starts ) clampOff( v );
             std::vector<double> lw( (size_t)n );
             const bool alone = PhaseModelAlone( k );
             const char smod = pm.sMod[k][SPHAS_TYP];
@@ -1611,6 +1624,7 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
                             for( double& x : v ) { x = std::max( x, 1e-12 ); t += x; }
                             for( double& x : v ) x /= t;
                         }
+                        clampOff( v );
                         restoreBase();
                         for( long int a = 0; a < n; a++ ) { pm.Wx[p0+a] = v[(size_t)a]; pm.lnGam[p0+a] = 0.; }
                         SolModActCoeff( k, smod );
@@ -1631,7 +1645,7 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
                         for( long int a = 0; a < n && !moved; a++ )
                             for( long int b = 0; b < n && !moved; b++ )
                             {
-                                if( a == b || yBest[(size_t)b] <= 1e-12 ) continue;
+                                if( a == b || yBest[(size_t)b] <= 1e-12 || off[(size_t)a] ) continue;
                                 std::vector<double> v = yBest;
                                 const double dx = std::min( step, v[(size_t)b] - 1e-12 );
                                 v[(size_t)a] += dx; v[(size_t)b] -= dx;
@@ -1666,14 +1680,14 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
                     double mx = -1e300;
                     for( long int a = 0; a < n; a++ ) { lw[(size_t)a] = c0[(size_t)a] - pm.lnGam[p0+a]; mx = std::max( mx, lw[(size_t)a] ); }
                     double s = 0., tpd = 0.;
-                    for( double v : lw ) s += exp( v - mx );
+                    for( long int a = 0; a < n; a++ ) if( !off[(size_t)a] ) s += exp( lw[(size_t)a] - mx );
                     for( long int a = 0; a < n; a++ )
                         if( y[(size_t)a] > 0. ) tpd += y[(size_t)a] * ( log( y[(size_t)a] ) - lw[(size_t)a] );
                     best = std::max( best, -tpd );
                     double d = 0.;
                     for( long int a = 0; a < n; a++ )
                     {
-                        const double yn = exp( lw[(size_t)a] - mx ) / s;
+                        const double yn = off[(size_t)a] ? 1e-30 : exp( lw[(size_t)a] - mx ) / s;
                         d = std::max( d, std::fabs( yn - y[(size_t)a] ) );
                         y[(size_t)a] = 0.5 * ( y[(size_t)a] + yn );
                     }
@@ -4209,7 +4223,8 @@ FORCED_AIA:
    IAstatus = GEM_IPM_InitialApproximation( );
    if( base_param()->PsscLimitBounds >= 2 && IAstatus )
    {   // pa_PsscLimitBounds 2: a start that is already the answer (pure phases only) keeps every amount within its limits: the simplex start works to pa_EPS, and an amount above its upper
-       // limit has zero weight in the stop test, so the solver would keep it. The balance refinement that follows repairs the totals.
+       // limit has zero weight in the stop test, so the solver would keep it. A clipped start is not the answer: the IPM solves on from it,
+       // which restores the element totals within the limits or reports a failure.
        long int nClip = 0;
        for( long int j = 0; j < pm.L; j++ )
        {
@@ -4218,8 +4233,10 @@ FORCED_AIA:
        }
        if( nClip > 0 )
        {
-           native_trace_decide( "startclip species=%ld", nClip );
-           ipm_logger->debug( "IPM solver: the start put {} species outside their limits; they start at the limit", nClip );
+           for( long int j = 0; j < pm.L; j++ ) pm.X[j] = pm.Y[j];
+           IAstatus = false;
+           native_trace_decide( "startclip species=%ld ipm=1", nClip );
+           ipm_logger->debug( "IPM solver: the start put {} species outside their limits; they start at the limit and the IPM solves on", nClip );
        }
    }
    state_probe( pm, "afterIA" );
@@ -7465,7 +7482,8 @@ void TMultiBase::BrineDryStart( double frac )
         if( ic == "H" ) bH = pm.B[i];
         if( ic == "O" ) bO = pm.B[i];
     }
-    const double wNew = frac * std::min( 0.5 * bH, bO );
+    double wNew = frac * std::min( 0.5 * bH, bO );
+    if( pm.DUL && pm.DUL[pm.LO] < 1e6 ) wNew = std::min( wNew, pm.DUL[pm.LO] );   // never above the input limit on water
     if( pm.Y[pm.LO] < wNew && wNew > pm.XwMinM )
     {
         native_trace_decide( "ipmbrinestart water=%.3e raised=%.3e", pm.Y[pm.LO], wNew );

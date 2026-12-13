@@ -364,6 +364,7 @@ std::string TNode::FixedAmountError() const
     // Whether the level is free depends on this call's bulk, which the solver has not read yet: so oxygen is left to the solver
     // whenever the target can apply to this system.
     bool o2Auto = false;
+    if( CNode->NodeStatusCH != NEED_GEM_ROP )   // ROP (Reaktoro settings) never adds the O2 target
     {
         // any O2 species that this call leaves switched on: its upper limit from the node input if the species is in it,
         // else the loaded value (no call changes it)
