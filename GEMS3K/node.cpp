@@ -1553,6 +1553,9 @@ long int TNode::GEM_run_capped( bool uPrimalSol )
 // different phase sets.
 long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
 {
+#ifndef USE_OPTIMA_SOLVER
+    return GEM_run_dry_redo( uPrimalSol );
+#else
     static thread_local bool inRedo = false;
     const long int req = CNode->NodeStatusCH;
     const BASE_PARAM* bp = multi_ptr()->base_param();
@@ -1610,6 +1613,7 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
         node_logger->debug( "Optima: the answer was not at the minimum ({} {}); solved again without the low-rank step, G lower by {:.3g}",
                             present ? "another composition lowers G for" : "supersaturated absent phase", phase, G1 - G2 );
     return st;
+#endif
 }
 
 long int TNode::GEM_run_dry_redo( bool uPrimalSol )
