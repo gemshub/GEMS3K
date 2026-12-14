@@ -3028,7 +3028,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         bool on;
         explicit LowRankGuard( bool o ) : on( o ) {
             auto& lr = Optima::lowRankHessian();
-            lr.enabled = on; lr.active = false; lr.nUsed = lr.nStale = lr.nNonFinite = 0;
+            lr.enabled = on; lr.active = false; lr.nUsed = lr.nStale = lr.nNonFinite = lr.nDenseFix = 0;
             g_lowRank = LowRankCount();
         }
         ~LowRankGuard() {
@@ -3036,10 +3036,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             if( on && g_lowRank.hessians > 0 )
             {
                 const double km = g_lowRank.factored ? double( g_lowRank.ksum ) / g_lowRank.factored : 0.;
-                native_trace_decide( "lowranksolve hessians=%ld factored=%ld toomany=%ld kmean=%.1f used=%ld stale=%ld nonfinite=%ld",
-                                     g_lowRank.hessians, g_lowRank.factored, g_lowRank.toomany, km, lr.nUsed, lr.nStale, lr.nNonFinite );
-                ipm_logger->debug( "Optima: low-rank Newton solve on {} of {} steps (mean rank {:.1f}, {} dense for too many columns, {} for non-finite numbers)",
-                                   lr.nUsed, lr.nUsed + lr.nStale + lr.nNonFinite, km, lr.nStale, lr.nNonFinite );
+                native_trace_decide( "lowranksolve hessians=%ld factored=%ld toomany=%ld kmean=%.1f used=%ld stale=%ld nonfinite=%ld densefix=%ld",
+                                     g_lowRank.hessians, g_lowRank.factored, g_lowRank.toomany, km, lr.nUsed, lr.nStale, lr.nNonFinite, lr.nDenseFix );
+                ipm_logger->debug( "Optima: low-rank Newton solve on {} of {} steps (mean rank {:.1f}, {} dense for too many columns, {} for non-finite numbers, {} steps redone dense for a large residual)",
+                                   lr.nUsed, lr.nUsed + lr.nStale + lr.nNonFinite, km, lr.nStale, lr.nNonFinite, lr.nDenseFix );
             }
             lr.enabled = false; lr.active = false;
         }
