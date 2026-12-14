@@ -342,7 +342,7 @@ public:
         double KarpovCriterionDC( double *dNuG, double logYF, double asTail,
                      double logYw, double Wx,  char DCCW );
         void KarpovsPhaseStabilityCriteria();
-        void  StabilityIndexes( );   // added 01.05.2010 DK
+        void  StabilityIndexes( bool gamFsIsLn = false );   // added 01.05.2010 DK
         double DC_GibbsEnergyContribution(   double G,  double x,  double logXF,
                                  double logXw,  char DCCW );
         double GX( double LM  );

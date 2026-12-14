@@ -2092,7 +2092,8 @@ if( YFk <= pm.DSM )
        fRestore = true;
     if( pm.K2 && !essentiallyEqual(pm.GamFs[j], 1.0) && essentiallyEqual(pm.Gamma[j], 1.0) )
     {
-       gamma_primal = pm.GamFs[j];  // taking saved gamma if the phase was removed
+       // taking saved gamma if the phase was removed; PhaseSelect() (pa_PC 1) saves ln gamma
+       gamma_primal = base_param()->PC < 2 ? exp( pm.GamFs[j] ) : pm.GamFs[j];
        fRestore = true;
     }
     if( L1k > 1 && pm.sMod )

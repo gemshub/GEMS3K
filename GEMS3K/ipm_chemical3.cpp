@@ -35,15 +35,18 @@
 // set when the integral properties of the solution phases (GPh, HPh, ...) are made in the current call
 thread_local bool g_phasePropsDone = false;
 
-void TMultiBase::SaturationIndexesAtExit()
+void TMultiBase::SaturationIndexesAtExit( double scFact )
 {
     if( !pm.Falp || base_param()->PC >= 2 )
         return;
-    const double dsmKeep = pm.DSM;
+    const double dsmKeep = pm.DSM, xwKeep = pm.XwMinM;
     pm.DSM = base_param()->DS;   // the amounts are in external units here
+    if( scFact > 0. )
+        pm.XwMinM = xwKeep / scFact;   // the water cutoff of the solve, converted to external units
     try { StabilityIndexes(); }
     catch( ... ) { }
     pm.DSM = dsmKeep;
+    pm.XwMinM = xwKeep;
 }
 
 // Makes the integral properties of the solution phases of the answer if this call has not made them yet

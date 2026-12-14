@@ -2057,7 +2057,7 @@ protected:
     void PhasePropertiesAtExit( bool force = false );
     /// pa_PC < 2: the phase stability values of the answer become log10 saturation indexes, as pa_PC 2 and the Optima solver give them
     /// (the Karpov criterion F = Omega - 1 used during the solve reads -1 for every strongly undersaturated phase).
-    void SaturationIndexesAtExit();
+    void SaturationIndexesAtExit( double scFact = 1. );
     // Built-in activity coefficient models
     // Generic solution model calls
     void SolModCreate( long int jb, long int jmb, long int jsb, long int jpb, long int jdb,

@@ -533,8 +533,8 @@ double TMultiBase::CalculateEquilibriumState(  long int& NumIterFIA, long int& N
   double ScFact=1.;
   // the integral properties of the solution phases of the answer, also on paths that end before the final activity step
   g_phasePropsDone = false;
-  struct PhasePropsAtExit { TMultiBase* m; int ex = std::uncaught_exceptions();
-      ~PhasePropsAtExit() { if( std::uncaught_exceptions() == ex ) { m->PhasePropertiesAtExit(); m->SaturationIndexesAtExit(); } } } phasePropsAtExit{ this };
+  struct PhasePropsAtExit { TMultiBase* m; const double* sc; int ex = std::uncaught_exceptions();
+      ~PhasePropsAtExit() { if( std::uncaught_exceptions() == ex ) { m->PhasePropertiesAtExit(); m->SaturationIndexesAtExit( *sc ); } } } phasePropsAtExit{ this, &ScFact };
 
   InitalizeGEM_IPM_Data();
   g_balanceQrEpoch++;   // a new solve: the balance-step QR factor is made again
