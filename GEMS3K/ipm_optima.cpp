@@ -9004,6 +9004,49 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
     return dt;
 }
 
+struct TMultiBase::SavedAnswer {
+    std::vector<double> Y, U, B, C, Falp, zeroed, G0, fDQF, F0, G, F, lnGam, Gamma, DUL, DLL, FitVar, BF, BFC;
+    std::vector<char> parked;
+    std::vector<EqControlCondition> controls;
+    double FX = 0., scf = 0.;
+    long int MK = 0, PZ = 0;
+};
+
+std::shared_ptr<TMultiBase::SavedAnswer> TMultiBase::SaveAnswer()
+{
+    auto a = std::make_shared<SavedAnswer>();
+    a->Y.assign( pm.X, pm.X + pm.L ); a->U.assign( pm.U, pm.U + pm.N ); a->B.assign( pm.B, pm.B + pm.N );
+    a->C.assign( pm.C, pm.C + pm.N ); a->Falp.assign( pm.Falp, pm.Falp + pm.FI );
+    a->zeroed = zeroed_floor_amount; a->parked = phase_floor_parked; a->controls = optima_control_conditions;
+    a->FX = pm.FX; a->scf = prev_scfact; a->MK = pm.MK; a->PZ = pm.PZ;
+    auto snap = []( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
+    a->G0 = snap( pm.G0, pm.L ); a->fDQF = snap( pm.fDQF, pm.L ); a->F0 = snap( pm.F0, pm.L ); a->G = snap( pm.G, pm.L );
+    a->F = snap( pm.F, pm.L ); a->lnGam = snap( pm.lnGam, pm.L ); a->Gamma = snap( pm.Gamma, pm.L );
+    a->DUL = snap( pm.DUL, pm.L ); a->DLL = snap( pm.DLL, pm.L ); a->FitVar = snap( pm.FitVar, 5 );
+    a->BF = snap( pm.BF, pm.FIs * pm.N ); a->BFC = snap( pm.BFC, pm.N );
+    return a;
+}
+
+// Puts a saved answer back, as the HOP restore of the native answer does, and makes the derived values again.
+void TMultiBase::RestoreAnswer( const SavedAnswer& a )
+{
+    auto put = []( double* p, const std::vector<double>& v ) { if( p && !v.empty() ) std::copy( v.begin(), v.end(), p ); };
+    for( long int j = 0; j < pm.L; j++ ) pm.Y[j] = pm.X[j] = a.Y[(size_t)j];
+    for( long int i = 0; i < pm.N; i++ ) { pm.U[i] = a.U[(size_t)i]; pm.B[i] = a.B[(size_t)i]; }
+    put( pm.G0, a.G0 ); put( pm.fDQF, a.fDQF ); put( pm.F0, a.F0 ); put( pm.G, a.G ); put( pm.F, a.F );
+    put( pm.lnGam, a.lnGam ); put( pm.Gamma, a.Gamma ); put( pm.DUL, a.DUL ); put( pm.DLL, a.DLL );
+    put( pm.FitVar, a.FitVar ); put( pm.BF, a.BF ); put( pm.BFC, a.BFC );
+    pm.FX = a.FX;
+    optima_control_conditions = a.controls;
+    optima_dndb.clear(); optima_dndb_rows = optima_dndb_cols = 0;
+    TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+    CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
+    for( long int i = 0; i < pm.N; i++ ) pm.C[i] = a.C[(size_t)i];
+    for( long int k = 0; k < pm.FI; k++ ) pm.Falp[k] = a.Falp[(size_t)k];
+    zeroed_floor_amount = a.zeroed; phase_floor_parked = a.parked; prev_scfact = a.scf;
+    pm.MK = a.MK; pm.PZ = a.PZ;
+}
+
 // pa_OptimaDenseRetry: true if the answer in MULTI is visibly not the minimum: an absent phase that can form has a stability
 // index above pa_DF, or a present non-ideal mixed phase (not aqueous or gas) has a composition whose stability test is below
 // -pa_DF ln 10 (the same drive in RT units).

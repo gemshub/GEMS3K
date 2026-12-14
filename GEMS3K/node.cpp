@@ -1573,6 +1573,7 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
         return st;
     const std::string phase = char_array_to_string( pmm->SF[k] + MAXSYMB, MAXPHNAME );
     DbrCopy first = CopyNodeData();
+    const auto firstAnswer = multi_ptr()->SaveAnswer();   // the solver's own state of the first answer
     const double G1 = CNode->Gs;
     const long int it1 = CNode->IterDone;
     RestoreNodeData( before );
@@ -1598,6 +1599,7 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
     if( !accept )
     {
         RestoreNodeData( first );
+        multi_ptr()->RestoreAnswer( *firstAnswer );   // also the solver state: the next warm call starts from this answer
         CNode->NodeStatusCH = st;
     }
     else

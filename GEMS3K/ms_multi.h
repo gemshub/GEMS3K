@@ -1708,6 +1708,11 @@ public:
     /// pa_OptimaDenseRetry: true if the answer is visibly not the minimum (a supersaturated absent phase, or a present
     /// non-ideal mixed phase with a composition of lower G); k is that phase
     bool AnswerNotAtMinimum( long int& k, double& drive, bool& present );
+    /// pa_OptimaDenseRetry: the converged answer in MULTI (primal, dual, G, bulk, controls, residuals, indexes), to put
+    /// back after a rejected redo, so that the next warm call starts from the answer that was kept
+    struct SavedAnswer;
+    std::shared_ptr<SavedAnswer> SaveAnswer();
+    void RestoreAnswer( const SavedAnswer& a );
     /// pa_OptimaStallReseed: after a stalled cold solve with amounts x and duals ye, picks the non-ideal solid solution to seed
     /// and fills trial (the new start). Returns the phase index or -1; moveTo is the empty copy that takes its content (or -1).
     long int OptimaStallReseedPick( const double* x, const double* ye, const double* xlo, const double* xhi,
