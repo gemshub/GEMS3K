@@ -1492,6 +1492,7 @@ protected:
     long int GEM_run_rescue( bool uPrimalSol );     // pa_FailRescue
     long int GEM_run_capped( bool uPrimalSol );     // pa_OptimaCallCap
     long int GEM_run_dry_redo( bool uPrimalSol );   // pa_OptimaDryRetry
+    long int GEM_run_lowrank_redo( bool uPrimalSol );   // pa_OptimaDenseRetry
     long int GEM_run_tries( bool uPrimalSol );      // pa_OptimaFastFirst, the solve and its retries
     /// pa_ColdRetryNudges' recovery of a failed NEED_GEM_AIA call; see BASE_PARAM::ColdRetryNudges.
     long int GEM_run_cold_retry( long int maxNudges );

@@ -1445,7 +1445,7 @@ long int TNode::GEM_run_capped( bool uPrimalSol )
         g_optimaCapCall = true;
         g_optimaIterBudget = cap;
         g_optimaCapAllowance = cap / 2;
-        long int st = GEM_run_dry_redo( uPrimalSol );
+        long int st = GEM_run_lowrank_redo( uPrimalSol );
         long int total = CNode->IterDone;
         const bool capHit = ( g_optimaIterBudget == 0 || g_optimaCapAllowance < 0 );
         const bool okFirst = ( st == OK_GEM_AOP || st == OK_GEM_SOP );
@@ -1467,7 +1467,7 @@ long int TNode::GEM_run_capped( bool uPrimalSol )
                 CNode->NodeStatusCH = NEED_GEM_AOP;
                 g_optimaIterBudget = cap;
                 g_optimaCapAllowance = cap / 2;
-                const long int cold = GEM_run_dry_redo( uPrimalSol );
+                const long int cold = GEM_run_lowrank_redo( uPrimalSol );
                 total += CNode->IterDone;
                 long int warm = -1;
                 if( cold == OK_GEM_AOP )
@@ -1478,7 +1478,7 @@ long int TNode::GEM_run_capped( bool uPrimalSol )
                     CNode->NodeStatusCH = NEED_GEM_SOP;
                     g_optimaIterBudget = cap;
                     g_optimaCapAllowance = cap / 2;
-                    warm = GEM_run_dry_redo( uPrimalSol );
+                    warm = GEM_run_lowrank_redo( uPrimalSol );
                     total += CNode->IterDone;
                     bool keep = true;
                     if( warm != OK_GEM_SOP && warm != OK_GEM_AOP )
@@ -1514,7 +1514,7 @@ long int TNode::GEM_run_capped( bool uPrimalSol )
                 CNode->NodeStatusCH = req;
                 g_optimaIterBudget = -1;
                 g_optimaCapAllowance = 0;
-                const long int last = GEM_run_dry_redo( uPrimalSol );
+                const long int last = GEM_run_lowrank_redo( uPrimalSol );
                 total += CNode->IterDone;
                 native_trace_decide( "caplast status=%ld it=%ld", (long)last, (long)total );
                 if( last == OK_GEM_AOP || last == OK_GEM_SOP )
@@ -1541,11 +1541,77 @@ long int TNode::GEM_run_capped( bool uPrimalSol )
         g_optimaCapCall = false;
         return st;
     }
-    return GEM_run_dry_redo( uPrimalSol );
+    return GEM_run_lowrank_redo( uPrimalSol );
 }
 
 // pa_OptimaDryRetry: if the dry stop fired and the water-first retry failed, the low water may be
 // the real answer, so the call is run again with the dry stop and its retry off. DECIDE dryredo.
+// pa_OptimaDenseRetry: an Optima-mode answer that is visibly not the minimum (TMultiBase::AnswerNotAtMinimum) is solved again
+// cold (SOP as AOP, SHP as HOP) from the same input with pa_OptimaLowRankSolve 0, once; the answer with the lower G is kept,
+// with the OK status of the requested mode, otherwise the first one. A warm start would lead back to the same answer.
+// Where a phase is about to vanish, the Newton system is nearly singular, and the low-rank and dense steps can reach
+// different phase sets.
+long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
+{
+    static thread_local bool inRedo = false;
+    const long int req = CNode->NodeStatusCH;
+    const BASE_PARAM* bp = multi_ptr()->base_param();
+    if( inRedo || CNode->dt > 0. || bp->OptimaDenseRetry <= 0 || bp->OptimaLowRankSolve <= 0
+        || !( req == NEED_GEM_AOP || req == NEED_GEM_SOP || req == NEED_GEM_HOP || req == NEED_GEM_SHP )
+        || !multi_ptr()->GetControlConditions().empty() )
+        return GEM_run_dry_redo( uPrimalSol );
+    DbrCopy before = CopyNodeData();
+    const long int budget0 = g_optimaIterBudget, allowance0 = g_optimaCapAllowance;
+    long int st = GEM_run_dry_redo( uPrimalSol );
+    if( !( st == OK_GEM_AOP || st == OK_GEM_SOP || st == OK_GEM_HOP || st == OK_GEM_SHP ) )
+        return st;
+    long int k = -1; double drive = 0.; bool present = false;
+    if( !multi_ptr()->AnswerNotAtMinimum( k, drive, present ) )
+        return st;
+    const std::string phase = char_array_to_string( pmm->SF[k] + MAXSYMB, MAXPHNAME );
+    DbrCopy first = CopyNodeData();
+    const double G1 = CNode->Gs;
+    const long int it1 = CNode->IterDone;
+    RestoreNodeData( before );
+    const long int cold = req == NEED_GEM_SOP ? NEED_GEM_AOP : req == NEED_GEM_SHP ? NEED_GEM_HOP : req;
+    CNode->NodeStatusCH = cold;
+    g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - it1 );
+    g_optimaCapAllowance = allowance0;
+    long int st2 = -1;
+    {
+        TMultiBase::LocalSettings ownSettings( *multi_ptr() );   // the other nodes keep their settings
+        BASE_PARAM* own = multi_ptr()->base_param();
+        const long int lowRank0 = own->OptimaLowRankSolve;
+        own->OptimaLowRankSolve = 0;
+        inRedo = true;
+        auto back = onScopeExit( [own, lowRank0]() { inRedo = false; own->OptimaLowRankSolve = lowRank0; } );
+        try { st2 = GEM_run_dry_redo( uPrimalSol ); }
+        catch( ... ) { st2 = -1; }
+    }
+    const double G2 = CNode->Gs;
+    const long int it2 = CNode->IterDone;
+    const bool accept = ( st2 == OK_GEM_AOP || st2 == OK_GEM_SOP || st2 == OK_GEM_HOP || st2 == OK_GEM_SHP )
+                        && G2 < G1 - 1e-8 * std::max( std::fabs( G1 ), 1. );
+    if( !accept )
+    {
+        RestoreNodeData( first );
+        CNode->NodeStatusCH = st;
+    }
+    else
+    {   // the OK status of the requested mode
+        st = req == NEED_GEM_AOP ? OK_GEM_AOP : req == NEED_GEM_SOP ? OK_GEM_SOP : req == NEED_GEM_HOP ? OK_GEM_HOP : OK_GEM_SHP;
+        CNode->NodeStatusCH = st;
+    }
+    CNode->IterDone = it1 + it2;
+    g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - it1 - it2 );
+    native_trace_decide( "denseretry phase=%s %s=%.3e cold=%d ok=%d g1=%.10f g2=%.10f status2=%ld it1=%ld it2=%ld", phase.c_str(),
+                         present ? "tpd" : "si", drive, cold != req ? 1 : 0, accept ? 1 : 0, G1, G2, (long)st2, (long)it1, (long)it2 );
+    if( accept )
+        node_logger->debug( "Optima: the answer was not at the minimum ({} {}); solved again without the low-rank step, G lower by {:.3g}",
+                            present ? "another composition lowers G for" : "supersaturated absent phase", phase, G1 - G2 );
+    return st;
+}
+
 long int TNode::GEM_run_dry_redo( bool uPrimalSol )
 {
     if( multi_ptr()->base_param()->OptimaDryRetry && !g_optimaDryRedoCall && !g_optimaDryOff && CNode->dt <= 0.

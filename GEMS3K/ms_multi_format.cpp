@@ -312,7 +312,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaSolutionSecant", 0 , 0, 0, "# pa_OptimaSolutionSecant: Optima Hessian: an end-member near zero in a solution with exact derivatives gets its finite-difference column from that phase's model alone; 0 = a full activity call { 1 }" },
     { "pa_IpmTraceSolidStop", 0 , 0, 0, "# pa_IpmTraceSolidStop: GEMS3K IPM solver: the solve stops only when every present pure solid that still tends to grow has log10 SI below this value, whatever its amount; 0 = amount-weighted test only { 1e-5 }" },
     { "pa_OptimaFloorFit", 0 , 0, 0, "# pa_OptimaFloorFit: Optima: an element with less material than its species need at the floor amount lowers the floor to fit its mass-balance tolerance, not below this value; 0 = off" },
-    { "pa_OptimaHelperTol", 0 , 0, 0, "# pa_OptimaHelperTol: an Optima call that serves the GEMS3K IPM solver (finish, rescue, HOP leg) converges to at least this tolerance; 0 = pa_OptimaTol" }
+    { "pa_OptimaHelperTol", 0 , 0, 0, "# pa_OptimaHelperTol: an Optima call that serves the GEMS3K IPM solver (finish, rescue, HOP leg) converges to at least this tolerance; 0 = pa_OptimaTol" },
+    { "pa_OptimaDenseRetry", 0 , 0, 0, "# pa_OptimaDenseRetry: Optima: an answer from the low-rank Newton step that leaves out a phase with a stability index above pa_DF is solved again cold with the dense step; the lower G is kept; 0 = off { 1 }" }
 };
 
 
@@ -331,7 +332,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 226, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 227, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -792,6 +793,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaFloorFit, pa_p->OptimaFloorFit, _comment, false  );
     if( pa_p->OptimaHelperTol != pa_p_.OptimaHelperTol )
         prar.writeField(f_pa_OptimaHelperTol, pa_p->OptimaHelperTol, _comment, false  );
+    if( pa_p->OptimaDenseRetry != pa_p_.OptimaDenseRetry )
+        prar.writeField(f_pa_OptimaDenseRetry, pa_p->OptimaDenseRetry, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1197,7 +1200,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 226, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 227, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1906,6 +1909,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaFloorFit: rddar.readArray("pa_OptimaFloorFit" , &pa_p->OptimaFloorFit, 1);
             break;
         case f_pa_OptimaHelperTol: rddar.readArray("pa_OptimaHelperTol" , &pa_p->OptimaHelperTol, 1);
+        case f_pa_OptimaDenseRetry: rddar.readArray("pa_OptimaDenseRetry" , &pa_p->OptimaDenseRetry, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

@@ -9004,6 +9004,43 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
     return dt;
 }
 
+// pa_OptimaDenseRetry: true if the answer in MULTI is visibly not the minimum: an absent phase that can form has a stability
+// index above pa_DF, or a present non-ideal mixed phase (not aqueous or gas) has a composition whose stability test is below
+// -pa_DF ln 10 (the same drive in RT units).
+// k is that phase, drive its index (absent) or its stability test value (present).
+bool TMultiBase::AnswerNotAtMinimum( long int& k, double& drive, bool& present )
+{
+    k = -1; drive = 0.; present = false;
+    if( !pm.Falp || pm.MK || pm.PZ ) return false;
+    // the real index of an absent mixed phase (the solve leaves a placeholder there); the node output computes the same later
+    try { ReportAbsentPhaseIndexes(); } catch( ... ) { }
+    double siW = base_param()->DF;
+    // a phase counts only if one of its species can form: no upper limit, or an upper limit above a trace amount
+    // (a project switches a phase off with an upper limit of zero)
+    auto canForm = [&]( long int q, long int jb ) {
+        for( long int j = jb; j < jb + pm.L1[q]; j++ )
+            if( !( pm.RLC[j] == UPPER_LIM || pm.RLC[j] == BOTH_LIM ) || pm.DUL[j] > 1e-15 ) return true;
+        return false; };
+    for( long int q = 0, jb = 0; q < pm.FI; jb += pm.L1[q], q++ )
+        if( pm.XF[q] <= pm.DSM && pm.Falp[q] > siW && canForm( q, jb ) ) { siW = pm.Falp[q]; k = q; }
+    if( k >= 0 ) { drive = siW; return true; }
+    double tpdMin = -base_param()->DF * std::log( 10. );   // the same drive as the absent-phase test (log10 index pa_DF)
+    for( long int q = 0, jb = 0; q < pm.FIs; jb += pm.L1[q], q++ )
+    {
+        const char ph = pm.PHC[q];
+        if( pm.L1[q] < 2 || !( pm.XF[q] > pm.DSM ) || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_PLASMA || ph == PH_FLUID
+            || ph == PH_SORPTION || ph == PH_POLYEL || ph == PH_ADSORPT || ph == PH_IONEX || pm.sMod[q][SPHAS_TYP] == SM_IDEAL )
+            continue;
+        std::vector<double> yb;
+        double tpd = 0.;
+        try { tpd = NativeTpdPhase( q, jb, yb ); } catch( ... ) { continue; }
+        if( tpd < tpdMin ) { tpdMin = tpd; k = q; }
+    }
+    if( k < 0 ) return false;
+    drive = tpdMin; present = true;
+    return true;
+}
+
 // pa_OptimaTpdReseed: a solid solution that holds almost nothing can sit on the wrong side of its own miscibility gap, where it
 // cannot grow; the phase stability test at the answer finds the composition where it would lower G. The phase is put there with
 // a tenth of the solids' amount and solved warm once (iteration cap 300); the answer with the lower G is kept, otherwise every
