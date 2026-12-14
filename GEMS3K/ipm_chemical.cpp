@@ -1639,6 +1639,12 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                   for( long int jj = jb; jj < jb + L1k; jj++ )
                   {   if( pm.DUL[jj] < 1e6 && pm.Y[jj] > 0.5 * pm.DUL[jj] ) pm.Y[jj] = 0.5 * pm.DUL[jj];
                       if( pm.DLL[jj] > 0. && pm.Y[jj] < pm.DLL[jj] ) pm.Y[jj] = pm.DLL[jj]; }
+               // pa_IpmWaterLost: the recovered aqueous phase keeps every member within its limits, also without
+               // pa_PsscLimitBounds, so a switched-off solute (upper limit 0) stays at 0
+               else if( aqLost )
+                  for( long int jj = jb; jj < jb + L1k; jj++ )
+                  {   if( pm.Y[jj] > pm.DUL[jj] ) pm.Y[jj] = std::max( pm.DUL[jj], 0. );
+                      if( pm.DLL[jj] > 0. && pm.Y[jj] < pm.DLL[jj] ) pm.Y[jj] = pm.DLL[jj]; }
                DCinserted += L1k;
                PHinserted++;
                kfr = k;

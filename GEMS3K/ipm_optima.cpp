@@ -8860,6 +8860,8 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
         pm.MK = savedMK; pm.PZ = savedPZ;
+        pm.FitVar[0] = fitVar0[0];   // the solid mass of the native answer, also when only a trace solid asked for the finish
+        PhasePropertiesAtExit( true );   // the phase properties of the native answer, not of the rejected trial
         // Asked for by the activity check: put back the whole native state, so a later warm call starts as it
         // would have without the finish. Asked for by a growing trace solid only: keep the earlier behaviour.
         if( activity_mismatch )
@@ -8994,6 +8996,7 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
+        PhasePropertiesAtExit( true );   // the phase properties of the kept answer, not of the rejected trial
     }
     pm.pNP = savedPNP;
     pm.ITF = itf0 + fia; pm.ITG = itg0 + ipm;   // the reported count holds the first solve and the trial
@@ -9015,6 +9018,7 @@ struct TMultiBase::SavedAnswer {
     std::vector<EqControlCondition> controls;
     double FX = 0., scf = 0.;
     long int MK = 0, PZ = 0;
+    std::string errorCode, errorBuf;
 };
 
 std::shared_ptr<TMultiBase::SavedAnswer> TMultiBase::SaveAnswer()
@@ -9024,6 +9028,7 @@ std::shared_ptr<TMultiBase::SavedAnswer> TMultiBase::SaveAnswer()
     a->C.assign( pm.C, pm.C + pm.N ); a->Falp.assign( pm.Falp, pm.Falp + pm.FI );
     a->zeroed = zeroed_floor_amount; a->parked = phase_floor_parked; a->controls = optima_control_conditions;
     a->FX = pm.FX; a->scf = prev_scfact; a->MK = pm.MK; a->PZ = pm.PZ;
+    a->errorCode = pm.errorCode; a->errorBuf = pm.errorBuf;
     auto snap = []( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
     a->G0 = snap( pm.G0, pm.L ); a->fDQF = snap( pm.fDQF, pm.L ); a->F0 = snap( pm.F0, pm.L ); a->G = snap( pm.G, pm.L );
     a->F = snap( pm.F, pm.L ); a->lnGam = snap( pm.lnGam, pm.L ); a->Gamma = snap( pm.Gamma, pm.L );
@@ -9046,10 +9051,14 @@ void TMultiBase::RestoreAnswer( const SavedAnswer& a )
     optima_dndb.clear(); optima_dndb_rows = optima_dndb_cols = 0;
     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
     CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
+    PhasePropertiesAtExit( true );   // the phase properties of the kept answer
     for( long int i = 0; i < pm.N; i++ ) pm.C[i] = a.C[(size_t)i];
     for( long int k = 0; k < pm.FI; k++ ) pm.Falp[k] = a.Falp[(size_t)k];
     zeroed_floor_amount = a.zeroed; phase_floor_parked = a.parked; prev_scfact = a.scf;
     pm.MK = a.MK; pm.PZ = a.PZ;
+    // the error text of the kept answer, not that of a rejected attempt
+    strncpy( pm.errorCode, a.errorCode.c_str(), sizeof( pm.errorCode ) - 1 ); pm.errorCode[sizeof( pm.errorCode ) - 1] = 0;
+    strncpy( pm.errorBuf, a.errorBuf.c_str(), sizeof( pm.errorBuf ) - 1 ); pm.errorBuf[sizeof( pm.errorBuf ) - 1] = 0;
 }
 
 // pa_OptimaDenseRetry: true if the answer in MULTI is visibly not the minimum: an absent phase that can form has a stability
@@ -9217,6 +9226,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
         pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+        PhasePropertiesAtExit( true );   // the phase properties of the kept answer, not of the rejected trial
     }
     pm.pNP = savedPNP;
     pm.ITF = itf0 + fia; pm.ITG = itg0 + ipm;   // the reported count holds the first solve and the trial

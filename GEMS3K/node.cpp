@@ -397,12 +397,10 @@ std::string TNode::FixedAmountError() const
         for( long int jb = 0; jb < CSD->nDCb && !negative; jb++ )
         {
             const double lo = CNode->dll[jb];
-            if( !( lo > 0. ) )
-                continue;
             const long int jch = DC_xDB_to_xCH( jb );
             const double a = CSD->A[ jch * CSD->nIC + ich ];
-            if( a < 0. ) negative = true;   // a species that gives the element back: no simple bound
-            else if( a > 0. ) { need += a * lo; if( by.empty() ) by = CSD->DCNL[jch]; }
+            if( a < 0. ) negative = true;   // a species that gives the element back: no simple bound, also at a zero limit
+            else if( a > 0. && lo > 0. ) { need += a * lo; if( by.empty() ) by = CSD->DCNL[jch]; }
         }
         if( negative || !( need > CNode->bIC[i] * ( 1. + 1e-6 ) + minB ) )
             continue;
@@ -1585,6 +1583,7 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
     g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - it1 );
     g_optimaCapAllowance = allowance0;
     CNode->IterDone = 0;   // a redo that stops before its result is packed has done no counted work
+    CalcTime = 0.; NumIterFIA = 0; NumIterIPM = 0;   // and its own counters start from zero
     long int st2 = -1;
     {
         TMultiBase::LocalSettings ownSettings( *multi_ptr() );   // the other nodes keep their settings
@@ -1616,6 +1615,7 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
     }
     CNode->IterDone = it1 + it2;
     CalcTime += time1; NumIterFIA += fia1; NumIterIPM += ipm1;   // GEM_CalcTime() and GEM_Iterations() count both attempts
+    pmm->ITF = NumIterFIA; pmm->ITG = NumIterIPM;
     g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - it1 - it2 );
     native_trace_decide( "denseretry phase=%s %s=%.3e cold=%d ok=%d g1=%.10f g2=%.10f status2=%ld it1=%ld it2=%ld", phase.c_str(),
                          present ? "tpd" : "si", drive, cold != req ? 1 : 0, accept ? 1 : 0, G1, G2, (long)st2, (long)it1, (long)it2 );
@@ -2497,6 +2497,12 @@ long int TNode::GEM_run_single( bool uPrimalSol )
 
         // test error result GEM IPM calculation of equilibrium state in MULTI
         long int erCode =  multi_ptr()->testMulti();
+        // a cancelled call ends as a failure (verror.h), also when an optional trial after the solve put back an OK answer
+        if( !erCode && CalculationCancelled() )
+        {
+            multi_ptr()->setErrorMessage( 1, "E91IPM", "The calculation was cancelled." );
+            erCode = 1;
+        }
 
         if( erCode )
         {

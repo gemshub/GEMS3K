@@ -1058,6 +1058,13 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     char PSigm;
 
     set_def();
+    // every setting starts from its default: a file leaves out the settings at their default values, so a value from a
+    // file loaded before into this object must not stay
+    {
+        char* keepTprn = pa_p->tprn;
+        *pa_p = pa_p_;
+        pa_p->tprn = keepTprn;
+    }
     //mem_set( &pm.N, 0, 39*sizeof(long int));
     //mem_set( &pm.TC, 0, 55*sizeof(double));
     // get sizes from DATACH

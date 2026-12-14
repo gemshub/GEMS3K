@@ -1584,11 +1584,13 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
         try
         {
             // Starts: the ideal-activity guess, the centroid and each corner. Half steps, so a two-cycle settles.
-            const double mx0 = *std::max_element( c0.begin(), c0.end() );
+            // the largest exponent over the members that can form, so their weights cannot all underflow to zero
+            double mx0 = -1e300;
+            for( long int a = 0; a < n; a++ ) if( !off[(size_t)a] ) mx0 = std::max( mx0, c0[(size_t)a] );
             std::vector<std::vector<double>> starts;
             {
                 std::vector<double> v( (size_t)n ); double s0 = 0.;
-                for( long int a = 0; a < n; a++ ) { v[(size_t)a] = exp( c0[(size_t)a] - mx0 ); s0 += v[(size_t)a]; }
+                for( long int a = 0; a < n; a++ ) { v[(size_t)a] = off[(size_t)a] ? 0. : exp( c0[(size_t)a] - mx0 ); s0 += v[(size_t)a]; }
                 for( double& x : v ) x /= s0;
                 starts.push_back( v );
             }
@@ -1679,7 +1681,9 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
                         CalculateActivityCoefficients( LINK_UX_MODE );
                     }
                     double mx = -1e300;
-                    for( long int a = 0; a < n; a++ ) { lw[(size_t)a] = c0[(size_t)a] - pm.lnGam[p0+a]; mx = std::max( mx, lw[(size_t)a] ); }
+                    for( long int a = 0; a < n; a++ )
+                    {   lw[(size_t)a] = c0[(size_t)a] - pm.lnGam[p0+a];
+                        if( !off[(size_t)a] ) mx = std::max( mx, lw[(size_t)a] ); }   // over the members that can form
                     double s = 0., tpd = 0.;
                     for( long int a = 0; a < n; a++ ) if( !off[(size_t)a] ) s += exp( lw[(size_t)a] - mx );
                     for( long int a = 0; a < n; a++ )
