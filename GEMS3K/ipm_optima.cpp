@@ -223,6 +223,8 @@ static bool build_lowrank_factors( const M& H, const long int* L1, long int FIs,
 // pa_OptimaLowRankSolve: per-call counts of the factored Hessians, for the DECIDE line
 struct LowRankCount { long int hessians = 0, factored = 0, toomany = 0, ksum = 0; };
 static thread_local LowRankCount g_lowRank;
+static std::vector<double> snap_phase_props( const MULTI& pm );   // defined before TMultiBase::SavedAnswer
+static void put_phase_props( MULTI& pm, const std::vector<double>& v );
 // set by NoWaterNativeHandOff(): the O2 target applies although the call is native (pa_NoWaterLogO2)
 static thread_local bool g_noWaterHandOff = false;
 struct NativeHelperScope {
@@ -8802,6 +8804,7 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     nativeState->copyMULTI( *this );
     // copyMULTI() leaves out the smoothing factors, the phase bulk compositions and the iteration counts.
     const std::vector<double> fitVar0( pm.FitVar, pm.FitVar + 5 );
+    const std::vector<double> phaseProps0 = snap_phase_props( pm );
     const std::vector<double> bf0 = pm.BF ? std::vector<double>( pm.BF, pm.BF + pm.FIs * pm.N ) : std::vector<double>();
     const std::vector<double> bfc0 = pm.BFC ? std::vector<double>( pm.BFC, pm.BFC + pm.N ) : std::vector<double>();
     const long int itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
@@ -8861,7 +8864,7 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
         pm.MK = savedMK; pm.PZ = savedPZ;
         pm.FitVar[0] = fitVar0[0];   // the solid mass of the native answer, also when only a trace solid asked for the finish
-        PhasePropertiesAtExit( true );   // the phase properties of the native answer, not of the rejected trial
+        put_phase_props( pm, phaseProps0 );   // the phase properties of the kept answer, as saved before the trial
         // Asked for by the activity check: put back the whole native state, so a later warm call starts as it
         // would have without the finish. Asked for by a growing trace solid only: keep the earlier behaviour.
         if( activity_mismatch )
@@ -8943,6 +8946,7 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
     const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
     // a rejected trial also gives back the mass-balance residuals and the sensitivity of the kept answer
     const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb, Falp0 = snap( pm.Falp, pm.FI );
+    const std::vector<double> phaseProps0 = snap_phase_props( pm );
     const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
     const double FXs = pm.FX, scf0 = prev_scfact;
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
@@ -8996,7 +9000,7 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
         pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
-        PhasePropertiesAtExit( true );   // the phase properties of the kept answer, not of the rejected trial
+        put_phase_props( pm, phaseProps0 );   // the phase properties of the kept answer, as saved before the trial
     }
     pm.pNP = savedPNP;
     pm.ITF = itf0 + fia; pm.ITG = itg0 + ipm;   // the reported count holds the first solve and the trial
@@ -9012,6 +9016,32 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
     return dt;
 }
 
+// The seven property arrays of the mixed phases (V, G, H, S, Cp, A, U), copied, to put back after a rejected trial:
+// a recalculation could use values the trial left in the phase models (e.g. site fractions).
+static std::vector<double> snap_phase_props( const MULTI& pm )
+{
+    std::vector<double> v;
+    if( pm.FIs <= 0 ) return v;
+    const size_t n = (size_t)pm.FIs * MIXPHPROPS;
+    for( auto arr : { pm.VPh, pm.GPh, pm.HPh, pm.SPh, pm.CPh, pm.APh, pm.UPh } )
+    {
+        if( !arr ) return std::vector<double>();
+        v.insert( v.end(), &arr[0][0], &arr[0][0] + n );
+    }
+    return v;
+}
+static void put_phase_props( MULTI& pm, const std::vector<double>& v )
+{
+    const size_t n = (size_t)std::max( 0L, pm.FIs ) * MIXPHPROPS;
+    if( v.size() != 7 * n || n == 0 ) return;
+    size_t o = 0;
+    for( auto arr : { pm.VPh, pm.GPh, pm.HPh, pm.SPh, pm.CPh, pm.APh, pm.UPh } )
+    {
+        std::copy( v.begin() + (long)o, v.begin() + (long)( o + n ), &arr[0][0] );
+        o += n;
+    }
+}
+
 struct TMultiBase::SavedAnswer {
     std::vector<double> Y, U, B, C, Falp, zeroed, G0, fDQF, F0, G, F, lnGam, Gamma, DUL, DLL, FitVar, BF, BFC;
     std::vector<char> parked;
@@ -9019,6 +9049,7 @@ struct TMultiBase::SavedAnswer {
     double FX = 0., scf = 0.;
     long int MK = 0, PZ = 0;
     std::string errorCode, errorBuf;
+    std::vector<double> phaseProps;
 };
 
 std::shared_ptr<TMultiBase::SavedAnswer> TMultiBase::SaveAnswer()
@@ -9029,6 +9060,7 @@ std::shared_ptr<TMultiBase::SavedAnswer> TMultiBase::SaveAnswer()
     a->zeroed = zeroed_floor_amount; a->parked = phase_floor_parked; a->controls = optima_control_conditions;
     a->FX = pm.FX; a->scf = prev_scfact; a->MK = pm.MK; a->PZ = pm.PZ;
     a->errorCode = pm.errorCode; a->errorBuf = pm.errorBuf;
+    a->phaseProps = snap_phase_props( pm );
     auto snap = []( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
     a->G0 = snap( pm.G0, pm.L ); a->fDQF = snap( pm.fDQF, pm.L ); a->F0 = snap( pm.F0, pm.L ); a->G = snap( pm.G, pm.L );
     a->F = snap( pm.F, pm.L ); a->lnGam = snap( pm.lnGam, pm.L ); a->Gamma = snap( pm.Gamma, pm.L );
@@ -9051,7 +9083,7 @@ void TMultiBase::RestoreAnswer( const SavedAnswer& a )
     optima_dndb.clear(); optima_dndb_rows = optima_dndb_cols = 0;
     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
     CalculateConcentrations( pm.X, pm.XF, pm.XFA );   // activity coefficients were put back above
-    PhasePropertiesAtExit( true );   // the phase properties of the kept answer
+    put_phase_props( pm, a.phaseProps );   // the phase properties of the kept answer, as saved (a recalculation could use the trial's caches)
     for( long int i = 0; i < pm.N; i++ ) pm.C[i] = a.C[(size_t)i];
     for( long int k = 0; k < pm.FI; k++ ) pm.Falp[k] = a.Falp[(size_t)k];
     zeroed_floor_amount = a.zeroed; phase_floor_parked = a.parked; prev_scfact = a.scf;
@@ -9169,6 +9201,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
     const std::vector<double> zeroed0 = zeroed_floor_amount; const std::vector<char> parked0 = phase_floor_parked;
     // a rejected trial also gives back the mass-balance residuals and the sensitivity of the kept answer
     const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb, Falp0 = snap( pm.Falp, pm.FI );
+    const std::vector<double> phaseProps0 = snap_phase_props( pm );
     const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
     const double FXs = pm.FX, scf0 = prev_scfact;
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
@@ -9226,7 +9259,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
         pm.FX = FXs; pm.MK = 0; pm.PZ = 0; pm.ITF = itf0; pm.ITG = itg0; pm.IT = it0;
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );
-        PhasePropertiesAtExit( true );   // the phase properties of the kept answer, not of the rejected trial
+        put_phase_props( pm, phaseProps0 );   // the phase properties of the kept answer, as saved before the trial
     }
     pm.pNP = savedPNP;
     pm.ITF = itf0 + fia; pm.ITG = itg0 + ipm;   // the reported count holds the first solve and the trial
