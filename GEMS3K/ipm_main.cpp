@@ -129,6 +129,7 @@ static thread_local long int s_ipmTraceSolidW = 0;
 /// pa_IpmTraceSolidWeight then acts also in a cold call. The extra iterations of this call are counted.
 static thread_local bool s_ipmTswLate = false;
 static thread_local long int s_ipmTswLateIts = 0;
+static bool pure_solid_has_present_twin( const MULTI& pm, long int jb );   // defined before WeightMultipliers()
 /// pa_IpmFullStep: criterion at the start of the current run of full steps, the full steps in that run,
 /// and the stop flag for the current InteriorPointsMethod() call.
 static thread_local double s_ipmFullRunPCI = -1.;
@@ -6077,6 +6078,7 @@ STEP_POINT( "IPM Iteration" );
                     if( pm.L1[k] != 1 || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_FLUID || ph == PH_PLASMA ) continue;
                     if( !( pm.Y[jb] > pm.DcMinM ) || pm.RLC[jb] == UPPER_LIM || !( pm.W[jb] > 0. ) ) continue;
                     if( pm.DUL[jb] - pm.Y[jb] <= pa_p->DKIN ) continue;   // held at its upper limit: it may stay supersaturated
+                    if( pure_solid_has_present_twin( pm, jb ) ) continue;   // competes with a solution member, as in the weight
                     const double si = pm.MU[jb] / pm.W[jb] / lg_to_ln;   // unweighted: log10 of the saturation ratio
                     if( si > siW ) { siW = si; kW = k; }
                 }
@@ -6565,6 +6567,24 @@ long int TMultiBase::MetastabilityLagrangeMultiplier()
 }
 
 /// Calculation of weight multipliers for DCs
+// True if the pure solid at DC index jb has the same formula as a member of a present solid solution or melt:
+// the two compete, so the trace-solid weight and stop test leave it alone.
+static bool pure_solid_has_present_twin( const MULTI& pm, long int jb )
+{
+    for( long int k2 = 0, j2 = 0; k2 < pm.FIs; j2 += pm.L1[k2], k2++ )
+    {
+        if( pm.L1[k2] <= 1 || pm.PHC[k2] == PH_AQUEL || pm.PHC[k2] == PH_GASMIX || pm.PHC[k2] == PH_FLUID
+            || !( pm.XF[k2] > pm.DSM ) ) continue;
+        for( long int jj = j2; jj < j2 + pm.L1[k2]; jj++ )
+        {
+            bool same = true;
+            for( long int i = 0; i < pm.N && same; i++ ) same = pm.A[i + jj*pm.N] == pm.A[i + jb*pm.N];
+            if( same ) return true;
+        }
+    }
+    return false;
+}
+
 void TMultiBase::WeightMultipliers( bool square )
 {
   long int J;
@@ -6653,19 +6673,7 @@ void TMultiBase::WeightMultipliers( bool square )
           if( pm.L1[k] != 1 || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_FLUID || ph == PH_PLASMA ) continue;
           if( !( pm.Y[jb] > pm.DcMinM ) || !( pm.W[jb] < w0 ) || pm.RLC[jb] == UPPER_LIM || !( pm.MU[jb] > 0. ) ) continue;
           // not for a pure solid with the same formula as a member of a present solid solution: the two compete
-          bool twin = false;
-          for( long int k2 = 0, j2 = 0; k2 < pm.FIs && !twin; j2 += pm.L1[k2], k2++ )
-          {
-              if( pm.L1[k2] <= 1 || pm.PHC[k2] == PH_AQUEL || pm.PHC[k2] == PH_GASMIX || pm.PHC[k2] == PH_FLUID
-                  || !( pm.XF[k2] > pm.DSM ) ) continue;
-              for( long int jj = j2; jj < j2 + pm.L1[k2] && !twin; jj++ )
-              {
-                  bool same = true;
-                  for( long int i = 0; i < pm.N && same; i++ ) same = pm.A[i + jj*pm.N] == pm.A[i + jb*pm.N];
-                  twin = same;
-              }
-          }
-          if( !twin )
+          if( !pure_solid_has_present_twin( pm, jb ) )
           {
               // never more than the room left below an upper limit: the solid cannot grow past it
               pm.W[jb] = pm.RLC[jb] == BOTH_LIM ? std::min( w0, std::max( pm.DUL[jb] - pm.Y[jb], 0. ) ) : w0;
