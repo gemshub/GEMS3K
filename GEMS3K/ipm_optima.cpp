@@ -5833,6 +5833,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // phase); the answer is then checked like any other. If a round fails, or a held phase wants to form, the call goes on from the first stop
         // point with no phase held, as if there had been no stop. DECIDE tailpin.
         bool tailPinRan = false;
+        bool tailPinFormDrive = false;   // a held phase wants to form: the finish then runs (pa_OptimaFinishSkip)
         auto runTailPin = [&]()
         {
             tailPinRan = true;
@@ -5908,6 +5909,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             for( size_t q = 0; q < pinned.size(); q++ )
                 if( pinLo[q] > dcFloor * ( 1. + 1e-9 ) ) pinBoundsOk = false;
             const bool keepHeld = pinOk && pinBoundsOk && !( pinTpd < -std::max( pa_p->OptimaTpdAccept, 1e-6 ) );
+            if( pinOk && pinTpd < -std::max( pa_p->OptimaTpdAccept, 1e-6 ) ) tailPinFormDrive = true;
             if( !keepHeld )
                 for( size_t q = 0; q < pinned.size(); q++ ) { problem.xlower[pinned[q]] = pinLo[q]; problem.xupper[pinned[q]] = pinHi[q]; }
             long int itBack = 0;
@@ -7358,8 +7360,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 if( pm.X[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) && pm.X[j] <= 1e-11 * bSc &&
                     problem.xupper[j] > problem.xlower[j] + std::max( dcFloor, problem.xlower[j]*1e-6 ) )
                     finishTrace = true;
-            // pa_OptimaFinishSkip: the finish is skipped when every free trace species is already stationary
-            if( finishTrace && pa_p->OptimaFinishSkip > 0. )
+            // pa_OptimaFinishSkip: the finish is skipped when every free trace species is already stationary,
+            // but not after the tail check found a held phase that wants to form: the finish brings it in
+            if( finishTrace && pa_p->OptimaFinishSkip > 0. && tailPinFormDrive )
+                native_trace_decide( "finishskip skip=0 why=formdrive" );
+            else if( finishTrace && pa_p->OptimaFinishSkip > 0. )
             {
                 TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
                 CalculateActivityCoefficients( LINK_UX_MODE );
