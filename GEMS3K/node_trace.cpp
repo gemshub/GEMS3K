@@ -49,6 +49,9 @@ std::vector<TNode::TraceRegime> TNode::GEM_trace_regimes( const std::vector<doub
     // the phase marks and the titration history of the node are kept too
     const std::vector<double> savedFloorParked = floorParkedAmount;
     const std::vector<double> savedTitrEntered = titrEntered_, savedTitrSolved = titrSolved_;
+    // and the copy-swap rejection record (copyMULTIData() does not carry it): a trial here must not change the next real call
+    const long int savedSwapFrom = multi_base->copySwapRejFrom, savedSwapTo = multi_base->copySwapRejTo,
+                   savedSwapSkips = multi_base->copySwapRejSkips;
     bool restored = false;
     auto restoreNode = [&]() {
         if( restored ) return;
@@ -59,6 +62,8 @@ std::vector<TNode::TraceRegime> TNode::GEM_trace_regimes( const std::vector<doub
         floorParkedAmount = savedFloorParked;
         titrEntered_ = savedTitrEntered;
         titrSolved_ = savedTitrSolved;
+        multi_base->copySwapRejFrom = savedSwapFrom; multi_base->copySwapRejTo = savedSwapTo;
+        multi_base->copySwapRejSkips = savedSwapSkips;
     };
     // the node is restored on every exit, also when the result tables below run out of memory
     struct RestoreAtExit { decltype( restoreNode )* f; ~RestoreAtExit() { try { (*f)(); } catch( ... ) {} } } restoreAtExit{ &restoreNode };
@@ -72,6 +77,9 @@ std::vector<TNode::TraceRegime> TNode::GEM_trace_regimes( const std::vector<doub
     for( size_t r = 0; r < runFactors.size(); r++ )
     {
         databr_copy( backup.get() );
+        // each trial starts from the copy-swap record on entry, not from an earlier trial's rejection
+        multi_base->copySwapRejFrom = savedSwapFrom; multi_base->copySwapRejTo = savedSwapTo;
+        multi_base->copySwapRejSkips = savedSwapSkips;
         titrEntered_.clear();   // every trial solves the composition in backup, with no titration to undo
         titrSolved_.clear();
         for( long int i : trace ) CNode->bIC[i] = b0[(size_t)i] * runFactors[r];

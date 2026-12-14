@@ -11,6 +11,7 @@ set(SOLMOD_HEADER_FILES
                     ${CMAKE_SOURCE_DIR}/GEMS3K/gdatastream.h
                     ${CMAKE_SOURCE_DIR}/GEMS3K/num_methods.h
                     ${CMAKE_SOURCE_DIR}/GEMS3K/s_solmod.h
+                    ${CMAKE_SOURCE_DIR}/GEMS3K/s_dual.h
                     ${CMAKE_SOURCE_DIR}/GEMS3K/m_const_base.h
                     ${CMAKE_SOURCE_DIR}/GEMS3K/databr.h
                     ${CMAKE_SOURCE_DIR}/GEMS3K/datach.h

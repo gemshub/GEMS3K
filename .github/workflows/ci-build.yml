@@ -81,3 +81,57 @@ jobs:
           conda config --show
           conda list --show-channel-urls
 
+  # The same build with the Optima solver (modes AOP, SOP, HOP, SHP). GEMS3K needs the gemshub Optima, branch optima_develop.
+  build-optima:
+    runs-on: ubuntu-latest
+    env:
+      OPTIMA_REPO: https://github.com/gemshub/optima.git
+      OPTIMA_REF: optima_develop
+
+    steps:
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Conda
+        uses: conda-incubator/setup-miniconda@v4
+        with:
+          auto-activate: false
+          activate-environment: base
+          channels: conda-forge
+
+      - name: Configuring Conda Environment
+        run: |
+          conda config --set always_yes yes --set changeps1 no
+          conda config --add channels conda-forge
+          conda install conda-devenv
+          conda run -n base python -m conda_devenv
+
+      - name: Building & Installing Optima
+        shell: bash -l {0}
+        run: |
+          conda activate GEMS3K
+          git clone --depth 1 --branch "$OPTIMA_REF" "$OPTIMA_REPO" optima-src
+          cmake -GNinja -S optima-src -B optima-src/.build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$CONDA_PREFIX" -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" \
+            -DOPTIMA_BUILD_DEMOS=OFF -DOPTIMA_BUILD_PYTHON=OFF
+          cmake --build optima-src/.build
+          cmake --install optima-src/.build
+
+      - name: Building & Installing GEMS3K with Optima
+        shell: bash -l {0}
+        run: |
+          conda activate GEMS3K
+          mkdir .build && cd .build
+          cmake -GNinja .. -DCMAKE_BUILD_TYPE=Release -DUSE_OPTIMA_SOLVER=ON -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
+          ninja
+          ninja install
+          python -c "import solmod4rkt"
+
+      - name: Check that the library contains the Optima solver
+        shell: bash -l {0}
+        run: |
+          conda activate GEMS3K
+          lib="$CONDA_PREFIX/lib/libGEMS3K.so"
+          nm -DC "$lib" | grep -q "TMultiBase::CalculateEquilibriumStateOptima" || { echo "no Optima code in $lib"; exit 1; }
+          ldd "$lib" | grep -i optima

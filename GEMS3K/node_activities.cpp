@@ -177,7 +177,7 @@ void TNode::getIntegralPhaseProperties()
 {
 //    ACTIVITY* ap = atp->GetActivityDataPtr();
    /* long int retCode =*/ atp->CalculateActivityCoefficients( LINK_PP_MODE );
-    atp->StabilityIndexes( );
+    atp->StabilityIndexes( multi_ptr()->base_param()->PC < 2 );   // PhaseSelect() (pa_PC 1) saves ln gamma in GamFs
     //   if(retCode)
            // Errors
 }

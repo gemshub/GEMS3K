@@ -218,7 +218,7 @@ pm.kdT = 0.;   // current time step, s (kinetics)
     pm.Eh = 0.;         // Eh of aqueous solution = 0.; V
     pm.DHBM = 0.;       // Adjusted balance precision criterion (IPM-2 )
     pm.DSM = 0.;        // min value phase DS (IPM-2)
-    pm.GWAT = 55.50837344;       // used in ipm_gamma()
+    pm.GWAT = GEMS3K_H2O_MOL_PER_KG;       // used in ipm_gamma()
     pm.YMET = 0.;       // reserved
     fillValue( pm.denW, 0., 5 );
     fillValue( pm.denWg, 0., 5 );

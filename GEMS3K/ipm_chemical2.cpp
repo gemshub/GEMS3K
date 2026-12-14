@@ -32,6 +32,9 @@
 
 // Set when the last concentration pass found the aqueous phase without water.
 thread_local bool g_aqueousAbsent = false;
+// Set during the IPM iterations: values used only in the results (VL, Y_w, IC_m, IC_lm, IC_wm) are not computed.
+// The calls after the iterations compute them.
+thread_local bool g_concLean = false;
 
 // Phase name for the surface-model debug messages.
 static std::string edlPhaseName( const MULTI& pm, long int k )
@@ -172,7 +175,9 @@ void TMultiBase::CalculateConcentrationsInPhase( double X[], double XF[], double
         }
         // calculation of the mole fraction
         pm.Wx[j] = X[j]/XF[k];
-        if( X[j] > std::min( pm.lowPosNum, pm.DcMinM ) )
+        if( g_concLean )
+            ;
+        else if( X[j] > std::min( pm.lowPosNum, pm.DcMinM ) )
             pm.VL[j] = log( pm.Wx[j] );     // this is used nowhere except in some scripts. Remove?
         else pm.VL[j] = log( pm.lowPosNum );   // debugging 29.11.05 KD
         pm.Y_la[j] = 0.0;
@@ -207,8 +212,9 @@ void TMultiBase::CalculateConcentrationsInPhase( double X[], double XF[], double
             pm.FVOL[k] += pm.Vol[j]*X[j]; // fixed 04.02.03 KD
             pm.Y_m[j] = SPmol;
             pm.Y_la[j] = ln_to_lg*(Muj - pm.G0[j] + lnFmol );
-            pm.Y_w[j] = 1e6 * X[j] * pm.MM[j] / pm.FWGT[k];
-            if(  pm.DCC[j] != DC_AQ_SURCOMP )
+            if( !g_concLean )
+                pm.Y_w[j] = 1e6 * X[j] * pm.MM[j] / pm.FWGT[k];
+            if(  pm.DCC[j] != DC_AQ_SURCOMP && !g_concLean )
             {  // Bugfix 21.10.2011  DK - excluding 'K' species from total IC molality
                //  Optimized for performance - calculation inline
                for( i=arrL[j]; i<arrL[j+1]; i++ )
@@ -349,7 +355,10 @@ void TMultiBase::CalculateConcentrations( double X[], double XF[], double XFA[])
             }
             pm.VL[j] = 0.0;
             if( pm.LO && XFA[0] > 0 )
-                pm.Y_m[j] = X[j] * 1000./18.01528/XFA[0]; // molality
+            {
+                const double MMw = pm.MM[pm.LO] > 0. ? pm.MM[pm.LO] : GEMS3K_H2O_MOLAR_MASS;
+                pm.Y_m[j] = X[j] * 1000./MMw/XFA[0]; // molality, with the molar mass of the system's water
+            }
             pm.Y_w[j] = // mass % in the system
                 1e2 * X[j] * pm.MM[j] / pm.MBX;
             pm.Fx[j] = DC_DualChemicalPotential( pm.U, pm.A+j*pm.N, pm.NR, j );
@@ -415,7 +424,7 @@ void TMultiBase::CalculateConcentrations( double X[], double XF[], double XFA[])
                             pm.DCC[jj] == DC_AQ_SOLVCOM )
                         MMC += pm.MM[jj]*X[jj]/XFA[k];
             }
-            else MMC=18.01528; // Assuming water-solvent
+            else MMC=GEMS3K_H2O_MOLAR_MASS; // Assuming water-solvent
 //            if( (XFA[k] > pm.lowPosNum) && (MMC > pm.lowPosNum) )
             if( (XFA[k] > pm.XwMinM) && (MMC > pm.lowPosNum) )
                 Factor = 1000./MMC/XFA[k]; // molality
@@ -479,7 +488,7 @@ void TMultiBase::CalculateConcentrations( double X[], double XF[], double XFA[])
 
 NEXT_PHASE:
         pm.VXc += pm.FVOL[k];
-        if( pm.PHC[k] == PH_AQUEL && XF[k] > pm.DSM && XFA[k] > pm.XwMinM )
+        if( pm.PHC[k] == PH_AQUEL && XF[k] > pm.DSM && XFA[k] > pm.XwMinM && !g_concLean )
             for( ii=0; ii<pm.NR; ii++ )
             {
                if( pm.LO  )

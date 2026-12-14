@@ -1,4 +1,4 @@
-# GEMS3K 5.3.2 — options guide
+# GEMS3K 5.4.0 — options guide
 
 This guide tells you what is new in this version. It tells you how to choose a solver and how to run it from
 code. It tells you how to change a setting in the project file. It describes each setting and the known
@@ -37,6 +37,36 @@ Some general settings apply to both solvers. Examples are `pa_PE`, `pa_DHB` and 
 [Settings](#settings). That section also shows how to add a setting to a project file.
 
 ## What is new
+
+### In version 5.4
+
+**Faster calculations.** The GEMS3K IPM solver builds and solves its equations in fewer operations, mostly on large systems.
+Optima solves its Newton step with a low-rank method (`pa_OptimaLowRankSolve`). It takes exact derivatives from the activity models
+(`pa_OptimaExactActivity`). It evaluates the line-search trial points without the Hessian (`pa_OptimaLSSkipHessian`).
+In the Optima modes, the default tolerance is now 1e-6 (`pa_OptimaTol`).
+
+**Aqueous models.** The SIT model calculates the activity of water from its osmotic coefficient, as in the NEA TDB guidelines.
+The Davies model uses a water term that agrees with its activity coefficients. The aqueous models use the molar mass of water
+from the system data, as the molalities do. Results of SIT and Davies projects can change a little.
+The settings in [Advanced settings](SOLVER-ADVANCED-SETTINGS.md) give the earlier behaviour.
+
+**More robust calculations.**
+- A brine that loses almost all its water is solved again with water kept.
+- A salt that holds water can give it to an absent water phase that would form.
+- Two solid solutions that are copies of one another get a warning. Optima tries the other copy and keeps the lower G.
+- After a change of temperature or pressure, a warm calculation checks the absent mixing phases (`pa_IpmWarmAbsent`).
+- A pure solid that is still supersaturated keeps the GEMS3K IPM solver running until it is saturated (`pa_IpmTraceSolidStop`).
+- The phase check keeps the lower and upper limits of the species amounts (`pa_PsscLimitBounds`).
+- A system without water and without a redox level is solved at a fixed O2 fugacity (`pa_NoWaterLogO2`).
+
+**Hybrid modes.** In HOP and SHP, the Optima part stops after 1500 steps (`pa_HopLegCap`).
+If it stops, does not finish, or ends at a higher G, HOP keeps the result of the GEMS3K IPM solver.
+
+**New warnings.**
+- A solution phase whose end-member make-up the energy does not fix gets a warning (`pa_DeterminacyWarn`). This occurs in multi-site models.
+- A result with an aqueous ionic strength above 100 mol/kg is BAD. The activity model is then far outside its range.
+
+**Build.** GEMS3K with Optima needs the Optima of gemshub, branch `optima_develop`, commit e41cab6 or later, and Eigen 3.4 or later.
 
 ### In version 5.3
 
@@ -97,8 +127,9 @@ The name of each mode tells you how the calculation starts and which solver does
 | 22 | HOP | **H**ybrid with **OP**tima | GEMS3K IPM solver from scratch. Then Optima refines and checks the result. |
 | 26 | SHP | **S**mart **H**ybrid with o**P**tima | The same as HOP. The GEMS3K IPM part starts from the previous result. |
 
-In HOP, the Optima part can fail. Then GEMS3K keeps the GEMS3K IPM result and marks it. For this reason, HOP
-does not give a worse result than the GEMS3K IPM solver alone.
+In HOP, the Optima part can fail. Then GEMS3K keeps the GEMS3K IPM result and marks it as BAD. If the Optima part stops at its
+step limit, does not finish, or ends at a higher G, GEMS3K keeps the GEMS3K IPM result as OK (`pa_HopLegCap`). For these reasons,
+HOP does not give a worse result than the GEMS3K IPM solver alone.
 
 ### Older programs that use the numbers 10 and 11
 
@@ -311,7 +342,7 @@ These are the Optima settings that a user can change. Advanced settings has all 
 
 | Setting | Default | What it does | When it can help | Other values |
 |---|---|---|---|---|
-| `pa_OptimaTol` | 1e-8 | Sets how precisely Optima must converge. | Make it a little larger to get more speed and less accuracy on large systems. Make it smaller only if a result is not converged enough. | Any positive number. A smaller number is stricter. |
+| `pa_OptimaTol` | 1e-6 | Sets how precisely Optima must converge in the Optima modes (AOP, SOP). An Optima call that serves the GEMS3K IPM solver uses `pa_OptimaHelperTol`. | Make it smaller if a result is not converged enough. | Tested from 1e-10 to 1e-6. A value of 1e-4 needs fewer iterations, but more time. |
 | `pa_OptimaMaxSeconds` | 0 (off) | Sets a time limit in seconds for one Optima call, with its quick pre-solve and its tries. Each rescue step starts the limit again. The results then depend on the speed of the computer. | Long batch runs or transport runs. One stuck calculation must not stop the other calculations. | Any positive number of seconds. |
 | `pa_OptimaColdRetry` | 2 (fail fast) | A warm-start calculation (SOP, SHP) can fail. Then the solver makes a new cold start. The value 2 stops the first attempt early. | Use 1 if the warm start usually succeeds but needs many iterations. Use 0 only for tests. | 0 = no new try. 1 = a new try only after the first attempt used its full budget. 2 = the first attempt stops early. |
 | `pa_OptimaAcceptRepair` | 0 (off) | Optima can accept a result that is almost converged. Then the solver first corrects a small error in the element totals. | Systems with very little water. Other cases where Optima ends near the result with element totals that are not exactly balanced. | 1 = on. |
@@ -326,23 +357,22 @@ These settings were in earlier versions. They have the same meaning. Most projec
 
 | Setting | Default | What it does | When it can help | Other values |
 |---|---|---|---|---|
-| `pa_DK` | 1e-6 | Sets how precisely the GEMS3K IPM solver must converge. A smaller value gives a more precise result. It needs more iterations. | Solid solutions with end-members that are almost the same. The value 1e-7 gives a clearly more accurate composition. | Any small positive number. |
-| `pa_DHB` | 1e-13 | Sets how closely the amount of each element in the result must agree with the input amount. The value is a fraction of that amount. | Make it a little looser if a calculation fails only because of this check. Make it stricter for systems with trace elements. | Usually from 1e-9 (looser) to 1e-15 (stricter). |
+| `pa_DK` | 1e-6 | Sets how precisely the GEMS3K IPM solver must converge. A smaller value gives a more precise result. It needs more iterations. | Solid solutions with end-members that are almost the same. The value 1e-7 gives a clearly more accurate composition. | Tested from 1e-7 to 1e-5. A value of 1e-8 needs about 3 times more iterations. A value of 1e-4 or larger changes the pH by up to 1e-3. |
+| `pa_DHB` | 1e-13 | Sets how closely the amount of each element in the result must agree with the input amount. The value is a fraction of that amount. | Make it a little looser if a calculation fails only because of this check. Make it stricter for systems with trace elements. | Tested from 1e-14 to 1e-12. A project file can keep 1e-10 if it was made with it. A value of 1e-8 or looser can lose results. |
 | `pa_DT` | 0 | Sets how the check above is used. The value 0 uses it in the same way for each element. | Systems with major elements and trace elements. The relative check can be too strict for the major elements. | A value of −6 or less = for major elements, use a fixed amount instead of a fraction. |
 | `pa_IIM` | 7000 | Sets the largest number of iterations of the main calculation. After that number, the calculation stops. | Make it larger for large or difficult systems that use all their iterations. | Up to 32767. A larger value becomes 32767, with a warning. |
 | `pa_DP` | 130 | Sets the largest number of iterations of the step that makes the element totals agree. | Make it larger if that step uses all its iterations on a difficult system. | Up to 32767. A larger value becomes 32767, with a warning. |
 | `pa_DW` | 1 (on) | Treats the use of all the iterations above as an error. | Switch it off only to look at a result that GEMS3K would reject. | 0 = not an error. |
 | `pa_PE` | 1 (on) | Requires that the result has no electric charge. | Keep it on for each system with ions. Switch it off only for systems with no charged species. | 0 = off. |
 | `pa_PC` | 2 | Sets how the solver decides which phases are present. The value 2 is the current method. It also adds phases that the solver wrongly left out. | Keep the value 2. The old method is only for the comparison with old results. | 1 = the old method. |
-| `pa_DF` | 0.01 | Sets how clearly stable a missing phase must be before the solver adds it. | Make it smaller if phases that must appear are missing. Make it larger if phases go in and out along a sweep. | Any small positive number. A smaller number adds phases more easily. |
-| `pa_DFM` | 0.01 | Sets how clearly unstable a present phase must be before the solver removes it. | Change it together with `pa_DF` if phases go in and out along a sweep. | Any small positive number. |
+| `pa_DF` | 0.01 | Sets how clearly stable a missing phase must be before the solver adds it. | Make it smaller if phases that must appear are missing. Make it larger if phases go in and out along a sweep. | Tested from 1e-3 to 0.1. A smaller number adds phases more easily. |
+| `pa_DFM` | 0.01 | Sets how clearly unstable a present phase must be before the solver removes it. | Change it together with `pa_DF` if phases go in and out along a sweep. | Tested from 1e-3 to 0.1. Change it together with `pa_DF`. |
 | `pa_PD` | 2 | Sets how often the solver calculates the activity coefficients again. These coefficients correct for non-ideal behaviour. The value 2 means at each iteration. | Keep the value 2. Lower values can save time on systems that are almost ideal. | 0 = one time at the start. 1 = only when it fixes the element totals. 3 = only in the main calculation. |
-| `pa_PhaseSmoothing` | 1 | Sets the damping of the non-ideal corrections between iterations. The value 1 damps each non-ideal phase by its own non-ideality. The aqueous, sorption and polyelectrolyte phases always use `pa_AG` and `pa_DGC`. | Keep the value 1. | 0 = use `pa_AG` and `pa_DGC` for all phases. |
-| `pa_AG` | 1 | Sets the damping of the non-ideal corrections between iterations. The aqueous, sorption and polyelectrolyte phases always use it. Other phases use it only when `pa_PhaseSmoothing` is 0. | Make it smaller if a strongly non-ideal system oscillates and does not converge. | From −1 to 1. |
+| `pa_AG` | 1 | Sets the damping of the non-ideal corrections between iterations. The aqueous, sorption and polyelectrolyte phases always use it. Other phases use it only when `pa_PhaseSmoothing` is 0 (see [Advanced settings](SOLVER-ADVANCED-SETTINGS.md)). | Make it smaller if a strongly non-ideal system oscillates and does not converge. | From −1 to 1. |
 | `pa_DGC` | 0 | A second damping setting. It works together with the setting above. The aqueous, sorption and polyelectrolyte phases always use it. Other phases use it only when `pa_PhaseSmoothing` is 0. | Use 0.001 for systems with sorption. | From −1 to 1. |
 | `pa_PRD` | −5 | A final clean-up. It removes very small amounts of species that stay at the end of the calculation. The value −5 means that it cleans up amounts below 1e-5. | Make it more negative if real trace amounts are removed. Use 0 to see the raw result. | 0 = off. −6 or less = clean up only smaller amounts. |
-| `pa_GAS` | 0.001 | Sets how strict the final clean-up is. A larger value keeps more trace amounts in the result. | Systems with very little water (0.002 together with `pa_OptimaAcceptRepair`). Cases where trace phases are important. | Any small positive number. |
-| `pa_DS` | 1e-20 | Sets the smallest amount of a phase, in moles, that is still shown as present (see [Which phases are present](#which-phases-are-present)). | Make it larger to hide trace phases that have no meaning. | Any small positive amount. |
+| `pa_GAS` | 0.001 | Sets how strict the final clean-up is. A larger value keeps more trace amounts in the result. | Systems with very little water (0.002 together with `pa_OptimaAcceptRepair`). Cases where trace phases are important. | Tested from 1e-4 to 1e-2. |
+| `pa_DS` | 1e-20 | Sets the smallest amount of a phase, in moles, that is still shown as present (see [Which phases are present](#which-phases-are-present)). | Make it larger to hide trace phases that have no meaning. | Tested from 1e-22 to 1e-20. A value of 1e-18 or larger can lose results. A value of 1e-12 can stop Optima. |
 | `pa_XwMin` | 1e-13 | The amount of water can become less than this value (moles). Then the solver removes the aqueous solution from the result. | Drying systems or almost dry systems. Use it to control when the aqueous solution goes away. | Any small positive amount. |
 | `pa_ScMin` | 1e-13 | The amount of a solid with a sorption surface can become less than this value (moles). Then the solver removes the sorption phase. | Sorption systems where the sorbent almost fully dissolves. | Any small positive amount. |
 | `pa_PhMin` | 1e-20 | A solution phase other than the aqueous phase can become less than this amount (moles). Then the solver removes it with all its species. | Systems with many solid solutions or melts in trace amounts. | Any small positive amount. |
@@ -350,7 +380,7 @@ These settings were in earlier versions. They have the same meaning. Most projec
 | `pa_DB` | 1e-17 | Sets the smallest amount of an element, in moles, that the solver uses in the bulk composition (not the charge). | Systems with elements at extremely low amounts. | Any small positive amount. |
 | `pa_ICmin` | 1e-5 | Below this ionic strength (molal), the solver sets the activity coefficients of aqueous species to 1. The solution is then ideal. | Very dilute waters, if the ideal treatment starts too early or too late. | Any small positive number. |
 | `pa_DG` | 1000 | The solver scales the whole system internally to this total number of moles. It shows the results in the original amounts. | Very small or very large systems. Switch it off only to compare with results that are not scaled. | Below 1e-4 = no scaling. |
-| `pa_EPS` | 1e-10 | Sets how precisely the solver calculates the automatic start (used by AIA). | Make it looser if the solver cannot find the start. Make it stricter for systems with trace elements. | From 1e-6 (looser) to 1e-14 (stricter). |
+| `pa_EPS` | 1e-10 | Sets how precisely the solver calculates the automatic start (used by AIA). | Make it looser if the solver cannot find the start. Make it stricter for systems with trace elements. | Tested from 1e-14 to 1e-6. |
 | `pa_DFYw`, `pa_DFYaq`, `pa_DFYid`, `pa_DFYr`, `pa_DFYh`, `pa_DFYc` | 1e-5 | Small amounts (moles). The solver gives them to water, to aqueous species, to species of ideal and non-ideal mixed phases, and to pure phases that are zero in the automatic start. The main calculation can then use them. | Make them smaller for systems with elements in traces. The start then does not disturb the element totals. | Any small positive amount. |
 | `pa_DFYs` | 1e-6 | Sets the amount (moles) at which the solver adds a pure phase again when it decides that the phase was wrongly left out. The amount is never more than the bulk composition can supply. | You almost never need to change it. | Any small positive amount. |
 | `pa_PLLG` | 30000 | The solver checks if the calculation goes in the wrong direction. It stops the calculation if it does. The useful range for this check is 1 to 1000. | Make it smaller to find failing calculations sooner. Use 0 if the check stops calculations that would succeed. | 0 = no check. 30000 or more also allows full diagnostic tracing. |
@@ -383,7 +413,7 @@ hand, the project is not correct. To change them, export the project again from 
 
 | Setting | Default | What it does | When it can help | Other values |
 |---|---|---|---|---|
-| `pa_DeterminacyWarn` | 0.01 | Writes a warning when the energy fixes the amount of a phase in the result only to worse than this relative uncertainty. Small amounts are then not reliable. A warm calculation does this check only if the set of phases changed. | Keep it on. It tells you when you must not trust the reported small amounts. | 0 = no warning. |
+| `pa_DeterminacyWarn` | 0.01 | Writes a warning when the energy fixes the amount of a phase in the result only to worse than this relative uncertainty. Small amounts are then not reliable. The same setting also controls a second warning: the energy does not fix the make-up of a solution phase. This occurs in multi-site models that have more end members than site fractions, for example CASH+ and CSH models. The phase amount and its element totals are then correct. The split between the end members is not fixed, and the phase volume can change with this split. A warm calculation does these checks only if the set of phases changed. | Keep it on. It tells you when you must not trust the reported small amounts or the end-member split. | 0 = no warnings. |
 
 ### Both solvers — rescue of failed calls
 

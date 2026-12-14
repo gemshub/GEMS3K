@@ -711,6 +711,10 @@ public:
     TActivity* pActiv() const  /// Get pointer to TActivity class instance
     { return atp.get(); }
 
+    /// The solver settings of this node. The activity models use them as the solver does.
+    const BASE_PARAM* solverSettings() const
+    { return multi_ptr()->base_param(); }
+
     const MULTI& otherPMM() const
     { 
         if (!pmm) {
@@ -1479,6 +1483,7 @@ protected:
     void WarnIfSystemTooLarge();
     /// Message that names each element with an amount below pa_DB (zero or negative included), or empty.
     std::string BulkAmountError() const;
+    std::string FixedAmountError() const;
     /// Build the failure report of a call, log it within the report limit, and write a dump within the dump limit.
     void ReportFailure( long int requested, long int st );
     /// Write the inputs of the failed call and its report into the dump directory; returns the file list path.
@@ -1487,6 +1492,7 @@ protected:
     long int GEM_run_rescue( bool uPrimalSol );     // pa_FailRescue
     long int GEM_run_capped( bool uPrimalSol );     // pa_OptimaCallCap
     long int GEM_run_dry_redo( bool uPrimalSol );   // pa_OptimaDryRetry
+    long int GEM_run_lowrank_redo( bool uPrimalSol );   // pa_OptimaDenseRetry
     long int GEM_run_tries( bool uPrimalSol );      // pa_OptimaFastFirst, the solve and its retries
     /// pa_ColdRetryNudges' recovery of a failed NEED_GEM_AIA call; see BASE_PARAM::ColdRetryNudges.
     long int GEM_run_cold_retry( long int maxNudges );
@@ -1577,6 +1583,8 @@ protected:
     /// Test to reload thermodynamic data from grid
     void CheckMtparam();
     virtual void init_into_gems3k();
+    /// Warns when two solid solutions of the loaded system are copies of one another.
+    void warn_copy_definitions_at_load();
     /// Warns about single-species phases whose species is coded as a dissolved species.
     void WarnSolidsCodedAqueous();
 

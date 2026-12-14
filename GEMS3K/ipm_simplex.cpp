@@ -32,6 +32,8 @@
 #include "activities.h"
 #include "kinetics.h"
 #include "v_service.h"
+#include <exception>
+thread_local bool g_tpChangedCall = false;   // this call has new temperature or pressure (or a new system)
 
 /// Calculation of LPP-based automatic initial approximation of the primal vector x.
 /// Use the modified simplex method with two-side constraints on x
@@ -59,9 +61,12 @@ void TMultiBase::AutoInitialApproximation( )
         EPS = base_param()->EPS; //  13.10.00  KC  DK
         GZ = 1./EPS;
 
+        // pa_PsscLimitBounds 2: in a system of pure phases only, this start is the answer, so it must keep the upper limits
+        bool limStart = base_param()->PsscLimitBounds >= 2;
+        for( long int kk = 0; kk < pm.FI && limStart; kk++ ) if( pm.L1[kk] > 1 ) limStart = false;
         T=0; // Calcuation of all non-zero values in A and G arrays
         for(i=0;i<pm.L;i++)
-            if(fabs(pm.G[i])>1E-19)
+            if(fabs(pm.G[i])>1E-19 || ( limStart && pm.DUL[i] < EPS ))
                 T++;
         for(j=0;j<pm.N;j++)
             for(i=0;i<pm.L;i++)
@@ -75,6 +80,9 @@ void TMultiBase::AutoInitialApproximation( )
         {
             DN[i]=pm.DLL[i];
             DU[i]=/*1e+6;//*/pm.DUL[i];
+            // An upper bound below EPS becomes 0 in SolveSimplex(), which means no bound there: EPS keeps it a bound
+            // (pa_PsscLimitBounds 2; the start is then clipped to the species' own limit).
+            if( limStart && DU[i] < EPS && DU[i] >= DN[i] ) DU[i] = std::max( EPS, DN[i] + EPS );
         }
 
         // for(i=Q;i<Q+pm.N;i++) DU[i]=0.;
@@ -94,12 +102,18 @@ void TMultiBase::AutoInitialApproximation( )
         for(j=0;j<pm.N;j++)
             B1[j]=pm.B[j];
         k=-1;
+        // pa_PsscLimitBounds 2: a species whose upper limit is below EPS is made unattractive, so the start uses it only when
+        // nothing else can hold its elements (an upper bound that small is not a bound for SolveSimplex()).
+        std::vector<double> Gs( pm.G, pm.G + pm.L );
+        if( limStart )
+            for( i = 0; i < pm.L; i++ )
+                if( pm.DUL[i] < EPS ) Gs[(size_t)i] += 1e4 * ( 1. + fabs( pm.G[i] ) );
         for(i=0;i<pm.L;i++)
         {  // Loading non-zero values
-            if(fabs(pm.G[i])>1E-19)
+            if(fabs(Gs[(size_t)i])>1E-19)
             {
                 k++;
-                AA1[k]=-pm.G[i];
+                AA1[k]=-Gs[(size_t)i];
                 NMB[i]=k+1;
             }
             else NMB[i]=k+2;
@@ -136,8 +150,8 @@ void TMultiBase::AutoInitialApproximation( )
         if( STR) delete[]STR;
         if( NMB) delete[]NMB;
     }
-    catch( TError& xcpt )
-    {
+    catch( ... )
+    {   // any error, also a failed allocation: free the work arrays and pass the same error on
         if( DN) delete[]DN;
         if( DU) delete[]DU;
         if( AA1) delete[]AA1;
@@ -508,10 +522,19 @@ FINISH: FIN( EPS, M, N, STR, NMB, BASE, UND, UP, U, AA1, A, Q, &ITER);
 //
 extern thread_local unsigned long g_balanceQrEpoch;   // ipm_main.cpp
 
+void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
+
+extern thread_local bool g_phasePropsDone;   // ipm_chemical3.cpp
+
 double TMultiBase::CalculateEquilibriumState(  long int& NumIterFIA, long int& NumIterIPM, bool runKinetics )
 {
   gems3k_timing::Scope timing( gems3k_timing::Native );
+  gems3k_clear_tpd_memo_outside_gem_run();
   double ScFact=1.;
+  // the integral properties of the solution phases of the answer, also on paths that end before the final activity step
+  g_phasePropsDone = false;
+  struct PhasePropsAtExit { TMultiBase* m; const double* sc; int ex = std::uncaught_exceptions();
+      ~PhasePropsAtExit() { if( std::uncaught_exceptions() == ex ) { m->PhasePropertiesAtExit(); m->SaturationIndexesAtExit( *sc ); } } } phasePropsAtExit{ this, &ScFact };
 
   InitalizeGEM_IPM_Data();
   g_balanceQrEpoch++;   // a new solve: the balance-step QR factor is made again
@@ -614,6 +637,7 @@ try{
   {
       // a failed solve leaves no answer to compare with, so the next call counts as a changed input
       prevBulkMol_.clear();
+      g_floorSeedProbe.clear();   // the probe belongs to this solve only
 
       if( base_param()->DG > 1e-5 )
          RescaleSystemFromInternal( ScFact );
@@ -630,6 +654,21 @@ try{
   if( base_param()->DG > 1e-5 )
        RescaleSystemFromInternal(  ScFact );
 //  to_text_file( "MultiDump3.txt" );   // Debugging
+  if( FILE* fsp = floorseed_probe_file(); fsp && !g_floorSeedProbe.empty() )
+  {
+      fprintf( fsp, "END T=%.6f b=", pm.TCc );
+      for( long int i = 0; i < pm.N; i++ ) fprintf( fsp, "%s%.10g", i ? "," : "", pm.B[i] );
+      fprintf( fsp, " itf=%ld itg=%ld pz=%ld", (long)pm.ITF, (long)pm.ITG, (long)pm.PZ );
+      for( long int j : g_floorSeedProbe )
+      {
+          if( j < 0 || j >= pm.L ) continue;
+          long int k = 0, jEnd = pm.L1[0];
+          while( j >= jEnd && k + 1 < pm.FI ) { k++; jEnd += pm.L1[k]; }
+          fprintf( fsp, " j%ld:x=%.4e,xf=%.4e,falp=%.4g", j, pm.X[j], pm.XF[k], pm.Falp ? pm.Falp[k] : 0. );
+      }
+      fprintf( fsp, "\n" );
+      g_floorSeedProbe.clear();
+  }
 
   NumIterFIA = pm.ITF;
   NumIterIPM = pm.ITG;
@@ -862,6 +901,7 @@ void TMultiBase::InitalizeGEM_IPM_Data() // Reset internal data formerly MultiIn
 
    initalizeGEM_IPM_Data_GUI();
 
+   g_tpChangedCall = pm.pTPD < 2;   // read by the warm-absent check (pa_IpmWarmAbsent 2)
    if( pm.pTPD < 2 )
     {
         //  pm.pTPD == 0 => changed T or P;   pm.pTPD == 1 => changed system;
@@ -882,7 +922,10 @@ void TMultiBase::InitalizeGEM_IPM_Data() // Reset internal data formerly MultiIn
     {  //  Smart Initial Approximation mode
        long int j,k;
 
-       loadData( false );  // unpack SysEq record into MULTI
+       // An Optima leg that starts from the state in memory (rescue, finish, HOP/SHP) must not reload the
+       // saved record: in GEMSGUI that record can hold an earlier process step.
+       if( !optima_hop_leg )
+           loadData( false );  // unpack SysEq record into MULTI
 
      bool AllPhasesPure = true;   // Added by DK on 09.03.2010
      // checking if all phases are pure

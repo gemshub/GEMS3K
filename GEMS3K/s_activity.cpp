@@ -570,7 +570,7 @@ void TActivity::PrimalChemicalPotentials( double F[], double Y[], double YF[], d
                         || ( act.PHC[k] == PH_POLYEL && YFk >= act.ScMinM ) )
         {
             logXw = log(YFk);
-            if(k>=act.FIs ||  act.sMod[k][SPHAS_TYP] != SM_AQPITZ)
+            if( AqNonLogTerm( k ) )
             {
                NonLogTerm = 1.- YFk / Yf;
             }
@@ -905,7 +905,7 @@ long int TActivity::getXvolume()
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 /// Calculation of (logarithmic) stability indexes logSI for all phases
 //
-void TActivity::StabilityIndexes( void )
+void TActivity::StabilityIndexes( bool gamFsIsLn )
 {
     long int L1k, k, j, jb = 0;
     double ln_ax_dual, gamma_primal, x_estimate, StabIndex, logSI;
@@ -936,7 +936,8 @@ if( YFk <= act.DSM )
        fRestore = true;
     if( act.K2 && !essentiallyEqual( act.GamFs[j], 1.0) && essentiallyEqual( act.Gamma[j], 1.0) )
     {
-       gamma_primal = act.GamFs[j];  // taking saved gamma if the phase was removed
+       // taking saved gamma if the phase was removed; gamFsIsLn: GamFs holds ln gamma (pa_PC 1)
+       gamma_primal = gamFsIsLn ? exp( act.GamFs[j] ) : act.GamFs[j];
        fRestore = true;
     }
     if( L1k > 1 && act.sMod )
