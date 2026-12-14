@@ -40,9 +40,11 @@ void TMultiBase::SaturationIndexesAtExit( double scFact )
     if( !pm.Falp || base_param()->PC >= 2 )
         return;
     const double dsmKeep = pm.DSM, xwKeep = pm.XwMinM;
-    pm.DSM = base_param()->DS;   // the amounts are in external units here
     if( scFact > 0. )
-        pm.XwMinM = xwKeep / scFact;   // the water cutoff of the solve, converted to external units
+    {   // the cutoffs of the solve, converted to the external units of the amounts here
+        pm.DSM = dsmKeep / scFact;
+        pm.XwMinM = xwKeep / scFact;
+    }
     try { StabilityIndexes(); }
     catch( ... ) { }
     pm.DSM = dsmKeep;

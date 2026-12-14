@@ -1576,11 +1576,15 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
     const auto firstAnswer = multi_ptr()->SaveAnswer();   // the solver's own state of the first answer
     const double G1 = CNode->Gs;
     const long int it1 = CNode->IterDone;
+    // the first attempt's time and counters: each attempt starts them from zero
+    const double time1 = CalcTime;
+    const long int fia1 = NumIterFIA, ipm1 = NumIterIPM;
     RestoreNodeData( before );
     const long int cold = req == NEED_GEM_SOP ? NEED_GEM_AOP : req == NEED_GEM_SHP ? NEED_GEM_HOP : req;
     CNode->NodeStatusCH = cold;
     g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - it1 );
     g_optimaCapAllowance = allowance0;
+    CNode->IterDone = 0;   // a redo that stops before its result is packed has done no counted work
     long int st2 = -1;
     {
         TMultiBase::LocalSettings ownSettings( *multi_ptr() );   // the other nodes keep their settings
@@ -1600,6 +1604,9 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
     {
         RestoreNodeData( first );
         multi_ptr()->RestoreAnswer( *firstAnswer );   // also the solver state: the next warm call starts from this answer
+        // a cancelled call ends as a failure (verror.h); the amounts of the first answer stay
+        if( CalculationCancelled() )
+            st = req == NEED_GEM_AOP ? ERR_GEM_AOP : req == NEED_GEM_SOP ? ERR_GEM_SOP : req == NEED_GEM_HOP ? ERR_GEM_HOP : ERR_GEM_SHP;
         CNode->NodeStatusCH = st;
     }
     else
@@ -1608,6 +1615,7 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
         CNode->NodeStatusCH = st;
     }
     CNode->IterDone = it1 + it2;
+    CalcTime += time1; NumIterFIA += fia1; NumIterIPM += ipm1;   // GEM_CalcTime() and GEM_Iterations() count both attempts
     g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - it1 - it2 );
     native_trace_decide( "denseretry phase=%s %s=%.3e cold=%d ok=%d g1=%.10f g2=%.10f status2=%ld it1=%ld it2=%ld", phase.c_str(),
                          present ? "tpd" : "si", drive, cold != req ? 1 : 0, accept ? 1 : 0, G1, G2, (long)st2, (long)it1, (long)it2 );

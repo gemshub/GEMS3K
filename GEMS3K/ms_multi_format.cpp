@@ -1909,6 +1909,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaFloorFit: rddar.readArray("pa_OptimaFloorFit" , &pa_p->OptimaFloorFit, 1);
             break;
         case f_pa_OptimaHelperTol: rddar.readArray("pa_OptimaHelperTol" , &pa_p->OptimaHelperTol, 1);
+            break;
         case f_pa_OptimaDenseRetry: rddar.readArray("pa_OptimaDenseRetry" , &pa_p->OptimaDenseRetry, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
