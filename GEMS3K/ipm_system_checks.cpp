@@ -196,22 +196,22 @@ std::vector<TMultiBase::RedundantDCHold> TMultiBase::ExcludeRedundantDCs()
             && !( k < FIs && pm.LsMdc && pm.LsMdc[k*3] > 0 ) && std::isfinite( pm.G0[jb[(size_t)k]] ) )
             byG0.emplace_back( pm.G0[jb[(size_t)k]], k );
     std::sort( byG0.begin(), byG0.end() );
-    std::vector<long int> near;
+    std::vector<long int> closeSet;
     for( long int k2 = 1; k2 < FI; k2++ )
     {
         if( pm.L1[k2] != 1 || pm.PHC[k2] == PH_SORPTION || pm.PHC[k2] == PH_POLYEL ) continue;
         const long int j2 = jb[(size_t)k2];
         if( removed[(size_t)j2] || ( k2 < FIs && pm.LsMdc && pm.LsMdc[k2*3] > 0 ) ) continue;
-        near.clear();
+        closeSet.clear();
         if( std::isfinite( pm.G0[j2] ) )
         {
             const double g2 = pm.G0[j2], w = 2e-12 * ( 2. * fabs( g2 ) + 1. );
             auto it = std::lower_bound( byG0.begin(), byG0.end(), std::make_pair( g2 - w, (long int)-1 ) );
             for( ; it != byG0.end() && it->first <= g2 + w; ++it )
-                if( it->second < k2 ) near.push_back( it->second );
-            std::sort( near.begin(), near.end() );
+                if( it->second < k2 ) closeSet.push_back( it->second );
+            std::sort( closeSet.begin(), closeSet.end() );
         }
-        for( long int k1 : near )
+        for( long int k1 : closeSet )
         {
             if( pm.L1[k1] != 1 || pm.PHC[k1] != pm.PHC[k2] ) continue;
             const long int j1 = jb[(size_t)k1];

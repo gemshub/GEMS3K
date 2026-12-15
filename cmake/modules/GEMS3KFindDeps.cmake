@@ -23,6 +23,15 @@ if(USE_OPTIMA_SOLVER)
   # GEMS3K needs the modified Optima: its Trace.hpp header and the jumpahead option.
   include(CheckCXXSourceCompiles)
   set(CMAKE_REQUIRED_LIBRARIES Optima::Optima)
+  # The check programs use the configuration of the Optima library (for example Release).
+  # With MSVC, a Debug program does not link to a Release library.
+  set(GEMS3K_SAVED_TRY_COMPILE_CONFIGURATION "${CMAKE_TRY_COMPILE_CONFIGURATION}")
+  if(NOT CMAKE_TRY_COMPILE_CONFIGURATION)
+    get_target_property(GEMS3K_OPTIMA_CONFIGS Optima::Optima IMPORTED_CONFIGURATIONS)
+    if(GEMS3K_OPTIMA_CONFIGS)
+      list(GET GEMS3K_OPTIMA_CONFIGS 0 CMAKE_TRY_COMPILE_CONFIGURATION)
+    endif()
+  endif()
   unset(GEMS3K_OPTIMA_IS_MODIFIED CACHE)   # checked again on every configure: Optima_DIR can change
   check_cxx_source_compiles("
     #include <Optima/Optima.hpp>
@@ -37,6 +46,11 @@ if(USE_OPTIMA_SOLVER)
       Optima::LinearSolverMethod m = Optima::LinearSolverMethod::RangespaceLowRank;
       return lr.active && m == Optima::LinearSolverMethod::RangespaceLowRank ? 1 : 0; }" GEMS3K_OPTIMA_HAS_LOWRANK)
   unset(CMAKE_REQUIRED_LIBRARIES)
+  if(GEMS3K_SAVED_TRY_COMPILE_CONFIGURATION)
+    set(CMAKE_TRY_COMPILE_CONFIGURATION "${GEMS3K_SAVED_TRY_COMPILE_CONFIGURATION}")
+  else()
+    unset(CMAKE_TRY_COMPILE_CONFIGURATION)
+  endif()
   if(NOT GEMS3K_OPTIMA_IS_MODIFIED)
     message(FATAL_ERROR "The Optima found in ${Optima_DIR} does not have Optima/Trace.hpp or Options::jumpahead. "
                         "Use the modified Optima of gemshub: https://github.com/gemshub/optima, branch optima_develop, commit e41cab6 or later.")

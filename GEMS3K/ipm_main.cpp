@@ -2239,14 +2239,14 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
             for( size_t q : ord )
             {
                 if( (long int)chosen.size() >= basins ) break;
-                bool near = false;
+                bool isClose = false;
                 for( size_t c : chosen )
                 {
                     double d = 0.;
                     for( long int a = 0; a < n; a++ ) d = std::max( d, fabs( starts[q][(size_t)a] - starts[c][(size_t)a] ) );
-                    if( d < 0.15 ) { near = true; break; }
+                    if( d < 0.15 ) { isClose = true; break; }
                 }
-                if( !near ) chosen.push_back( q );
+                if( !isClose ) chosen.push_back( q );
             }
             // A two-member phase gets its interior from the scan below; the others follow the chosen starts.
             for( size_t q = 0; q < nBase && q < starts.size(); q++ ) follow( starts[q], 1e-8, 60 );
