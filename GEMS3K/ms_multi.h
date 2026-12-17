@@ -708,7 +708,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     double IpmTraceSolidStop = 1e-5;
     /// pa_OptimaFloorFit: Optima: when an element holds less than its species need at the floor amount, the floor is lowered to fit
     /// that element's mass-balance tolerance, but not below this value (a floor already below it is kept); 0 = off.
-    double OptimaFloorFit = 1e-13;
+    double OptimaFloorFit = 1e-14;
     /// pa_OptimaHelperTol: an Optima call that serves the GEMS3K IPM solver (its finish, its rescue, the Optima leg of HOP/SHP)
     /// converges to at least this tolerance, also when pa_OptimaTol is looser; 0 = pa_OptimaTol for all Optima calls.
     double OptimaHelperTol = 1e-8;
