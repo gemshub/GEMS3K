@@ -596,8 +596,11 @@ void TNode::CheckMtparam()
     P = PPa/bar_to_Pa;
     //pmp->pTPD = 2;
     node_logger->debug("CheckMtparam T: {} - {}  P: {} - {}", pmm->Tc, TK, pmm->Pc, P);
-    if( !load_thermodynamic_data || fabs( pmm->Tc - TK ) >= CSD->Ttol
-            || fabs( pmm->Pc - P )  >= CSD->Ptol/bar_to_Pa  )
+    // Any change of T or P reloads the data. Ttol and Ptol only decide whether a grid point is used without interpolation.
+    // The small tolerance covers the rounding of the conversion between Pa and bar.
+    const double same = 1e-10;
+    if( !load_thermodynamic_data || fabs( pmm->Tc - TK ) > same * fabs( TK )
+            || fabs( pmm->Pc - P ) > same * fabs( P ) )
     {
         pmm->pTPD = 0;      //T, P is changed
     }
