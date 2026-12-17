@@ -1335,6 +1335,15 @@ long int TMultiBase::SpeciationCleanup( double AmountCorrectionThreshold, double
                        YjCleaned = pm.EMU[j]*pm.YF[k]; // does not work for adsorption yet
                }
 
+               // the corrected amount stays within the limits of the species
+               if( pm.DLL[j] > 0. && YjCleaned < pm.DLL[j] )
+               {
+                   native_trace_decide( "cleanuplimit species=%s corrected=%.6e limit=%.6e",
+                                        char_array_to_string( pm.SM[j], MAXDCNAME ).c_str(), YjCleaned, pm.DLL[j] );
+                   YjCleaned = pm.DLL[j];
+               }
+               else if( pm.DUL[j] < 1e6 && YjCleaned > pm.DUL[j] )
+                   YjCleaned = pm.DUL[j];
                YjDiff = YjCleaned - Yj;
                if( fabs( YjDiff ) > CutoffDistortionMBR )
                {
@@ -1553,6 +1562,27 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
        }
        PhaseAmount = pm.XF[k];
        logSI = pm.Falp[k];
+       // A species held up by its lower limit has almost no dual mole fraction, so the index of its phase is too low and a
+       // good phase looks unstable. Such a species counts with at least the mole fraction of its lower limit.
+       if( !KinConstrPh && logSI < 0. && pm.YF[k] >= pm.DSM )
+       {
+           double sum = 0.;
+           bool held = false;
+           for( j=jb; j<jb+L1k; j++ )
+           {
+               const double xLow = pm.DLL[j] > 0. ? std::min( pm.DLL[j], pm.Y[j] ) / pm.YF[k] : 0.;
+               if( xLow > pm.EMU[j] ) held = true;
+               sum += std::max( pm.EMU[j], xLow );
+           }
+           if( held && sum > 0. )
+           {
+               const double logHeld = std::min( log10( sum ), 0. );
+               if( logSI <= -pa_p->DFM && logHeld > -pa_p->DFM )
+                   native_trace_decide( "heldindex phase=%s logSI=%.6e corrected=%.6e",
+                                        char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(), logSI, logHeld );
+               logSI = std::max( logSI, logHeld );
+           }
+       }
        // pa_IpmWaterLost: the aqueous phase with less water than the solver's own minimum is lost if
        // liquid water would form: allowed (upper limit above 0) and mu(H2O) from the dual above its G0 by more than pa_GAS.
        // Its own index cannot tell: a cold start writes -1 for an empty mixture, and a trace amount gives a rough value.
@@ -1858,6 +1888,15 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                               YjCleaned = cap; }
                           clnMark[(size_t)j] = 1; } }
              }
+             // the corrected amount stays within the limits of the species
+             if( pm.DLL[j] > 0. && YjCleaned < pm.DLL[j] )
+             {
+                 native_trace_decide( "cleanuplimit species=%s corrected=%.6e limit=%.6e",
+                                      char_array_to_string( pm.SM[j], MAXDCNAME ).c_str(), YjCleaned, pm.DLL[j] );
+                 YjCleaned = pm.DLL[j];
+             }
+             else if( pm.DUL[j] < 1e6 && YjCleaned > pm.DUL[j] )
+                 YjCleaned = pm.DUL[j];
              YjDiff = YjCleaned - Yj;
              if( fabs( YjDiff ) > CutoffDistortionMBR )
              {
