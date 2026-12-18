@@ -580,7 +580,9 @@ case DC_SCM_SPECIES:
     if( pm.sMod[k][SGM_MODE] != SM_IDEAL )  // check this condition for sublattice SS models!
             // || pm.sMod[k][SCM_TYPE] != SC_NNE )  // changed, 14.07.2009 (TW)
     {
-        double SmoSensT = 1e-5;   // to be adjusted
+        // pa_PhaseSmoothingMin, pa_AqSmoothingMin: a smaller change is not smoothed
+        const bool aqLike = pm.PHC[k] == PH_AQUEL || pm.PHC[k] == PH_SORPTION || pm.PHC[k] == PH_POLYEL;
+        const double SmoSensT = aqLike ? base_param()->AqSmoothingMin : base_param()->PhaseSmoothingMin;
         dF0 = F0 - Fold;
         // Optima switches smoothing off; skip the blend there, since Fold + (F0 - Fold) rounds F0 away when Fold is huge.
         // pa_PhaseSmoothing = 1: in a mixed phase other than the aqueous, sorption and polyelectrolyte phases, the
