@@ -4676,6 +4676,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             std::vector<long int> tailPhases;   // pa_OptimaTailDryOnly 2: the vanished phases that held the error
             double tailErrPrev = -1., tailRatioMin = 1e300, tailRatioMax = 0.;   // step-to-step error ratio over the flat run
             bool vanishedOff = false;   // the scoped tail stop has been used in this call (not cleared by reset())
+            bool tailSeen = false;   // pa_OptimaTailRepair: a tail stop happened in this call (not cleared by reset())
             // pa_OptimaDryOut: the solve stopped because the water ran out, and where.
             bool dryOut = false; long int dryOutAt = 0; double dryOutW = 0.;
             long int wLO = -1;   // pa_OptimaDryOut: the water index, -1 = off (not cleared by reset())
@@ -5233,7 +5234,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                     native_trace_decide( "tailstop it=%ld flat=%ld carriers=%ld xmax=%.3e xsum=%.3e err=%.3e%s",
                                                          (long)args.result.iterations, stallWatch->tailRun, nCarry,
                                                          xCarryMax, xSum, args.E.errorx(), rr );
-                                    stallWatch->tailStop = true;
+                                    stallWatch->tailStop = true; stallWatch->tailSeen = true;
                                     stallWatch->tailPhases = carrierPhases;
                                     stallWatch->stalled = true;
                                     return true;   // folded back to a failure below
@@ -5315,7 +5316,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                 native_trace_decide( "tailstop it=%ld flat=%ld carriers=%ld xmax=%.3e xsum=%.3e err=%.3e scope=vanished why=window",
                                                      (long)args.result.iterations, stallWatch->tailRun, nCarry,
                                                      xCarryMax, xSum, args.E.errorx() );
-                                stallWatch->tailStop = true;
+                                stallWatch->tailStop = true; stallWatch->tailSeen = true;
                                 stallWatch->tailPhases = carrierPhases;
                             }
                         }
@@ -8059,11 +8060,18 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 // A certified leveling start may also repair a rounding-size balance error, and so may a tail
                 // stop or the solve after it, as an answer that converged would be. So may the Optima leg of HOP/SHP
                 // that starts from native's converged answer (only there is g_hopNativePH set).
+                // pa_OptimaTailRepair: the solves after a tail stop clear tailStop, so a mark that stays is used
+                const bool tailRepair = pa_p->OptimaTailRepair > 0 && stallWatch->tailSeen && !stallWatch->tailStop && !stallWatch->vanishedOff;
                 const bool accRepair = pa_p->OptimaAcceptRepair > 0
-                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff
+                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff || tailRepair
                     || ( pa_p->HopAcceptRepair > 0 && std::isfinite( g_hopNativePH ) );   // pa_HopAcceptRepair
                 if( ok && mbRelWorst > 1. && accRepair )
                 {
+                    if( tailRepair )
+                    {
+                        native_trace_decide( "tailrepair mb_rel=%.3e", mbRelWorst );
+                        ipm_logger->debug( "CalculateEquilibriumStateOptima: mass-balance repair allowed after an earlier tail stop (mb_rel {:g})", mbRelWorst );
+                    }
                     std::vector<double> Ysave( pm.Y, pm.Y + pm.L );
                     const bool moved = MassBalanceReproject( pm.Y );
                     double after = 0.;

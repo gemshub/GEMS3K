@@ -315,7 +315,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaHelperTol", 0 , 0, 0, "# pa_OptimaHelperTol: an Optima call that serves the GEMS3K IPM solver (finish, rescue, HOP leg) converges to at least this tolerance; 0 = pa_OptimaTol" },
     { "pa_OptimaDenseRetry", 0 , 0, 0, "# pa_OptimaDenseRetry: Optima: an answer from the low-rank Newton step that leaves out a phase with a stability index above pa_DF is solved again cold with the dense step; the lower G is kept; 0 = off { 1 }" },
     { "pa_PhaseSmoothingMin", 0 , 0, 0, "# pa_PhaseSmoothingMin: GEMS3K IPM solver: in a mixed phase other than aqueous, sorption and polyelectrolyte, a change of a chemical potential term is smoothed only from this size { 1e-7 }" },
-    { "pa_AqSmoothingMin", 0 , 0, 0, "# pa_AqSmoothingMin: GEMS3K IPM solver: in the aqueous, sorption and polyelectrolyte phases, a change of a chemical potential term is smoothed only from this size { 1e-5 }" }
+    { "pa_AqSmoothingMin", 0 , 0, 0, "# pa_AqSmoothingMin: GEMS3K IPM solver: in the aqueous, sorption and polyelectrolyte phases, a change of a chemical potential term is smoothed only from this size { 1e-5 }" },
+    { "pa_OptimaTailRepair", 0 , 0, 0, "# pa_OptimaTailRepair: Optima: after a tail stop, the mass-balance repair of an accepted answer stays allowed in the solves that follow; 0 = off { 1 }" }
 };
 
 
@@ -334,7 +335,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 229, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 230, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -801,6 +802,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_PhaseSmoothingMin, pa_p->PhaseSmoothingMin, _comment, false  );
     if( pa_p->AqSmoothingMin != pa_p_.AqSmoothingMin )
         prar.writeField(f_pa_AqSmoothingMin, pa_p->AqSmoothingMin, _comment, false  );
+    if( pa_p->OptimaTailRepair != pa_p_.OptimaTailRepair )
+        prar.writeField(f_pa_OptimaTailRepair, pa_p->OptimaTailRepair, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1213,7 +1216,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 229, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 230, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1928,6 +1931,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_PhaseSmoothingMin: rddar.readArray("pa_PhaseSmoothingMin" , &pa_p->PhaseSmoothingMin, 1);
             break;
         case f_pa_AqSmoothingMin: rddar.readArray("pa_AqSmoothingMin" , &pa_p->AqSmoothingMin, 1);
+            break;
+        case f_pa_OptimaTailRepair: rddar.readArray("pa_OptimaTailRepair" , &pa_p->OptimaTailRepair, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
