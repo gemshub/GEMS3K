@@ -582,7 +582,7 @@ case DC_SCM_SPECIES:
     {
         // pa_PhaseSmoothingMin, pa_AqSmoothingMin: a smaller change is not smoothed
         const bool aqLike = pm.PHC[k] == PH_AQUEL || pm.PHC[k] == PH_SORPTION || pm.PHC[k] == PH_POLYEL;
-        const double SmoSensT = aqLike ? base_param()->AqSmoothingMin : base_param()->PhaseSmoothingMin;
+        double SmoSensT = aqLike ? base_param()->AqSmoothingMin : base_param()->PhaseSmoothingMin;
         dF0 = F0 - Fold;
         // Optima switches smoothing off; skip the blend there, since Fold + (F0 - Fold) rounds F0 away when Fold is huge.
         // pa_PhaseSmoothing = 1: in a mixed phase other than the aqueous, sorption and polyelectrolyte phases, the
@@ -596,6 +596,16 @@ case DC_SCM_SPECIES:
             std::vector<double>& prevD = smoothPrevD_;
             if( (long int)prevD.size() != pm.L || pm.IT < smoothPrevIT_ )
                 prevD.assign( (size_t)pm.L, 0. );
+            if( (long int)smoothFlips_.size() != pm.L || pm.IT < smoothPrevIT_ )
+                smoothFlips_.assign( (size_t)pm.L, 0 );
+            // pa_PhaseSmoothingNear, pa_PhaseSmoothingFlips: the low limit pa_PhaseSmoothingMin acts only near the
+            // solution and only on a species whose change keeps flipping sign; otherwise the aqueous limit is used.
+            long int& flips = smoothFlips_[(size_t)j];
+            if( dF0 * prevD[(size_t)j] < 0. ) flips++;
+            else if( dF0 * prevD[(size_t)j] > 0. ) flips = 0;
+            const double near = base_param()->PhaseSmoothingNear;
+            if( ( near > 0. && !( pm.PCI > 0. && pm.PCI < near ) ) || flips < base_param()->PhaseSmoothingFlips )
+                SmoSensT = std::max( SmoSensT, base_param()->AqSmoothingMin );
             smoothPrevIT_ = pm.IT;
             sf = 1.;
             if( !( dF0 * prevD[(size_t)j] > 0. ) && pm.XF[k] > 0. )
