@@ -318,7 +318,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_AqSmoothingMin", 0 , 0, 0, "# pa_AqSmoothingMin: GEMS3K IPM solver: in the aqueous, sorption and polyelectrolyte phases, a change of a chemical potential term is smoothed only from this size { 1e-5 }" },
     { "pa_OptimaTailRepair", 0 , 0, 0, "# pa_OptimaTailRepair: Optima: after a tail stop, the mass-balance repair of an accepted answer stays allowed in the solves that follow; 0 = off { 1 }" },
     { "pa_PhaseSmoothingNear", 0 , 0, 0, "# pa_PhaseSmoothingNear: GEMS3K IPM solver: pa_PhaseSmoothingMin acts only when the convergence criterion is below this value; 0 = always { 1e-4 }" },
-    { "pa_PhaseSmoothingFlips", 0 , 0, 0, "# pa_PhaseSmoothingFlips: GEMS3K IPM solver: pa_PhaseSmoothingMin acts on a species only after its change flipped sign this many times in a row; 0 = no such condition { 2 }" }
+    { "pa_PhaseSmoothingFlips", 0 , 0, 0, "# pa_PhaseSmoothingFlips: GEMS3K IPM solver: pa_PhaseSmoothingMin acts on a species only after its change flipped sign this many times in a row; 0 = no such condition { 3 }" }
 };
 
 

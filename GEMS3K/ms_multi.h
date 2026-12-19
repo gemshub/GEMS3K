@@ -728,7 +728,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     double PhaseSmoothingNear = 1e-4;
     /// pa_PhaseSmoothingFlips: GEMS3K IPM solver: pa_PhaseSmoothingMin acts on a species only after its change flipped
     /// sign this many times in a row. 0 = no such condition.
-    long int PhaseSmoothingFlips = 2;
+    long int PhaseSmoothingFlips = 3;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
