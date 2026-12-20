@@ -80,6 +80,7 @@ void TMultiBase::copyCallHistory( const TMultiBase& o )
     phase_floor_parked = o.phase_floor_parked;
     zeroed_floor_amount = o.zeroed_floor_amount;
     warm_floor_seed = o.warm_floor_seed;
+    warm_pin_ratio = o.warm_pin_ratio;
 }
 
 void TMultiBase::copyMULTIData( const TMultiBase& otherMulti, bool realloc )

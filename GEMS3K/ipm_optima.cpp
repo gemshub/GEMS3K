@@ -4537,17 +4537,31 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             state.x[L+k] = 0.0;
         // On a warm call, a species the previous answer left at the floor starts exactly at the
         // floor; the change of scale between calls would otherwise lift it slightly (pa_OptimaWarmFloorPin).
-        // A species higher above the floor keeps its amount.
+        // A species higher above the floor keeps its amount. pa_OptimaWarmFloorPinSteady: a species that did not fall since the
+        // last warm call stays where it is unless it is very near the floor; a falling species is on its way to the floor.
         if( pm.pNP != 0 && warmStateUsable && prevScFactIn > 0. && pa_p->OptimaWarmFloorPin > 0. )
         {
-            long int pinned = 0;
+            const double steady = std::min( pa_p->OptimaWarmFloorPinSteady, pa_p->OptimaWarmFloorPin );
+            const bool history = warm_pin_ratio.size() == (size_t)L;
+            std::vector<double> ratio( (size_t)L );
+            long int pinned = 0, falling = 0;
             for( long int j = 0; j < L; j++ )
-                if( pm.Y[j] * prevScFactIn / ScFact <= pa_p->OptimaWarmFloorPin * dcFloor && problem.xlower[j] <= dcFloor )
+            {
+                const double r = pm.Y[j] * prevScFactIn / ScFact / dcFloor;
+                ratio[(size_t)j] = r;
+                if( !( r <= pa_p->OptimaWarmFloorPin ) || problem.xlower[j] > dcFloor )
+                    continue;
+                const bool fell = history && r < warm_pin_ratio[(size_t)j] * ( 1. - 1e-3 );
+                if( r <= steady || fell )
                 {
                     state.x[j] = problem.xlower[j];
                     pinned++;
+                    if( r > steady ) falling++;
                 }
-            native_trace_decide( "warmfloorpin pinned=%ld margin=%.10g", pinned, pa_p->OptimaWarmFloorPin );
+            }
+            warm_pin_ratio = ratio;
+            native_trace_decide( "warmfloorpin pinned=%ld falling=%ld margin=%.10g steady=%.10g", pinned, falling,
+                                 pa_p->OptimaWarmFloorPin, steady );
         }
         // pa_OptimaDryOut: a warm start whose previous answer had no water starts already dried out
         const bool dryWarmStart = pm.pNP != 0 && warmStateUsable && pm.LO >= 0 && pm.LO < L
