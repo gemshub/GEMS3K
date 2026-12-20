@@ -751,8 +751,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int OptimaRescaleRepair = 1;
 
     /// pa_OptimaReuse: Optima keeps results that cannot change between two updates. 0 = off; 1 = the second update at the
-    /// same point keeps the first results (same answer, bit by bit); 2 = also, species on their bounds keep their order.
-    long int OptimaReuse = 2;
+    /// same point keeps the first results (same answer, bit by bit); 2 = also, species on their bounds
+    /// keep their order: cheaper, but the answer changes by rounding and a sensitive system can then need more steps or fail.
+    long int OptimaReuse = 1;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
