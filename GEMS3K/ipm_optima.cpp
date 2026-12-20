@@ -4537,7 +4537,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             state.x[L+k] = 0.0;
         // On a warm call, a species the previous answer left at the floor starts exactly at the
         // floor; the change of scale between calls would otherwise lift it slightly (pa_OptimaWarmFloorPin).
-        // A species higher above the floor keeps its amount: moving it down costs extra iterations.
+        // A species higher above the floor keeps its amount.
         if( pm.pNP != 0 && warmStateUsable && prevScFactIn > 0. && pa_p->OptimaWarmFloorPin > 0. )
         {
             long int pinned = 0;

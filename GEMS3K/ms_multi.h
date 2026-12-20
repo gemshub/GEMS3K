@@ -735,7 +735,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int IpmColdAbsent = 1;
     /// pa_OptimaWarmFloorPin: Optima: on a warm call, a species whose last amount was at most this many times the
     /// floor starts exactly at the floor. A species above it keeps its amount. 0 = off.
-    double OptimaWarmFloorPin = 3.;
+    double OptimaWarmFloorPin = 10.;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
