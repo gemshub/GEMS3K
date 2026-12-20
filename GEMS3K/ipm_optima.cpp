@@ -4536,11 +4536,19 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         for( long int k = 0; k < R; k++ )
             state.x[L+k] = 0.0;
         // On a warm call, a species the previous answer left at the floor starts exactly at the
-        // floor; the change of scale between calls would otherwise lift it slightly.
-        if( pm.pNP != 0 && warmStateUsable && prevScFactIn > 0. )
+        // floor; the change of scale between calls would otherwise lift it slightly (pa_OptimaWarmFloorPin).
+        // A species higher above the floor keeps its amount: moving it down costs extra iterations.
+        if( pm.pNP != 0 && warmStateUsable && prevScFactIn > 0. && pa_p->OptimaWarmFloorPin > 0. )
+        {
+            long int pinned = 0;
             for( long int j = 0; j < L; j++ )
-                if( pm.Y[j] * prevScFactIn / ScFact <= 10. * dcFloor && problem.xlower[j] <= dcFloor )
+                if( pm.Y[j] * prevScFactIn / ScFact <= pa_p->OptimaWarmFloorPin * dcFloor && problem.xlower[j] <= dcFloor )
+                {
                     state.x[j] = problem.xlower[j];
+                    pinned++;
+                }
+            native_trace_decide( "warmfloorpin pinned=%ld margin=%.10g", pinned, pa_p->OptimaWarmFloorPin );
+        }
         // pa_OptimaDryOut: a warm start whose previous answer had no water starts already dried out
         const bool dryWarmStart = pm.pNP != 0 && warmStateUsable && pm.LO >= 0 && pm.LO < L
                                   && state.x[pm.LO] <= problem.xlower[pm.LO];
