@@ -1512,17 +1512,42 @@ bool TMultiBase::PhaseModelAlone( long int k ) const
 // In plain words: gives a missing mixed phase a real saturation index, not a placeholder.
 static thread_local double s_absentBelow = -1.;   // WarmAbsentSolutionCheck(): absent threshold after an Optima answer
 
-// A fingerprint of everything ReportAbsentPhaseIndexes() reads that can change between two calls.
-unsigned long long TMultiBase::absentIndexKey() const
+// Calls f( array, length ) for each input of ReportAbsentPhaseIndexes() that can change between two calls.
+template<class F> static void forAbsentIndexInputs( const MULTI& pm, F&& f )
 {
-    unsigned long long h = 1469598103934665603ULL;
-    auto mix = [&h]( const double* p, long int n ) {
-        if( !p ) { h = ( h ^ 0x9eULL ) * 1099511628211ULL; return; }
-        const unsigned char* b = reinterpret_cast<const unsigned char*>( p );
-        for( size_t q = 0; q < (size_t)n * sizeof( double ); q++ ) h = ( h ^ b[q] ) * 1099511628211ULL; };
-    mix( pm.X, pm.L ); mix( pm.XF, pm.FI ); mix( pm.U, pm.N ); mix( pm.Falp, pm.FI ); mix( pm.Gamma, pm.L );
-    mix( pm.G0, pm.L ); mix( pm.fDQF, pm.L ); mix( pm.DUL, pm.L ); mix( &pm.Tc, 1 ); mix( &pm.Pc, 1 ); mix( &pm.DSM, 1 );
-    return h;
+    f( pm.X, pm.L ); f( pm.XF, pm.FI ); f( pm.U, pm.N ); f( pm.Falp, pm.FI ); f( pm.Gamma, pm.L );
+    f( pm.G0, pm.L ); f( pm.fDQF, pm.L ); f( pm.DUL, pm.L ); f( &pm.Tc, 1 ); f( &pm.Pc, 1 ); f( &pm.DSM, 1 );
+}
+
+// True if the inputs are byte for byte the ones kept by absentIndexKeep(); a missing array counts as length -1.
+bool TMultiBase::absentIndexSame() const
+{
+    if( !absentIdxValid_ || absentIdxBelow_ != s_absentBelow )
+        return false;
+    const std::vector<double>& v = absentIdxState_;
+    size_t q = 0;
+    bool same = true;
+    forAbsentIndexInputs( pm, [&]( const double* p, long int n ) {
+        if( !same ) return;
+        const long int m = p ? std::max( n, 0L ) : -1;
+        if( q >= v.size() || v[q] != (double)m ) { same = false; return; }
+        q++;
+        if( m <= 0 ) return;
+        if( q + (size_t)m > v.size() || std::memcmp( v.data() + q, p, (size_t)m * sizeof( double ) ) != 0 ) { same = false; return; }
+        q += (size_t)m; } );
+    return same && q == v.size();
+}
+
+// Keeps a copy of the inputs that the current indexes belong to.
+void TMultiBase::absentIndexKeep()
+{
+    absentIdxState_.clear();
+    forAbsentIndexInputs( pm, [this]( const double* p, long int n ) {
+        const long int m = p ? std::max( n, 0L ) : -1;
+        absentIdxState_.push_back( (double)m );
+        if( m > 0 ) absentIdxState_.insert( absentIdxState_.end(), p, p + m ); } );
+    absentIdxBelow_ = s_absentBelow;
+    absentIdxValid_ = true;
 }
 
 long int TMultiBase::ReportAbsentPhaseIndexes()
@@ -1530,10 +1555,6 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
     if( !pm.X || !pm.XF || !pm.XFA || !pm.L1 || !pm.U || !pm.A || !pm.lnGam || !pm.Falp
         || !pm.G0 || !pm.fDQF || pm.FIs <= 0 )
         return 0;
-    // the same state as the last call: its indexes are still in pm.Falp
-    if( absentIdxValid_ && absentIdxBelow_ == s_absentBelow && absentIdxKey_ == absentIndexKey() )
-        return 0;
-    struct KeepKey { TMultiBase& m; ~KeepKey() { m.absentIdxKey_ = m.absentIndexKey(); m.absentIdxBelow_ = s_absentBelow; m.absentIdxValid_ = true; } } keepKey{ *this };
     const long int N = pm.N;
     // Which phases need it
     std::vector<char> need( (size_t)pm.FIs, 0 );
@@ -1557,6 +1578,10 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
     }
     if( !any )
         return 0;
+    // the same inputs as the last call: its indexes are still in pm.Falp
+    if( absentIndexSame() )
+        return 0;
+    struct KeepState { TMultiBase& m; ~KeepState() { m.absentIndexKeep(); } } keepState{ *this };
 
     struct Save { double* p; std::vector<double> v; };
     std::vector<Save> saved;

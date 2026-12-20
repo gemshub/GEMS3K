@@ -1370,12 +1370,13 @@ class TMultiBase
 
     /// Species list of the last zero-width kinetic box warning; the same list again is logged at debug level
     std::string kinDegenWarned_;
-    /// pa_PhaseSmoothing = 1: the last update of each species and the iteration it was made in (cleared per solve)
-    /// ReportAbsentPhaseIndexes(): fingerprint of the state its last indexes belong to; the same state again needs no new work
-    unsigned long long absentIdxKey_ = 0;
+    /// ReportAbsentPhaseIndexes(): a copy of the inputs its last indexes belong to; the same inputs again need no new work
+    std::vector<double> absentIdxState_;
     double absentIdxBelow_ = -2.;
     bool absentIdxValid_ = false;
-    unsigned long long absentIndexKey() const;
+    bool absentIndexSame() const;
+    void absentIndexKeep();
+    /// pa_PhaseSmoothing = 1: the last update of each species and the iteration it was made in (cleared per solve)
     std::vector<double> smoothPrevD_;
     long int smoothPrevIT_ = -1;
     /// pa_PhaseSmoothingFlips: sign flips in a row of the last updates of each species (cleared with smoothPrevD_)
