@@ -104,6 +104,9 @@ TNode::TNode( const TNode& otherNode )
 
     allocMemory();
     dbr_file_name = otherNode.dbr_file_name;
+    // the copy reads the DBR files and strings of the same input set
+    current_input_set_name = otherNode.current_input_set_name;
+    current_output_set_name = otherNode.current_output_set_name;
     // copy data from otherNode
     datach_copy( otherNode.CSD );
     databr_copy( otherNode.CNode );
