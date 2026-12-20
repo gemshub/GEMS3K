@@ -4614,6 +4614,14 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
                              pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
             apply_optima_lu( options, pa_p->OptimaPartialPivLU );
+            // pa_OptimaLSWarm: a plain warm call starts near the answer; there the line search costs evaluations and saves no
+            // steps. A leg that starts from the GEMS3K IPM solver's answer (HOP, finish, rescue) can start far away and keeps it.
+            if( !referenceMode && pm.pNP != 0 && !optima_hop_leg && !g_optimaNativeHelper && pa_p->OptimaLSWarm == 0
+                && options.linesearch.enabled )
+            {
+                options.linesearch.enabled = false;
+                native_trace_decide( "lswarm off=1" );
+            }
             // pa_OptimaLSWarmTrials: a warm call starts near the answer, where the full line search costs many
             // evaluations per step for little gain; cap its trials there.
             if( pm.pNP != 0 && pa_p->OptimaLSWarmTrials > 0 && options.linesearch.enabled )
