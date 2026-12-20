@@ -8467,7 +8467,31 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
     }
 
     if( pa_p->DG > 1e-5 )
+    {
+        const double mbIn = MassBalanceRel( pm.X );
         RescaleSystemFromInternal( ScFact );
+        // pa_OptimaRescaleRepair: dividing every amount and element total by ScFact can, by rounding alone, put an element just
+        // outside a tolerance of a few last digits; the amounts are then projected back onto the element totals
+        const double mbOut = MassBalanceRel( pm.X );
+        if( pa_p->OptimaRescaleRepair > 0 && mbIn <= 1. && mbOut > 1. )
+        {
+            const std::vector<double> Ysave( pm.Y, pm.Y + pm.L );
+            for( long int j = 0; j < pm.L; j++ ) pm.Y[j] = pm.X[j];
+            const bool moved = MassBalanceReproject( pm.Y );
+            const double mbFix = MassBalanceRel( pm.Y );
+            const bool kept = moved && mbFix <= 1.;
+            if( kept )
+            {
+                for( long int j = 0; j < pm.L; j++ ) pm.X[j] = pm.Y[j];
+                TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
+                TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+                CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+            }
+            else
+                for( long int j = 0; j < pm.L; j++ ) pm.Y[j] = Ysave[(size_t)j];
+            native_trace_decide( "rescalerepair before=%.3e after=%.3e repaired=%.3e kept=%d", mbIn, mbOut, mbFix, kept ? 1 : 0 );
+        }
+    }
 
     // pa_OptimaTwinLabel: name the copies of one solid solution by their major end-members
     // a swap of twin copies reorders the species amounts; the sensitivities would no longer match them
