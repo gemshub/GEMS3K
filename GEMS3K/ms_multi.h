@@ -1722,6 +1722,8 @@ public:
     /// else -1. Then the H balance depends on the O and charge balances, and the mass-balance steps leave it out.
     /// Always -1 in a build without Optima.
     long int RedoxFreeDropRow() const;
+    /// Worst relative mass-balance residual of the amounts `amt` over the ordinary elements; > 1 fails the element's tolerance.
+    double MassBalanceRel( const double* amt ) const;
 #ifdef USE_OPTIMA_SOLVER
     // Equilibrium via the Optima interior-point solver, as an alternative to the IPM/MBR loop
     // (ipm_optima.cpp). Dispatched from TNode::GEM_run() for NEED_GEM_AOP/SOP: pm.pNP == 0 is a
@@ -1752,8 +1754,6 @@ public:
     /// from native's answer (at most pa_NativeOptimaFinish Optima iterations) and keeps the result only
     /// if it is better; otherwise native's answer is put back unchanged. Adds the iterations used.
     double NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIPM );
-    /// Worst relative mass-balance residual of the amounts `amt` over the ordinary elements; > 1 fails the element's tolerance.
-    double MassBalanceRel( const double* amt ) const;
     /// pa_OptimaCopySwap: after an AOP, SOP, HOP or SHP call, try the other copy of a solid solution once; keep the lower G.
     double OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM );
     /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
