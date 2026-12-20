@@ -3000,6 +3000,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
     struct SolidMassAtExit { TMultiBase* m; int ex = std::uncaught_exceptions();
         ~SolidMassAtExit() { m->pm.FitVar[0] = m->bfc_mass(); if( std::uncaught_exceptions() == ex ) m->PhasePropertiesAtExit(); } } solidMassAtExit{ this };
     g_phasePropsDone = false;
+    // pa_OptimaLSWarm: a warm call as the caller asked for it, from the node's last answer (not a start a seed set up later)
+    const bool enteredWarm = pm.pNP != 0;
     gems3k_timing::Scope timing( gems3k_timing::OptimaCall );
     gems3k_clear_tpd_memo_outside_gem_run();
     g_optimaCallStart = std::chrono::steady_clock::now();
@@ -4629,9 +4631,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                              pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
             apply_optima_lu( options, pa_p->OptimaPartialPivLU );
             // pa_OptimaLSWarm: a plain warm call starts near the answer; there the line search costs evaluations and saves no
-            // steps. A leg that starts from the GEMS3K IPM solver's answer (HOP, finish, rescue) can start far away and keeps it.
-            if( !referenceMode && pm.pNP != 0 && !optima_hop_leg && !g_optimaNativeHelper && pa_p->OptimaLSWarm == 0
-                && options.linesearch.enabled )
+            // steps. A start that can be far away keeps it: a leg from the GEMS3K IPM solver's answer (HOP, finish, rescue),
+            // a seeded start inside a cold call, a trial re-solve (reseed, copy swap) and a retry.
+            if( !referenceMode && enteredWarm && pm.pNP != 0 && !optima_hop_leg && !g_optimaNativeHelper && !g_optimaInTrial
+                && !g_optimaLineSearchRetry && pa_p->OptimaLSWarm == 0 && options.linesearch.enabled )
             {
                 options.linesearch.enabled = false;
                 native_trace_decide( "lswarm off=1" );
