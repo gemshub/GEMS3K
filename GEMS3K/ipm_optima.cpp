@@ -4543,8 +4543,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // last warm call stays where it is unless it is very near the floor; a falling species is on its way to the floor.
         if( pm.pNP != 0 && warmStateUsable && prevScFactIn > 0. && pa_p->OptimaWarmFloorPin > 0. )
         {
-            const double steady = std::min( pa_p->OptimaWarmFloorPinSteady, pa_p->OptimaWarmFloorPin );
             const bool history = warm_pin_ratio.size() == (size_t)L;
+            // without a previous warm call the direction is unknown: the call keeps pa_OptimaWarmFloorPin
+            const double steady = history ? std::min( pa_p->OptimaWarmFloorPinSteady, pa_p->OptimaWarmFloorPin )
+                                          : pa_p->OptimaWarmFloorPin;
             std::vector<double> ratio( (size_t)L );
             long int pinned = 0, falling = 0;
             for( long int j = 0; j < L; j++ )

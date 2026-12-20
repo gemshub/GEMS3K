@@ -742,8 +742,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaKeepMassCheck: an Optima answer replaces the GEMS3K IPM solver's answer (its finish, the Optima leg of HOP/SHP)
     /// only if it keeps the mass balance: no element worse than its tolerance and worse than in the IPM answer. 0 = off.
     long int OptimaKeepMassCheck = 1;
-    /// pa_OptimaWarmFloorPinSteady: Optima: on a warm call, a species that did not fall since the last warm call starts at the
-    /// floor only if its last amount was at most this many times the floor; a falling species keeps pa_OptimaWarmFloorPin.
+    /// pa_OptimaWarmFloorPinSteady: Optima: on a warm call after an earlier warm call, a species that did not fall since then
+    /// starts at the floor only if its last amount was at most this many times the floor; a falling species, and every species
+    /// of a first warm call, keeps pa_OptimaWarmFloorPin.
     double OptimaWarmFloorPinSteady = 3.;
     /// pa_OptimaRescaleRepair: Optima: when the return to external units (pa_DG) alone puts an element outside its balance
     /// tolerance, the amounts are projected back onto the element totals. 0 = off.
