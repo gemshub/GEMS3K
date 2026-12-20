@@ -321,7 +321,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_PhaseSmoothingFlips", 0 , 0, 0, "# pa_PhaseSmoothingFlips: GEMS3K IPM solver: pa_PhaseSmoothingMin acts on a species only after its change flipped sign this many times in a row; 0 = no such condition { 3 }" },
     { "pa_IpmColdAbsent", 0 , 0, 0, "# pa_IpmColdAbsent: GEMS3K IPM solver: after a cold call that ends OK, an absent solid solution above pa_DF at its own best composition is seeded and solved once with Optima; the lower G is kept; 0 = off { 1 }" },
     { "pa_OptimaWarmFloorPin", 0 , 0, 0, "# pa_OptimaWarmFloorPin: Optima: on a warm call, a species whose last amount was at most this many times the floor starts at the floor; 0 = off { 10 }" },
-    { "pa_OptimaLSWarm", 0 , 0, 0, "# pa_OptimaLSWarm: Optima: 1 = the line search also runs on plain warm calls; 0 = not there (cold calls and legs from the GEMS3K IPM solver keep it) { 0 }" },
+    { "pa_OptimaLSWarm", 0 , 0, 0, "# pa_OptimaLSWarm: Optima: 1 = the line search also runs on plain warm calls; 0 = not there (cold calls and legs from the GEMS3K IPM solver keep it) { 1 }" },
     { "pa_OptimaKeepMassCheck", 0 , 0, 0, "# pa_OptimaKeepMassCheck: an Optima answer replaces the GEMS3K IPM answer (finish, HOP/SHP leg) only if it keeps the mass balance; 0 = off { 1 }" },
     { "pa_OptimaWarmFloorPinSteady", 0 , 0, 0, "# pa_OptimaWarmFloorPinSteady: Optima: on a warm call, a species that did not fall since the last warm call starts at the floor only up to this many times the floor { 3 }" }
 };

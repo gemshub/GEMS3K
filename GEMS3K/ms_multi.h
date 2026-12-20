@@ -737,8 +737,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// floor starts exactly at the floor. A species above it keeps its amount. 0 = off.
     double OptimaWarmFloorPin = 10.;
     /// pa_OptimaLSWarm: Optima: 1 = the line search (pa_OptimaLineSearch) also runs on plain warm calls (SOP);
-    /// 0 = not there. Cold calls and legs that start from the GEMS3K IPM solver keep it.
-    long int OptimaLSWarm = 0;
+    /// 0 = not there (cheaper on small steps, wrong answers on phase-diagram sweeps with large steps). Cold calls and legs that start from the GEMS3K IPM solver keep it.
+    long int OptimaLSWarm = 1;
     /// pa_OptimaKeepMassCheck: an Optima answer replaces the GEMS3K IPM solver's answer (its finish, the Optima leg of HOP/SHP)
     /// only if it keeps the mass balance: no element worse than its tolerance and worse than in the IPM answer. 0 = off.
     long int OptimaKeepMassCheck = 1;
