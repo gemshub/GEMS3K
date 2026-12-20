@@ -325,7 +325,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaKeepMassCheck", 0 , 0, 0, "# pa_OptimaKeepMassCheck: an Optima answer replaces the GEMS3K IPM answer (finish, HOP/SHP leg) only if it keeps the mass balance; 0 = off { 1 }" },
     { "pa_OptimaWarmFloorPinSteady", 0 , 0, 0, "# pa_OptimaWarmFloorPinSteady: Optima: on a warm call, a species that did not fall since the last warm call starts at the floor only up to this many times the floor { 3 }" },
     { "pa_OptimaRescaleRepair", 0 , 0, 0, "# pa_OptimaRescaleRepair: Optima: when the return to external units alone breaks an element balance, the amounts are projected back; 0 = off { 1 }" },
-    { "pa_OptimaReuse", 0 , 0, 0, "# pa_OptimaReuse: Optima keeps results that cannot change: 1 = at a repeated point; 2 = also the order of species on their bounds; 0 = off { 2 }" }
+    { "pa_OptimaReuse", 0 , 0, 0, "# pa_OptimaReuse: Optima keeps the results of the first update when a second update is at the same point; 0 = off { 1 }" }
 };
 
 
