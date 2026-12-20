@@ -8512,6 +8512,7 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
     double calcTime = 0.;
     std::vector<double> Ysave, Usave;
     double FXsave = kTotalGibbsEnergyUnset;   // native's total G, external units (restored below)
+    double mbNatSave = 1e300;   // native's worst relative mass-balance residual (pa_OptimaKeepMassCheck)
 
     // SHP (warmNative) starts the native leg warm from the state already on this node,
     // which saves most of its cost in a sweep. A node whose pm.U[] is all zero (or
@@ -8545,6 +8546,7 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         Ysave.assign( pm.Y, pm.Y + pm.L );
         Usave.assign( pm.U, pm.U + pm.N );
         FXsave = pm.FX;
+        mbNatSave = MassBalanceRel( pm.X );
     }
     catch( TError& werr )
     {
@@ -8570,6 +8572,7 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
                 Ysave.assign( pm.Y, pm.Y + pm.L );
                 Usave.assign( pm.U, pm.U + pm.N );
                 FXsave = pm.FX;
+                mbNatSave = MassBalanceRel( pm.X );
             }
             catch( TError& nerr2 )
             {
@@ -8779,6 +8782,12 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
                                    pm.FX, FXsave );
                 restoreNative( "higher G", true );
             }
+            else if( base_param()->OptimaKeepMassCheck > 0 && pm.MK == 0 && mkNative == 0 && pzNative == 0 && sameProblem()
+                     && MassBalanceRel( pm.X ) > 1. && MassBalanceRel( pm.X ) > mbNatSave )
+            {   // pa_OptimaKeepMassCheck: the leg's answer does not keep the mass balance that native's answer kept
+                native_trace_decide( "hop-massbalance mbopt=%.3e mbnat=%.3e restored=native status=ok", MassBalanceRel( pm.X ), mbNatSave );
+                restoreNative( "mass balance", true );
+            }
         }
         catch( TError& oerr )
         {
@@ -8840,6 +8849,8 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     // Native's total G, without disturbing the phase totals it recomputes.
     const std::vector<double> X0 = snap( pm.X, pm.L ), XF0 = snap( pm.XF, pm.FI ), XFA0 = snap( pm.XFA, pm.FIs );
     const double Gnat = TotalGibbsEnergy();
+    const double mbNat = MassBalanceRel( X0.data() );
+    double mbOpt = 0.;
     for( long int j = 0; j < pm.L; j++ )   pm.X[j]   = X0[(size_t)j];
     for( long int k = 0; k < pm.FI; k++ )  pm.XF[k]  = XF0[(size_t)k];
     for( long int k = 0; k < pm.FIs; k++ ) pm.XFA[k] = XFA0[(size_t)k];
@@ -8864,8 +8875,11 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         dt = CalculateEquilibriumStateOptima( fiaO, ipmO, false, /* runKinetics */ false );
         optima_hop_leg = false;
         Gopt = pm.FX;
+        mbOpt = MassBalanceRel( pm.X );
         if( pm.MK || pm.PZ ) why = "notclean";
         else if( !( Gopt < Gnat - 1e-8 ) ) why = "notlower";
+        // pa_OptimaKeepMassCheck: a G can be lower only because the masses do not add up
+        else if( base_param()->OptimaKeepMassCheck > 0 && mbOpt > 1. && mbOpt > mbNat ) why = "massbalance";
         else accept = true;
     }
     catch( TError& )
@@ -8911,6 +8925,7 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     pm.pNP = savedPNP;
     native_trace_decide( "nativefinish ok=%d why=%s gnat=%.10f gopt=%.10f fiao=%ld ipmo=%ld cap=%ld",
                          accept ? 1 : 0, accept ? "-" : why.c_str(), Gnat, Gopt, (long)fiaO, (long)ipmO, (long)cap );
+    native_trace_decide( "nativefinishmb check=%ld mbnat=%.3e mbopt=%.3e", (long)base_param()->OptimaKeepMassCheck, mbNat, mbOpt );
     NumIterFIA += fiaO; NumIterIPM += ipmO;
     return dt;
 }

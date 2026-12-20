@@ -321,7 +321,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_PhaseSmoothingFlips", 0 , 0, 0, "# pa_PhaseSmoothingFlips: GEMS3K IPM solver: pa_PhaseSmoothingMin acts on a species only after its change flipped sign this many times in a row; 0 = no such condition { 3 }" },
     { "pa_IpmColdAbsent", 0 , 0, 0, "# pa_IpmColdAbsent: GEMS3K IPM solver: after a cold call that ends OK, an absent solid solution above pa_DF at its own best composition is seeded and solved once with Optima; the lower G is kept; 0 = off { 1 }" },
     { "pa_OptimaWarmFloorPin", 0 , 0, 0, "# pa_OptimaWarmFloorPin: Optima: on a warm call, a species whose last amount was at most this many times the floor starts at the floor; 0 = off { 10 }" },
-    { "pa_OptimaLSWarm", 0 , 0, 0, "# pa_OptimaLSWarm: Optima: 1 = the line search also runs on plain warm calls; 0 = not there (cold calls and legs from the GEMS3K IPM solver keep it) { 0 }" }
+    { "pa_OptimaLSWarm", 0 , 0, 0, "# pa_OptimaLSWarm: Optima: 1 = the line search also runs on plain warm calls; 0 = not there (cold calls and legs from the GEMS3K IPM solver keep it) { 0 }" },
+    { "pa_OptimaKeepMassCheck", 0 , 0, 0, "# pa_OptimaKeepMassCheck: an Optima answer replaces the GEMS3K IPM answer (finish, HOP/SHP leg) only if it keeps the mass balance; 0 = off { 1 }" }
 };
 
 
@@ -340,7 +341,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 235, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 236, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -819,6 +820,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaWarmFloorPin, pa_p->OptimaWarmFloorPin, _comment, false  );
     if( pa_p->OptimaLSWarm != pa_p_.OptimaLSWarm )
         prar.writeField(f_pa_OptimaLSWarm, pa_p->OptimaLSWarm, _comment, false  );
+    if( pa_p->OptimaKeepMassCheck != pa_p_.OptimaKeepMassCheck )
+        prar.writeField(f_pa_OptimaKeepMassCheck, pa_p->OptimaKeepMassCheck, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1231,7 +1234,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 235, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 236, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1958,6 +1961,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaWarmFloorPin: rddar.readArray("pa_OptimaWarmFloorPin" , &pa_p->OptimaWarmFloorPin, 1);
             break;
         case f_pa_OptimaLSWarm: rddar.readArray("pa_OptimaLSWarm" , &pa_p->OptimaLSWarm, 1);
+            break;
+        case f_pa_OptimaKeepMassCheck: rddar.readArray("pa_OptimaKeepMassCheck" , &pa_p->OptimaKeepMassCheck, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
