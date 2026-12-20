@@ -1484,6 +1484,9 @@ public:
     /// a live MULTI whose TSolMod/TSorpMod/TKinMet objects point into those arrays. Both
     /// objects must have identical dimensions. Used by TNode::GEM_trace_regimes().
     void copyMULTIData( const TMultiBase& otherMulti, bool realloc );
+    /// Copies what the solver keeps from one call to the next (smoothing history, phases held at a floor,
+    /// last scale factor, last input). A node copy calls it, so that the copy continues as the original would.
+    void copyCallHistory( const TMultiBase& otherMulti );
     void read_multi(GemDataStream &ff, DATACH *dCH);
     /// Writing structure MULTI (GEM IPM work structure) to binary file
     void out_multi( GemDataStream& ff  );

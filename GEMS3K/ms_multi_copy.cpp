@@ -34,6 +34,54 @@ void TMultiBase::copyMULTI( const TMultiBase& otherMulti )
 
 // realloc = false: copy VALUES only, into this object's existing arrays (see ms_multi.h). Every
 // multi_realloc()/alloc_*() below is skipped; the copy lengths are recomputed exactly as before.
+void TMultiBase::copyCallHistory( const TMultiBase& o )
+{
+    DUL_preScale_ = o.DUL_preScale_;  DUL_postScale_ = o.DUL_postScale_;
+    DLL_preScale_ = o.DLL_preScale_;  DLL_postScale_ = o.DLL_postScale_;
+    PUL_preScale_ = o.PUL_preScale_;  PUL_postScale_ = o.PUL_postScale_;
+    kinDegenWarned_ = o.kinDegenWarned_;
+    absentIdxState_ = o.absentIdxState_;
+    absentIdxBelow_ = o.absentIdxBelow_;
+    absentIdxValid_ = o.absentIdxValid_;
+    smoothPrevD_ = o.smoothPrevD_;
+    smoothPrevIT_ = o.smoothPrevIT_;
+    smoothFlips_ = o.smoothFlips_;
+    smoothC8Phase_ = o.smoothC8Phase_;
+    smoothC8_ = o.smoothC8_;
+    prevBulkMol_ = o.prevBulkMol_;
+    prevTC_ = o.prevTC_;
+    prevP_ = o.prevP_;
+    prevDulPositive_ = o.prevDulPositive_;
+    warmInputChanged_ = o.warmInputChanged_;
+    determinacyPhases_ = o.determinacyPhases_;
+    optima_want_sensitivity = o.optima_want_sensitivity;
+    optima_dndb = o.optima_dndb;
+    optima_dndb_rows = o.optima_dndb_rows;
+    optima_dndb_cols = o.optima_dndb_cols;
+    phfTwin = o.phfTwin;
+    phfFired = o.phfFired;
+    insBudgetTried = o.insBudgetTried;
+    pssInserted = o.pssInserted;
+    pssUndone = o.pssUndone;
+    copyDefChecked = o.copyDefChecked;
+    copySwapRejFrom = o.copySwapRejFrom;
+    copySwapRejTo = o.copySwapRejTo;
+    copySwapRejSkips = o.copySwapRejSkips;
+    optima_disable_smoothing = o.optima_disable_smoothing;
+    optima_hop_leg = o.optima_hop_leg;
+    optima_soft_unconverged = o.optima_soft_unconverged;
+    optima_reference_call = o.optima_reference_call;
+    prev_scfact = o.prev_scfact;
+    hop_split = o.hop_split;
+    ipmKktRescues = o.ipmKktRescues;
+    trace_growth_stuck = o.trace_growth_stuck;
+    trace_growth_note = o.trace_growth_note;
+    activity_mismatch = o.activity_mismatch;
+    phase_floor_parked = o.phase_floor_parked;
+    zeroed_floor_amount = o.zeroed_floor_amount;
+    warm_floor_seed = o.warm_floor_seed;
+}
+
 void TMultiBase::copyMULTIData( const TMultiBase& otherMulti, bool realloc )
 {
     MULTI* otherPM = otherMulti.pmp;

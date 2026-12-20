@@ -110,6 +110,13 @@ TNode::TNode( const TNode& otherNode )
     floorParkedAmount = otherNode.floorParkedAmount;   // the copy reports the same phases
 
     multi_ptr()->copyMULTI( *otherNode.multi_base );
+    multi_ptr()->copyCallHistory( *otherNode.multi_base );
+    // the copy computes the standard properties from the same ThermoFun data, not from the DATACH grid
+    thermo_json_string = otherNode.thermo_json_string;
+#ifndef NO_THERMOFUN
+    if( otherNode.thermo_engine )
+        load_ThermoEngine( thermo_json_string );
+#endif
     // the targets go with the copy: the registered conditions and which of them came from the DBR
 #ifdef USE_OPTIMA_SOLVER
     // a pH, Eh or logO2 condition reads the state of its own node, so it is made again for the copy;
