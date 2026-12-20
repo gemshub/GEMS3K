@@ -2376,6 +2376,21 @@ long int TNode::GEM_run_single( bool uPrimalSol )
                     CalcTime = nwSec + multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM );   // pa_OptimaTpdReseed
                 else
                 CalcTime = multi_ptr()->CalculateEquilibriumState( /*RefineLoops,*/ NumIterFIA, NumIterIPM  );
+                // pa_IpmColdAbsent: a cold answer can leave out a solid solution that was judged at a poor trace composition;
+                // if it is supersaturated at its own best composition, Optima tries it once and the lower G is kept
+                if( multi_ptr()->base_param()->IpmColdAbsent > 0 && CNode->dt <= 0.
+                    && CNode->NodeStatusCH == NEED_GEM_AIA && !warmHere )
+                {
+                    multi_ptr()->ReportAbsentPhaseIndexes();
+                    const long int kMiss = multi_ptr()->SupersaturatedAbsentSolution();
+                    if( kMiss >= 0 )
+                    {
+                        const std::string nm = trace_safe_name( char_array_to_string( pmm->SF[kMiss] + MAXSYMB, MAXPHNAME ) );
+                        native_trace_decide( "coldabsent phase=%s index=%.6g", nm.c_str(), pmm->Falp[kMiss] );
+                        node_logger->debug( "GEM_run(): the cold answer leaves out {} (index {:.3g}); Optima tries it", nm, pmm->Falp[kMiss] );
+                        CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM );
+                    }
+                }
             }
             catch( TError& nerr )
             {

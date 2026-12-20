@@ -729,6 +729,10 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_PhaseSmoothingFlips: GEMS3K IPM solver: pa_PhaseSmoothingMin acts on a species only after its change flipped
     /// sign this many times in a row. 0 = no such condition.
     long int PhaseSmoothingFlips = 3;
+    /// pa_IpmColdAbsent: GEMS3K IPM solver: after a cold call (AIA) that ends OK, an absent solid solution whose stability
+    /// index at its own best composition is above pa_DF is put there with a small amount and solved once with Optima
+    /// (the step of pa_OptimaTpdReseed); the result with the lower G is kept. 0 = off.
+    long int IpmColdAbsent = 1;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -1367,6 +1371,11 @@ class TMultiBase
     /// Species list of the last zero-width kinetic box warning; the same list again is logged at debug level
     std::string kinDegenWarned_;
     /// pa_PhaseSmoothing = 1: the last update of each species and the iteration it was made in (cleared per solve)
+    /// ReportAbsentPhaseIndexes(): fingerprint of the state its last indexes belong to; the same state again needs no new work
+    unsigned long long absentIdxKey_ = 0;
+    double absentIdxBelow_ = -2.;
+    bool absentIdxValid_ = false;
+    unsigned long long absentIndexKey() const;
     std::vector<double> smoothPrevD_;
     long int smoothPrevIT_ = -1;
     /// pa_PhaseSmoothingFlips: sign flips in a row of the last updates of each species (cleared with smoothPrevD_)
@@ -1586,7 +1595,8 @@ public:
     /// Report-only: an absent non-ideal mixed phase whose index is the cold-start placeholder (-1)
     /// or was made with every activity coefficient equal to 1 gets the index at its own
     /// composition, found by repeating composition and activity coefficients until they agree.
-    /// Changes pm.Falp only; no solver decision reads it afterwards.
+    /// Changes pm.Falp only. pa_IpmColdAbsent and pa_IpmWarmAbsent read the indexes.
+    /// A second call on the same state returns at once.
     /// \return number of phases whose index was replaced.
     /// In plain words: gives a missing mixed phase a real saturation index, not a placeholder.
     long int ReportAbsentPhaseIndexes();
@@ -2458,7 +2468,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
     f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian, f_pa_OptimaDryTrapFloor, f_pa_IpmBrineDryStart,
-    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly, f_pa_WarmFloorSeed, f_pa_IpmTraceSolidWeight, f_pa_IpmWaterLost, f_pa_AqActivityPrimal, f_pa_PsscLimitBounds, f_pa_IpmMolalEnergy, f_pa_OptimaIdealExact, f_pa_OptimaSolutionSecant, f_pa_IpmTraceSolidStop, f_pa_OptimaFloorFit, f_pa_OptimaHelperTol, f_pa_OptimaDenseRetry, f_pa_PhaseSmoothingMin, f_pa_AqSmoothingMin, f_pa_OptimaTailRepair, f_pa_PhaseSmoothingNear, f_pa_PhaseSmoothingFlips
+    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly, f_pa_WarmFloorSeed, f_pa_IpmTraceSolidWeight, f_pa_IpmWaterLost, f_pa_AqActivityPrimal, f_pa_PsscLimitBounds, f_pa_IpmMolalEnergy, f_pa_OptimaIdealExact, f_pa_OptimaSolutionSecant, f_pa_IpmTraceSolidStop, f_pa_OptimaFloorFit, f_pa_OptimaHelperTol, f_pa_OptimaDenseRetry, f_pa_PhaseSmoothingMin, f_pa_AqSmoothingMin, f_pa_OptimaTailRepair, f_pa_PhaseSmoothingNear, f_pa_PhaseSmoothingFlips, f_pa_IpmColdAbsent
 
 } MULTI_DYNAMIC_FIELDS;
 
