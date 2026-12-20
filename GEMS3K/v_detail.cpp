@@ -1,6 +1,7 @@
 #include <set>
 #include <atomic>
 #include "v_detail.h"
+#include <spdlog/fmt/fmt.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
 std::shared_ptr<spdlog::logger> gems3k_logger(const std::string& name)
@@ -51,6 +52,16 @@ void ErrorIf (bool error, const std::string& title, const std::string& message)
 {
     if(error)
         Error( title, message );
+}
+
+std::string exact_number_text( double value )
+{
+    return fmt::format( "{}", value );
+}
+
+std::string number_text( double value, int precision )
+{
+    return fmt::format( "{:.{}g}", value, precision );
 }
 
 template <> double InfMinus()
