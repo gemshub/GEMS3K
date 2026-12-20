@@ -4543,7 +4543,10 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // last warm call stays where it is unless it is very near the floor; a falling species is on its way to the floor.
         if( pm.pNP != 0 && warmStateUsable && prevScFactIn > 0. && pa_p->OptimaWarmFloorPin > 0. )
         {
-            const bool history = warm_pin_ratio.size() == (size_t)L;
+            // not in a helper of the GEMS3K IPM solver (finish, rescue), a trial re-solve or a seeded start: they keep
+            // pa_OptimaWarmFloorPin
+            const bool plainWarm = enteredWarm && !g_optimaNativeHelper && !g_optimaInTrial && !referenceMode;
+            const bool history = plainWarm && warm_pin_ratio.size() == (size_t)L;
             // without a previous warm call the direction is unknown: the call keeps pa_OptimaWarmFloorPin
             const double steady = history ? std::min( pa_p->OptimaWarmFloorPinSteady, pa_p->OptimaWarmFloorPin )
                                           : pa_p->OptimaWarmFloorPin;
@@ -4563,7 +4566,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     if( r > steady ) falling++;
                 }
             }
-            warm_pin_ratio = ratio;
+            if( plainWarm ) warm_pin_ratio = ratio;
             native_trace_decide( "warmfloorpin pinned=%ld falling=%ld margin=%.10g steady=%.10g", pinned, falling,
                                  pa_p->OptimaWarmFloorPin, steady );
         }
