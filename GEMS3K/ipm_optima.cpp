@@ -357,6 +357,20 @@ static void apply_optima_snap( Optima::Options& o, long int snapAfter )
 #endif
 }
 
+// pa_OptimaReuse: results that Optima keeps between two updates. The objective gives the same result at a repeated
+// point only while memoize_objective_if_linesearch() is active, so the condition here is the same as there.
+static void apply_optima_reuse( Optima::Options& o, long int level, double lineSearch )
+{
+#ifdef OPTIMA_REUSE_SAME_POINT   // needs an Optima build with these fields
+    const bool memo = ( lineSearch > 0. || ( lineSearch < 0. && g_optimaLineSearchRetry ) ) && !g_optimaLSEscapeOff;
+    o.reuse_same_point = level > 0 && memo;
+    o.keep_variable_order = level > 1;
+    native_trace_decide( "optimareuse level=%ld point=%d order=%d", level, o.reuse_same_point ? 1 : 0, o.keep_variable_order ? 1 : 0 );
+#else
+    (void)o; (void)level; (void)lineSearch;
+#endif
+}
+
 static void apply_optima_linesearch( Optima::Options& o, double factor, long int stallEscape = 0,
                                      long int rejectWorse = 0, long int skipHessian = 0 )
 {
@@ -770,9 +784,19 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree( bool noWater ) const
         vs.push_back( v );
     };
 
+    // The valences follow from the formulas and the switched-off species alone, so they are kept for the next check.
+    struct Valences { std::vector<double> A; std::vector<char> code, on; std::vector<std::vector<double>> val; };
+    static thread_local Valences known_;
+    std::vector<char> on( (size_t)L );
+    for( long int j = 0; j < L; j++ ) on[(size_t)j] = pm.DUL[j] <= 0. ? 0 : 1;
+    const bool sameFormulas = known_.on == on && known_.code.size() == (size_t)N
+        && std::equal( known_.code.begin(), known_.code.end(), pm.ICC )
+        && std::memcmp( known_.A.data(), pm.A, sizeof(double) * (size_t)( N*L ) ) == 0;
+
     std::vector<std::vector<double>> val( (size_t)N );
+    if( sameFormulas ) val = known_.val;
     std::vector<std::vector<long int>> multi;   // species with two or more other elements
-    for( long int j = 0; j < L; j++ )
+    for( long int j = 0; j < L && !sameFormulas; j++ )
     {
         if( pm.DUL[j] <= 0. ) continue;   // switched off
         std::vector<long int> el;
@@ -816,6 +840,14 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree( bool noWater ) const
             }
             if( val[(size_t)unknown].size() != before ) changed = true;
         }
+    }
+
+    if( !sameFormulas )
+    {
+        known_.A.assign( pm.A, pm.A + N*L );
+        known_.code.assign( pm.ICC, pm.ICC + N );
+        known_.on = on;
+        known_.val = val;
     }
 
     // Search one valence per element with zero excess, largest amounts first, pruned by the reachable range.
@@ -2369,6 +2401,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
     options.maxiters = (unsigned)passBudget;
     options.convergence.tolerance = optima_call_tol( pa_p, optima_hop_leg );
     options.jumpahead = pa_p->OptimaJumpAhead > 0;   // pa_OptimaJumpAhead
+    apply_optima_reuse( options, pa_p->OptimaReuse, pa_p->OptimaLineSearch );
     apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
                              pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
     apply_optima_lu( options, pa_p->OptimaPartialPivLU );
@@ -4632,6 +4665,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             // pa_OptimaLowRankSolve: the Newton step uses the factors written with each Hessian
             if( pa_p->OptimaLowRankSolve > 0 )
                 options.newtonstep.linearsolver.method = Optima::LinearSolverMethod::RangespaceLowRank;
+            apply_optima_reuse( options, pa_p->OptimaReuse, pa_p->OptimaLineSearch );
             apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
                              pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
             apply_optima_lu( options, pa_p->OptimaPartialPivLU );
@@ -7393,6 +7427,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // pa_OptimaFinish: Newton finish on the fixed phase set from Optima's last point; the
         // checks below judge its result like Optima's own.
         bool finishTrace = false;   // a reported success with a free species at trace level
+        bool activitiesDone = false;   // the activity coefficients already belong to the amounts in pm.X
         if( pa_p->OptimaFinish > 0 && result.succeeded && R == 0 )
         {
             double bSc = 0.;
@@ -7421,7 +7456,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     }
                 const bool skip = maxg < pa_p->OptimaFinishSkip;
                 native_trace_decide( "finishskip ntrace=%ld maxg=%.3e tol=%.1e skip=%d", ntr, maxg, pa_p->OptimaFinishSkip, skip ? 1 : 0 );
-                if( skip ) finishTrace = false;
+                if( skip ) { finishTrace = false; activitiesDone = true; }
             }
         }
         // A finish already tried on this same failed end point is not repeated.
@@ -7442,8 +7477,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             }
         }
 
-        TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-        CalculateActivityCoefficients( LINK_UX_MODE );
+        if( !activitiesDone )
+        {
+            TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+            CalculateActivityCoefficients( LINK_UX_MODE );
+        }
 
         // Post-solve concentration/output pipeline, as native's CalculateEquilibriumState()
         // calls it: packDataBr() reads pmm->VXc/FVOL[]/FWGT[]/IC, which only
@@ -7830,6 +7868,17 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             traceXPrev.assign( pm.Y, pm.Y + L );
         }
 
+        // The steps below can change the amounts several times. The activity coefficients and the concentrations are then
+        // brought up to date only when a later step reads them, and once at the end.
+        bool derivedOld = false;
+        auto refreshDerived = [&]()
+        {
+            if( !derivedOld ) return;
+            CalculateActivityCoefficients( LINK_UX_MODE );
+            CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+            derivedOld = false;
+        };
+
         // ---- pa_OptimaZeroAbsent: absent species in the answer (see BASE_PARAM::OptimaZeroAbsent).
         // Runs after every trustworthiness check and only on a clean verdict, so it never
         // turns an accepted answer into a rejected one.
@@ -7871,7 +7920,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             if( relBefore > 1. )
             {
                 std::vector<double> Ysave( pm.Y, pm.Y + L );
-                const bool moved = MassBalanceReproject( pm.Y );
+                const bool moved = MassBalanceReproject( pm.Y, false, false );
                 double relAfter = relBefore, chgAfter = chgBefore, chgTolAfter = 0.;
                 if( moved )
                     worstResiduals( relAfter, chgAfter, chgTolAfter );
@@ -7885,8 +7934,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     for( long int j = 0; j < L; j++ ) pm.X[j] = pm.Y[j];
                     TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
                     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-                    CalculateActivityCoefficients( LINK_UX_MODE );
-                    CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+                    derivedOld = true;
                     CheckMassBalanceResiduals( pm.Y );   // pm.C[] describes the returned state
                 }
                 native_trace_decide( "optimarepair relbefore=%.3e relafter=%.3e chgbefore=%.3e chgafter=%.3e kept=%d",
@@ -8284,7 +8332,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     long int bad = brokenIC( 0.1 );
                     if( bad >= 0 )
                     {
-                        rebalanced = MassBalanceReproject( pm.Y ) ? 1 : 0;
+                        rebalanced = MassBalanceReproject( pm.Y, false, false ) ? 1 : 0;
                         bad = brokenIC( 1. );
                     }
                     if( bad < 0 ) { ok = 1; break; }
@@ -8318,8 +8366,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 for( long int j = 0; j < L; j++ ) pm.X[j] = pm.Y[j];
                 TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
                 TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-                CalculateActivityCoefficients( LINK_UX_MODE );
-                CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+                derivedOld = true;
                 CheckMassBalanceResiduals( pm.Y );   // pm.C[] describes the returned state
                 native_trace_decide( "zeroabsent3 parked=%ld zeroed=%ld species=%ld keptfloor=%ld unstable_offfloor=%ld "
                                      "supersat_floor=%ld rounds=%ld rebalanced=%d reverted=%d",
@@ -8376,7 +8423,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     int rebalanced = 0, reverted = 0;
                     if( broken() )
                     {
-                        rebalanced = MassBalanceReproject( pm.Y ) ? 1 : 0;
+                        rebalanced = MassBalanceReproject( pm.Y, false, false ) ? 1 : 0;
                         if( broken() || CheckMassBalanceResiduals( pm.Y ) >= 0 )
                         {
                             for( long int j = 0; j < L; j++ ) pm.Y[j] = Ysave[(size_t)j];
@@ -8386,8 +8433,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     for( long int j = 0; j < L; j++ ) pm.X[j] = pm.Y[j];
                     TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
                     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-                    CalculateActivityCoefficients( LINK_UX_MODE );
-                    CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+                    derivedOld = true;
                     CheckMassBalanceResiduals( pm.Y );   // pm.C[] describes the returned state
                     native_trace_decide( "floorspecies species=%ld mol=%.6e rebalanced=%d reverted=%d", nLow, moved / ScFact,
                                          rebalanced, reverted );
@@ -8396,6 +8442,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 }
             }
         }
+        refreshDerived();
 
         optima_soft_unconverged = !result.succeeded && !pa_p->DW;
         if( !result.succeeded && pa_p->DW )
