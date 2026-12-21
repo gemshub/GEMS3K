@@ -603,8 +603,8 @@ case DC_SCM_SPECIES:
             long int& flips = smoothFlips_[(size_t)j];
             if( dF0 * prevD[(size_t)j] < 0. ) flips++;
             else if( dF0 * prevD[(size_t)j] > 0. ) flips = 0;
-            const double near = base_param()->PhaseSmoothingNear;
-            if( ( near > 0. && !( pm.PCI > 0. && pm.PCI < near ) ) || flips < base_param()->PhaseSmoothingFlips )
+            const double nearLimit = base_param()->PhaseSmoothingNear;
+            if( ( nearLimit > 0. && !( pm.PCI > 0. && pm.PCI < nearLimit ) ) || flips < base_param()->PhaseSmoothingFlips )
                 SmoSensT = std::max( SmoSensT, base_param()->AqSmoothingMin );
             smoothPrevIT_ = pm.IT;
             sf = 1.;
