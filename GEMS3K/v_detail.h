@@ -164,6 +164,12 @@ std::string floating_point_to_string( const T& value, int precision = 0 )
         value_str = "inf";
     else if( is_nan(value) )
         value_str = "nan";
+    else if( precision > 0 && std::is_same<T, long double>::value )
+    {   // a long double keeps the digits beyond a double
+        std::ostringstream str_stream;
+        str_stream << std::setprecision( precision ) << value;
+        value_str = str_stream.str();
+    }
     else if( precision > 0 )
         value_str = number_text( value, precision );
     else if( std::is_same<T, float>::value )

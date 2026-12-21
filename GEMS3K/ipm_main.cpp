@@ -3360,9 +3360,9 @@ void TMultiBase::EnergyDeterminacyCheck()
 
 // SupersaturatedAbsentSolution: reads the exact indexes that ReportAbsentPhaseIndexes() wrote for absent solution phases.
 // A phase above pa_DF should be present, so a result without it is wrong. Same filters as WarmAbsentSolutionCheck().
-long int TMultiBase::SupersaturatedAbsentSolution()
+long int TMultiBase::SupersaturatedAbsentSolution( bool gated )
 {
-    if( base_param()->IpmWarmAbsent < 2 || !pm.Falp || !pm.XF || !pm.L1 || !pm.U || !pm.A || !pm.G0 )
+    if( ( gated && base_param()->IpmWarmAbsent < 2 ) || !pm.Falp || !pm.XF || !pm.L1 || !pm.U || !pm.A || !pm.G0 )
         return -1;
     WarmRedox redox( *this );
     long int kWorst = -1;
@@ -4248,6 +4248,7 @@ void TMultiBase::GibbsEnergyMinimization()
   Reset_uDD( 0L, uDDtrace); // Experimental - added 06.05.2011 KD
   smoothPrevD_.clear();      // pa_PhaseSmoothing: each solve starts without a previous step
   smoothPrevIT_ = -1;
+  smoothFlips_.clear();     // pa_PhaseSmoothingFlips: the sign flips are counted again in each solve
   pm.CondNum = 0.;     // reset condition-number diagnostics for this GEM call;
   pm.CondNumDiag = 0.;  // updated to the worst case seen across internal linear solves below
   pm.SolveTimeMs = 0.;      // per-phase timing: reset, accumulated across internal linear

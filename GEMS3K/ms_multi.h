@@ -739,8 +739,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_OptimaLSWarm: Optima: 1 = the line search (pa_OptimaLineSearch) also runs on plain warm calls (SOP);
     /// 0 = not there (cheaper on small steps, wrong answers on phase-diagram sweeps with large steps). Cold calls and legs that start from the GEMS3K IPM solver keep it.
     long int OptimaLSWarm = 1;
-    /// pa_OptimaKeepMassCheck: an Optima answer replaces the GEMS3K IPM solver's answer (its finish, the Optima leg of HOP/SHP)
-    /// only if it keeps the mass balance: no element worse than its tolerance and worse than in the IPM answer. 0 = off.
+    /// pa_OptimaKeepMassCheck: an Optima answer replaces the earlier answer (the finish, the Optima leg of HOP/SHP, the trial of an absent
+    /// solid solution) only if it keeps the mass balance: the largest element error, relative to its tolerance, is not above 1 and above the earlier one. 0 = off.
     long int OptimaKeepMassCheck = 1;
     /// pa_OptimaWarmFloorPinSteady: Optima: on a warm call after an earlier warm call, a species that did not fall since then
     /// starts at the floor only if its last amount was at most this many times the floor; a falling species, and every species
@@ -1757,7 +1757,8 @@ public:
     /// pa_OptimaCopySwap: after an AOP, SOP, HOP or SHP call, try the other copy of a solid solution once; keep the lower G.
     double OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM );
     /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
-    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM );
+    /// gated = false: the trial runs also when pa_OptimaTpdReseed is 0 (the pa_IpmColdAbsent check)
+    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated = true );
     /// pa_OptimaDenseRetry: true if the answer is visibly not the minimum (a supersaturated absent phase, or a present
     /// non-ideal mixed phase with a composition of lower G); k is that phase
     bool AnswerNotAtMinimum( long int& k, double& drive, bool& present );
@@ -2191,7 +2192,8 @@ protected:
     void MakeupDeterminacyCheck();
     /// pa_IpmWarmAbsent >= 2: an absent solution phase whose exact index (from ReportAbsentPhaseIndexes()) is above pa_DF,
     /// so the answer misses a phase that lowers G. Returns its index, or -1.
-    long int SupersaturatedAbsentSolution();
+    /// gated = false: the scan runs also when pa_IpmWarmAbsent is below 2 (the pa_IpmColdAbsent check)
+    long int SupersaturatedAbsentSolution( bool gated = true );
     /// A species held at zero by ExcludeRedundantDCs() for the current call, with the
     /// metastability settings RestoreRedundantDCs() puts back.
     struct RedundantDCHold { long int j; char rlc; double dll, dul; };

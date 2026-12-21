@@ -2470,14 +2470,14 @@ long int TNode::GEM_run_single( bool uPrimalSol )
                 && CNode->NodeStatusCH == NEED_GEM_AIA && !warmHere )
             {
                 multi_ptr()->ReportAbsentPhaseIndexes();
-                const long int kMiss = multi_ptr()->SupersaturatedAbsentSolution();
+                const long int kMiss = multi_ptr()->SupersaturatedAbsentSolution( false );
                 if( kMiss >= 0 )
                 {
                     const std::string nm = trace_safe_name( char_array_to_string( pmm->SF[kMiss] + MAXSYMB, MAXPHNAME ) );
                     native_trace_decide( "coldabsent phase=%s index=%.6g", nm.c_str(), pmm->Falp[kMiss] );
                     node_logger->debug( "GEM_run(): the cold answer leaves out {} (index {:.3g}); Optima tries it", nm, pmm->Falp[kMiss] );
                     const double g0 = pmm->FX;
-                    CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM );
+                    CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM, false );
                     if( pmm->FX != g0 )
                         finish();
                 }
