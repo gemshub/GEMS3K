@@ -147,9 +147,15 @@ inline bool is_nan(const T& value)
   return std::isnan(value) || value >= Nan<T>();
 }
 
+/// The shortest text that gives exactly the same double when it is read again. Not for inf and nan.
+std::string exact_number_text( double value );
+/// The text of a number with this many significant digits. Not for inf and nan.
+std::string number_text( double value, int precision );
+
+/// Writes a number as text. A double is written exactly (precision 0). A float has 15 digits, which is exact for a float.
 template <class T,
           typename std::enable_if<std::is_floating_point<T>::value,T>::type* = nullptr>
-std::string floating_point_to_string( const T& value, int precision = 15 )
+std::string floating_point_to_string( const T& value, int precision = 0 )
 {
     std::string value_str;
     if( is_minusinf(value) )
@@ -158,12 +164,18 @@ std::string floating_point_to_string( const T& value, int precision = 15 )
         value_str = "inf";
     else if( is_nan(value) )
         value_str = "nan";
-    else
-    {
+    else if( precision > 0 && std::is_same<T, long double>::value )
+    {   // a long double keeps the digits beyond a double
         std::ostringstream str_stream;
-        str_stream << std::setprecision(precision) << value;
+        str_stream << std::setprecision( precision ) << value;
         value_str = str_stream.str();
     }
+    else if( precision > 0 )
+        value_str = number_text( value, precision );
+    else if( std::is_same<T, float>::value )
+        value_str = number_text( value, 15 );
+    else
+        value_str = exact_number_text( static_cast<double>(value) );
     return value_str;
 }
 
@@ -217,7 +229,7 @@ std::string value2string( const T& value, int )
 
 template <class T,
           typename std::enable_if<std::is_floating_point<T>::value,T>::type* = nullptr>
-std::string value2string( const T& value, int precision = 15 )
+std::string value2string( const T& value, int precision = 0 )
 {
     return floating_point_to_string( value, precision );
 }

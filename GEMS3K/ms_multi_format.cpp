@@ -313,7 +313,19 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmTraceSolidStop", 0 , 0, 0, "# pa_IpmTraceSolidStop: GEMS3K IPM solver: the solve stops only when every present pure solid that still tends to grow has log10 SI below this value, whatever its amount; 0 = amount-weighted test only { 1e-5 }" },
     { "pa_OptimaFloorFit", 0 , 0, 0, "# pa_OptimaFloorFit: Optima: an element with less material than its species need at the floor amount lowers the floor to fit its mass-balance tolerance, not below this value; 0 = off" },
     { "pa_OptimaHelperTol", 0 , 0, 0, "# pa_OptimaHelperTol: an Optima call that serves the GEMS3K IPM solver (finish, rescue, HOP leg) converges to at least this tolerance; 0 = pa_OptimaTol" },
-    { "pa_OptimaDenseRetry", 0 , 0, 0, "# pa_OptimaDenseRetry: Optima: an answer from the low-rank Newton step that leaves out a phase with a stability index above pa_DF is solved again cold with the dense step; the lower G is kept; 0 = off { 1 }" }
+    { "pa_OptimaDenseRetry", 0 , 0, 0, "# pa_OptimaDenseRetry: Optima: an answer from the low-rank Newton step that leaves out a phase with a stability index above pa_DF is solved again cold with the dense step; the lower G is kept; 0 = off { 1 }" },
+    { "pa_PhaseSmoothingMin", 0 , 0, 0, "# pa_PhaseSmoothingMin: GEMS3K IPM solver: in a mixed phase other than aqueous, sorption and polyelectrolyte, a change of a chemical potential term is smoothed only from this size { 1e-7 }" },
+    { "pa_AqSmoothingMin", 0 , 0, 0, "# pa_AqSmoothingMin: GEMS3K IPM solver: in the aqueous, sorption and polyelectrolyte phases, a change of a chemical potential term is smoothed only from this size { 1e-5 }" },
+    { "pa_OptimaTailRepair", 0 , 0, 0, "# pa_OptimaTailRepair: Optima: after a tail stop, the mass-balance repair of an accepted answer stays allowed in the solves that follow; 0 = off { 1 }" },
+    { "pa_PhaseSmoothingNear", 0 , 0, 0, "# pa_PhaseSmoothingNear: GEMS3K IPM solver: pa_PhaseSmoothingMin acts only when the convergence criterion is below this value; 0 = always { 1e-4 }" },
+    { "pa_PhaseSmoothingFlips", 0 , 0, 0, "# pa_PhaseSmoothingFlips: GEMS3K IPM solver: pa_PhaseSmoothingMin acts on a species only after its change flipped sign this many times in a row; 0 = no such condition { 3 }" },
+    { "pa_IpmColdAbsent", 0 , 0, 0, "# pa_IpmColdAbsent: GEMS3K IPM solver: after a cold call that ends OK, an absent solid solution above pa_DF at its own best composition is seeded and solved once with Optima; the lower G is kept; 0 = off { 1 }" },
+    { "pa_OptimaWarmFloorPin", 0 , 0, 0, "# pa_OptimaWarmFloorPin: Optima: on a warm call, a species whose last amount was at most this many times the floor starts at the floor; 0 = off { 10 }" },
+    { "pa_OptimaLSWarm", 0 , 0, 0, "# pa_OptimaLSWarm: Optima: 1 = the line search also runs on plain warm calls; 0 = not there (cold calls and legs from the GEMS3K IPM solver keep it) { 1 }" },
+    { "pa_OptimaKeepMassCheck", 0 , 0, 0, "# pa_OptimaKeepMassCheck: an Optima answer replaces the GEMS3K IPM answer (finish, HOP/SHP leg) only if it keeps the mass balance; 0 = off { 1 }" },
+    { "pa_OptimaWarmFloorPinSteady", 0 , 0, 0, "# pa_OptimaWarmFloorPinSteady: Optima: on a warm call, a species that did not fall since the last warm call starts at the floor only up to this many times the floor { 3 }" },
+    { "pa_OptimaRescaleRepair", 0 , 0, 0, "# pa_OptimaRescaleRepair: Optima: when the return to external units alone breaks an element balance, the amounts are projected back; 0 = off { 1 }" },
+    { "pa_OptimaReuse", 0 , 0, 0, "# pa_OptimaReuse: Optima keeps the results of the first update when a second update is at the same point; 0 = off { 1 }" }
 };
 
 
@@ -332,7 +344,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 227, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 239, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -795,6 +807,30 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaHelperTol, pa_p->OptimaHelperTol, _comment, false  );
     if( pa_p->OptimaDenseRetry != pa_p_.OptimaDenseRetry )
         prar.writeField(f_pa_OptimaDenseRetry, pa_p->OptimaDenseRetry, _comment, false  );
+    if( pa_p->PhaseSmoothingMin != pa_p_.PhaseSmoothingMin )
+        prar.writeField(f_pa_PhaseSmoothingMin, pa_p->PhaseSmoothingMin, _comment, false  );
+    if( pa_p->AqSmoothingMin != pa_p_.AqSmoothingMin )
+        prar.writeField(f_pa_AqSmoothingMin, pa_p->AqSmoothingMin, _comment, false  );
+    if( pa_p->OptimaTailRepair != pa_p_.OptimaTailRepair )
+        prar.writeField(f_pa_OptimaTailRepair, pa_p->OptimaTailRepair, _comment, false  );
+    if( pa_p->PhaseSmoothingNear != pa_p_.PhaseSmoothingNear )
+        prar.writeField(f_pa_PhaseSmoothingNear, pa_p->PhaseSmoothingNear, _comment, false  );
+    if( pa_p->PhaseSmoothingFlips != pa_p_.PhaseSmoothingFlips )
+        prar.writeField(f_pa_PhaseSmoothingFlips, pa_p->PhaseSmoothingFlips, _comment, false  );
+    if( pa_p->IpmColdAbsent != pa_p_.IpmColdAbsent )
+        prar.writeField(f_pa_IpmColdAbsent, pa_p->IpmColdAbsent, _comment, false  );
+    if( pa_p->OptimaWarmFloorPin != pa_p_.OptimaWarmFloorPin )
+        prar.writeField(f_pa_OptimaWarmFloorPin, pa_p->OptimaWarmFloorPin, _comment, false  );
+    if( pa_p->OptimaLSWarm != pa_p_.OptimaLSWarm )
+        prar.writeField(f_pa_OptimaLSWarm, pa_p->OptimaLSWarm, _comment, false  );
+    if( pa_p->OptimaKeepMassCheck != pa_p_.OptimaKeepMassCheck )
+        prar.writeField(f_pa_OptimaKeepMassCheck, pa_p->OptimaKeepMassCheck, _comment, false  );
+    if( pa_p->OptimaWarmFloorPinSteady != pa_p_.OptimaWarmFloorPinSteady )
+        prar.writeField(f_pa_OptimaWarmFloorPinSteady, pa_p->OptimaWarmFloorPinSteady, _comment, false  );
+    if( pa_p->OptimaRescaleRepair != pa_p_.OptimaRescaleRepair )
+        prar.writeField(f_pa_OptimaRescaleRepair, pa_p->OptimaRescaleRepair, _comment, false  );
+    if( pa_p->OptimaReuse != pa_p_.OptimaReuse )
+        prar.writeField(f_pa_OptimaReuse, pa_p->OptimaReuse, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1207,7 +1243,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 227, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 239, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1918,6 +1954,30 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaHelperTol: rddar.readArray("pa_OptimaHelperTol" , &pa_p->OptimaHelperTol, 1);
             break;
         case f_pa_OptimaDenseRetry: rddar.readArray("pa_OptimaDenseRetry" , &pa_p->OptimaDenseRetry, 1);
+            break;
+        case f_pa_PhaseSmoothingMin: rddar.readArray("pa_PhaseSmoothingMin" , &pa_p->PhaseSmoothingMin, 1);
+            break;
+        case f_pa_AqSmoothingMin: rddar.readArray("pa_AqSmoothingMin" , &pa_p->AqSmoothingMin, 1);
+            break;
+        case f_pa_OptimaTailRepair: rddar.readArray("pa_OptimaTailRepair" , &pa_p->OptimaTailRepair, 1);
+            break;
+        case f_pa_PhaseSmoothingNear: rddar.readArray("pa_PhaseSmoothingNear" , &pa_p->PhaseSmoothingNear, 1);
+            break;
+        case f_pa_PhaseSmoothingFlips: rddar.readArray("pa_PhaseSmoothingFlips" , &pa_p->PhaseSmoothingFlips, 1);
+            break;
+        case f_pa_IpmColdAbsent: rddar.readArray("pa_IpmColdAbsent" , &pa_p->IpmColdAbsent, 1);
+            break;
+        case f_pa_OptimaWarmFloorPin: rddar.readArray("pa_OptimaWarmFloorPin" , &pa_p->OptimaWarmFloorPin, 1);
+            break;
+        case f_pa_OptimaLSWarm: rddar.readArray("pa_OptimaLSWarm" , &pa_p->OptimaLSWarm, 1);
+            break;
+        case f_pa_OptimaKeepMassCheck: rddar.readArray("pa_OptimaKeepMassCheck" , &pa_p->OptimaKeepMassCheck, 1);
+            break;
+        case f_pa_OptimaWarmFloorPinSteady: rddar.readArray("pa_OptimaWarmFloorPinSteady" , &pa_p->OptimaWarmFloorPinSteady, 1);
+            break;
+        case f_pa_OptimaRescaleRepair: rddar.readArray("pa_OptimaRescaleRepair" , &pa_p->OptimaRescaleRepair, 1);
+            break;
+        case f_pa_OptimaReuse: rddar.readArray("pa_OptimaReuse" , &pa_p->OptimaReuse, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

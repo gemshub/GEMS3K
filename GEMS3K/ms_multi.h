@@ -708,13 +708,52 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     double IpmTraceSolidStop = 1e-5;
     /// pa_OptimaFloorFit: Optima: when an element holds less than its species need at the floor amount, the floor is lowered to fit
     /// that element's mass-balance tolerance, but not below this value (a floor already below it is kept); 0 = off.
-    double OptimaFloorFit = 1e-13;
+    double OptimaFloorFit = 1e-14;
     /// pa_OptimaHelperTol: an Optima call that serves the GEMS3K IPM solver (its finish, its rescue, the Optima leg of HOP/SHP)
     /// converges to at least this tolerance, also when pa_OptimaTol is looser; 0 = pa_OptimaTol for all Optima calls.
     double OptimaHelperTol = 1e-8;
     /// pa_OptimaDenseRetry: an Optima call solved with the low-rank Newton step whose answer leaves out a phase with a stability
     /// index above pa_DF is solved again cold with the dense step; the answer with the lower G is kept; 0 = off.
     long int OptimaDenseRetry = 1;
+    /// pa_PhaseSmoothingMin: GEMS3K IPM solver: in a mixed phase other than the aqueous, sorption and polyelectrolyte phases, a change
+    /// of a species' chemical potential term between two iterations is smoothed only when it is at least this value.
+    double PhaseSmoothingMin = 1e-7;
+    /// pa_AqSmoothingMin: GEMS3K IPM solver: the same limit for the aqueous, sorption and polyelectrolyte phases.
+    double AqSmoothingMin = 1e-5;
+    /// pa_OptimaTailRepair: Optima: after a tail stop in a call, the mass-balance repair of an accepted answer stays allowed
+    /// also after the solves that follow the tail stop; 0 = only while the tail stop is the current state.
+    long int OptimaTailRepair = 1;
+    /// pa_PhaseSmoothingNear: GEMS3K IPM solver: pa_PhaseSmoothingMin acts only when the convergence criterion is below
+    /// this value; above it the limit is pa_AqSmoothingMin. 0 = pa_PhaseSmoothingMin acts always.
+    double PhaseSmoothingNear = 1e-4;
+    /// pa_PhaseSmoothingFlips: GEMS3K IPM solver: pa_PhaseSmoothingMin acts on a species only after its change flipped
+    /// sign this many times in a row. 0 = no such condition.
+    long int PhaseSmoothingFlips = 3;
+    /// pa_IpmColdAbsent: GEMS3K IPM solver: after a cold call (AIA) that ends OK, an absent solid solution whose stability
+    /// index at its own best composition is above pa_DF is put there with a small amount and solved once with Optima
+    /// (the step of pa_OptimaTpdReseed); the result with the lower G is kept. 0 = off.
+    long int IpmColdAbsent = 1;
+    /// pa_OptimaWarmFloorPin: Optima: on a warm call, a species whose last amount was at most this many times the
+    /// floor starts exactly at the floor. A species above it keeps its amount. 0 = off.
+    double OptimaWarmFloorPin = 10.;
+    /// pa_OptimaLSWarm: Optima: 1 = the line search (pa_OptimaLineSearch) also runs on plain warm calls (SOP);
+    /// 0 = not there (cheaper on small steps, wrong answers on phase-diagram sweeps with large steps). Cold calls and legs that start from the GEMS3K IPM solver keep it.
+    long int OptimaLSWarm = 1;
+    /// pa_OptimaKeepMassCheck: an Optima answer replaces the earlier answer (the finish, the Optima leg of HOP/SHP, the trial of an absent
+    /// solid solution) only if it keeps the mass balance: the largest element error, relative to its tolerance, is not above 1 and above the earlier one. 0 = off.
+    long int OptimaKeepMassCheck = 1;
+    /// pa_OptimaWarmFloorPinSteady: Optima: on a warm call after an earlier warm call, a species that did not fall since then
+    /// starts at the floor only if its last amount was at most this many times the floor; a falling species, and every species
+    /// of a first warm call, keeps pa_OptimaWarmFloorPin.
+    double OptimaWarmFloorPinSteady = 3.;
+    /// pa_OptimaRescaleRepair: Optima: when the return to external units (pa_DG) alone puts an element outside its balance
+    /// tolerance, the amounts are projected back onto the element totals. 0 = off.
+    long int OptimaRescaleRepair = 1;
+
+    /// pa_OptimaReuse: Optima keeps results that cannot change between two updates. 0 = off; 1 = the second update at the
+    /// same point keeps the first results (same answer, bit by bit); 2 = also, species on their bounds
+    /// keep their order: cheaper, but the answer changes by rounding and a sensitive system can then need more steps or fail.
+    long int OptimaReuse = 1;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -1352,9 +1391,17 @@ class TMultiBase
 
     /// Species list of the last zero-width kinetic box warning; the same list again is logged at debug level
     std::string kinDegenWarned_;
+    /// ReportAbsentPhaseIndexes(): a copy of the inputs its last indexes belong to; the same inputs again need no new work
+    std::vector<double> absentIdxState_;
+    double absentIdxBelow_ = -2.;
+    bool absentIdxValid_ = false;
+    bool absentIndexSame() const;
+    void absentIndexKeep();
     /// pa_PhaseSmoothing = 1: the last update of each species and the iteration it was made in (cleared per solve)
     std::vector<double> smoothPrevD_;
     long int smoothPrevIT_ = -1;
+    /// pa_PhaseSmoothingFlips: sign flips in a row of the last updates of each species (cleared with smoothPrevD_)
+    std::vector<long int> smoothFlips_;
     long int smoothC8Phase_ = -1;   ///< phase whose pa_PhaseSmoothing sum smoothC8_ holds in the current activity loop; -1 = none
     double smoothC8_ = 1.;
     /// Input of the previous GEMS3K IPM solve: bulk composition (mol), T, P and which species have a positive
@@ -1458,6 +1505,9 @@ public:
     /// a live MULTI whose TSolMod/TSorpMod/TKinMet objects point into those arrays. Both
     /// objects must have identical dimensions. Used by TNode::GEM_trace_regimes().
     void copyMULTIData( const TMultiBase& otherMulti, bool realloc );
+    /// Copies what the solver keeps from one call to the next (smoothing history, phases held at a floor,
+    /// last scale factor, last input). A node copy calls it, so that the copy continues as the original would.
+    void copyCallHistory( const TMultiBase& otherMulti );
     void read_multi(GemDataStream &ff, DATACH *dCH);
     /// Writing structure MULTI (GEM IPM work structure) to binary file
     void out_multi( GemDataStream& ff  );
@@ -1570,7 +1620,8 @@ public:
     /// Report-only: an absent non-ideal mixed phase whose index is the cold-start placeholder (-1)
     /// or was made with every activity coefficient equal to 1 gets the index at its own
     /// composition, found by repeating composition and activity coefficients until they agree.
-    /// Changes pm.Falp only; no solver decision reads it afterwards.
+    /// Changes pm.Falp only. pa_IpmColdAbsent and pa_IpmWarmAbsent read the indexes.
+    /// A second call on the same state returns at once.
     /// \return number of phases whose index was replaced.
     /// In plain words: gives a missing mixed phase a real saturation index, not a placeholder.
     long int ReportAbsentPhaseIndexes();
@@ -1671,6 +1722,8 @@ public:
     /// else -1. Then the H balance depends on the O and charge balances, and the mass-balance steps leave it out.
     /// Always -1 in a build without Optima.
     long int RedoxFreeDropRow() const;
+    /// Worst relative mass-balance residual of the amounts `amt` over the ordinary elements; > 1 fails the element's tolerance.
+    double MassBalanceRel( const double* amt ) const;
 #ifdef USE_OPTIMA_SOLVER
     // Equilibrium via the Optima interior-point solver, as an alternative to the IPM/MBR loop
     // (ipm_optima.cpp). Dispatched from TNode::GEM_run() for NEED_GEM_AOP/SOP: pm.pNP == 0 is a
@@ -1704,7 +1757,8 @@ public:
     /// pa_OptimaCopySwap: after an AOP, SOP, HOP or SHP call, try the other copy of a solid solution once; keep the lower G.
     double OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM );
     /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
-    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM );
+    /// gated = false: the trial runs also when pa_OptimaTpdReseed is 0 (the pa_IpmColdAbsent check)
+    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated = true );
     /// pa_OptimaDenseRetry: true if the answer is visibly not the minimum (a supersaturated absent phase, or a present
     /// non-ideal mixed phase with a composition of lower G); k is that phase
     bool AnswerNotAtMinimum( long int& k, double& drive, bool& present );
@@ -2125,7 +2179,8 @@ protected:
     /// re-synchronised on success. With keepPartial a repair that improves but does not fully
     /// pass is kept (for amounts that only seed further iterations).
     /// In plain words: a final touch-up that makes the element totals add up exactly.
-    bool MassBalanceReproject( double* amt, bool keepPartial = false );
+    /// With refresh = false the caller brings pm.X, the phase totals and the concentrations up to date itself.
+    bool MassBalanceReproject( double* amt, bool keepPartial = false, bool refresh = true );
     /// Warns when a present phase's amount is not determined by the minimised energy: G is
     /// flat enough along a mass-balance-preserving direction that answers differing in that
     /// phase's amount cannot be told apart at the solver's energy resolution. Read-only.
@@ -2137,7 +2192,8 @@ protected:
     void MakeupDeterminacyCheck();
     /// pa_IpmWarmAbsent >= 2: an absent solution phase whose exact index (from ReportAbsentPhaseIndexes()) is above pa_DF,
     /// so the answer misses a phase that lowers G. Returns its index, or -1.
-    long int SupersaturatedAbsentSolution();
+    /// gated = false: the scan runs also when pa_IpmWarmAbsent is below 2 (the pa_IpmColdAbsent check)
+    long int SupersaturatedAbsentSolution( bool gated = true );
     /// A species held at zero by ExcludeRedundantDCs() for the current call, with the
     /// metastability settings RestoreRedundantDCs() puts back.
     struct RedundantDCHold { long int j; char rlc; double dll, dul; };
@@ -2179,6 +2235,8 @@ protected:
     /// each native solve.
     std::vector<double> zeroed_floor_amount;
     std::vector<double> warm_floor_seed;
+    /// pa_OptimaWarmFloorPinSteady: each species' last amount over the floor, at the last warm Optima start
+    std::vector<double> warm_pin_ratio;
     long int InteriorPointsMethod( long int &status/*, long int rLoop*/ );
     void AutoInitialApproximation( );
 
@@ -2442,7 +2500,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
     f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian, f_pa_OptimaDryTrapFloor, f_pa_IpmBrineDryStart,
-    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly, f_pa_WarmFloorSeed, f_pa_IpmTraceSolidWeight, f_pa_IpmWaterLost, f_pa_AqActivityPrimal, f_pa_PsscLimitBounds, f_pa_IpmMolalEnergy, f_pa_OptimaIdealExact, f_pa_OptimaSolutionSecant, f_pa_IpmTraceSolidStop, f_pa_OptimaFloorFit, f_pa_OptimaHelperTol, f_pa_OptimaDenseRetry
+    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly, f_pa_WarmFloorSeed, f_pa_IpmTraceSolidWeight, f_pa_IpmWaterLost, f_pa_AqActivityPrimal, f_pa_PsscLimitBounds, f_pa_IpmMolalEnergy, f_pa_OptimaIdealExact, f_pa_OptimaSolutionSecant, f_pa_IpmTraceSolidStop, f_pa_OptimaFloorFit, f_pa_OptimaHelperTol, f_pa_OptimaDenseRetry, f_pa_PhaseSmoothingMin, f_pa_AqSmoothingMin, f_pa_OptimaTailRepair, f_pa_PhaseSmoothingNear, f_pa_PhaseSmoothingFlips, f_pa_IpmColdAbsent, f_pa_OptimaWarmFloorPin, f_pa_OptimaLSWarm, f_pa_OptimaKeepMassCheck, f_pa_OptimaWarmFloorPinSteady, f_pa_OptimaRescaleRepair, f_pa_OptimaReuse
 
 } MULTI_DYNAMIC_FIELDS;
 

@@ -104,12 +104,22 @@ TNode::TNode( const TNode& otherNode )
 
     allocMemory();
     dbr_file_name = otherNode.dbr_file_name;
+    // the copy reads the DBR files and strings of the same input set
+    current_input_set_name = otherNode.current_input_set_name;
+    current_output_set_name = otherNode.current_output_set_name;
     // copy data from otherNode
     datach_copy( otherNode.CSD );
     databr_copy( otherNode.CNode );
     floorParkedAmount = otherNode.floorParkedAmount;   // the copy reports the same phases
 
     multi_ptr()->copyMULTI( *otherNode.multi_base );
+    multi_ptr()->copyCallHistory( *otherNode.multi_base );
+    // the copy computes the standard properties from the same ThermoFun data, not from the DATACH grid
+    thermo_json_string = otherNode.thermo_json_string;
+#ifndef NO_THERMOFUN
+    if( otherNode.thermo_engine )
+        load_ThermoEngine( thermo_json_string );
+#endif
     // the targets go with the copy: the registered conditions and which of them came from the DBR
 #ifdef USE_OPTIMA_SOLVER
     // a pH, Eh or logO2 condition reads the state of its own node, so it is made again for the copy;
@@ -2436,17 +2446,42 @@ long int TNode::GEM_run_single( bool uPrimalSol )
 #else
             CalcTime = multi_ptr()->CalculateEquilibriumState( /*RefineLoops,*/ NumIterFIA, NumIterIPM  );
 #endif
-            // pa_TracePolish: solve each trace element again with the other potentials fixed.
-            if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) && CNode->dt <= 0.
-                && multi_ptr()->base_param()->TracePolish > 0. )
-                multi_ptr()->TracePolish( multi_ptr()->base_param()->TracePolish );
-            // A dissolved species whose activity does not match its molality: the same finish (or a warning).
-            if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) && CNode->dt <= 0. )
-                multi_ptr()->ActivityConsistencyCheck();
+            // The finishing steps of a native answer
+            auto finish = [&]() {
+                // pa_TracePolish: solve each trace element again with the other potentials fixed.
+                if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) && CNode->dt <= 0.
+                    && multi_ptr()->base_param()->TracePolish > 0. )
+                    multi_ptr()->TracePolish( multi_ptr()->base_param()->TracePolish );
+                // A dissolved species whose activity does not match its molality: the same finish (or a warning).
+                if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) && CNode->dt <= 0. )
+                    multi_ptr()->ActivityConsistencyCheck();
 #ifdef USE_OPTIMA_SOLVER
-            // A trace solid phase that still tends to grow: let Optima finish, keep only a better answer.
-            if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) && CNode->dt <= 0. )
-                CalcTime += multi_ptr()->NativeOptimaFinish( NumIterFIA, NumIterIPM );
+                // A trace solid phase that still tends to grow: let Optima finish, keep only a better answer.
+                if( ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) && CNode->dt <= 0. )
+                    CalcTime += multi_ptr()->NativeOptimaFinish( NumIterFIA, NumIterIPM );
+#endif
+            };
+            finish();
+#ifdef USE_OPTIMA_SOLVER
+            // pa_IpmColdAbsent: a cold answer can leave out a solid solution that was judged at a poor trace composition;
+            // if it is supersaturated at its own best composition, Optima tries it once and the lower G is kept.
+            // The check reads the finished answer, so the output reuses its indexes; a new answer is finished again.
+            if( multi_ptr()->base_param()->IpmColdAbsent > 0 && CNode->dt <= 0.
+                && CNode->NodeStatusCH == NEED_GEM_AIA && !warmHere )
+            {
+                multi_ptr()->ReportAbsentPhaseIndexes();
+                const long int kMiss = multi_ptr()->SupersaturatedAbsentSolution( false );
+                if( kMiss >= 0 )
+                {
+                    const std::string nm = trace_safe_name( char_array_to_string( pmm->SF[kMiss] + MAXSYMB, MAXPHNAME ) );
+                    native_trace_decide( "coldabsent phase=%s index=%.6g", nm.c_str(), pmm->Falp[kMiss] );
+                    node_logger->debug( "GEM_run(): the cold answer leaves out {} (index {:.3g}); Optima tries it", nm, pmm->Falp[kMiss] );
+                    const double g0 = pmm->FX;
+                    CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM, false );
+                    if( pmm->FX != g0 )
+                        finish();
+                }
+            }
 #endif
             // pa_AqActivityPrimal: when the activities of dissolved species still disagree with their molality times
             // activity coefficient, the activities and the pH are taken from the amounts of the answer

@@ -617,7 +617,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              " pa_OptimaLineSearch=%.6e pa_OptimaFDDiagFloor=%ld"
              " pa_OptimaLSStallEscape=%ld pa_OptimaLSWindow=%ld pa_OptimaLSRejectWorse=%ld"
              " pa_OptimaTpdAccept=%.6e pa_OptimaCgSeed=%.6e pa_OptimaColdRetry=%ld pa_OptimaFinish=%ld pa_OptimaAcceptRepair=%ld pa_NativeOptimaFinish=%ld pa_OptimaCollapseCheck=%ld"
-             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld pa_IpmFullStep=%g pa_IpmKktCond=%g pa_IpmQrGivens=%ld pa_SatTest=%g pa_OptimaCopySwap=%ld pa_IpmTwinLabel=%ld pa_NoWaterLogO2=%g pa_IpmNoProgressNoSS=%ld pa_OptimaTpdReseed=%ld pa_OptimaExactActivity=%ld pa_OptimaHydDissolve=%ld pa_OptimaWaterCap=%ld pa_OptimaStallWindowWarm=%ld pa_OptimaEarlyCapWait=%ld pa_OptimaColdTieSeed=%.6e pa_OptimaFinishPolish=%ld pa_NativeFinishTarget=%ld pa_OptimaLSSkipHessian=%ld pa_OptimaDryTrapFloor=%.6e pa_IpmBrineDryStart=%.6e pa_HopLegCap=%ld pa_HopAcceptRepair=%ld pa_HopNoProgTargets=%ld pa_HopPHAgree=%.6e pa_OptimaPolishGiveUp=%ld pa_IpmWarmMbrOptima=%ld pa_FixedAmountCheck=%ld pa_NativeRescueCap=%ld pa_OptimaStallNetFloor=%ld pa_OptimaNetDefer=%ld pa_OptimaStallReseed=%ld pa_OptimaTwinProbe=%ld pa_OptimaFinishSkip=%.6e pa_SitWaterActivity=%ld pa_DaviesWaterActivity=%ld pa_SitNeutralSelf=%ld pa_SitMolalScale=%ld pa_SystemWaterMass=%ld pa_OptimaTailTraceTpd=%ld pa_OptimaDryTrapStall=%ld pa_OptimaWaterGuard=%g pa_OptimaLowRankSolve=%ld pa_OptimaWaterGuardEarly=%ld pa_WarmFloorSeed=%ld pa_IpmTraceSolidWeight=%g pa_IpmWaterLost=%ld pa_AqActivityPrimal=%ld pa_PsscLimitBounds=%ld pa_IpmMolalEnergy=%ld pa_OptimaIdealExact=%ld pa_OptimaSolutionSecant=%ld pa_IpmTraceSolidStop=%g pa_OptimaFloorFit=%g pa_OptimaHelperTol=%g pa_OptimaDenseRetry=%ld\n",
+             " pa_OptimaFastFirst=%ld pa_OptimaFloorCurvature=%ld pa_OptimaEmptySolvent=%ld pa_OptimaTpdVeto=%ld pa_OptimaEmptyPreSolveSkip=%ld pa_OptimaTwinReadmit=%ld pa_OptimaDryRetry=%ld pa_OptimaCallCap=%ld pa_OptimaCapNudges=%ld pa_OptimaFinishFirst=%ld pa_OptimaFastFrozen=%ld pa_OptimaFastDiverge=%g pa_OptimaRedoxFree=%ld pa_OptimaFastRises=%ld pa_OptimaPreSolveSeed=%ld pa_OptimaColdLevel=%ld pa_OptimaLevelStart=%ld pa_OptimaFastCollapse=%ld pa_OptimaFrozenCut=%ld pa_OptimaDryOut=%ld pa_OptimaTailStop=%ld pa_OptimaTailStopWarm=%ld pa_OptimaTailDryOnly=%ld pa_OptimaWaterKeep=%ld pa_OptimaSnapLeaving=%ld pa_OptimaPartialPivLU=%ld pa_IpmQrSortPivot=%ld pa_OptimaLSWarmTrials=%ld pa_TpdStrongBasins=%ld pa_IpmLevelStart=%ld pa_OptimaFastAcceptCut=%ld pa_OptimaLevelFinish=%ld pa_IpmNoProgress=%ld pa_OptimaFDPureSkip=%ld pa_OptimaFinishStall=%ld pa_OptimaTraceRespread=%ld pa_FailRescue=%ld pa_RescueWalkSteps=%ld pa_RescueBudget=%ld pa_OptimaStallNetFactor=%ld pa_IpmTwinSplit=%g pa_OptimaTwinLabel=%ld pa_PhaseSmoothing=%ld pa_IpmBalanceStep=%ld pa_PsscCleanupBudget=%ld pa_DcMinMolecule=%ld pa_IpmJumpAhead=%ld pa_OptimaJumpAhead=%ld pa_TracePolish=%g pa_IpmWarmAbsent=%ld pa_IpmFullStep=%g pa_IpmKktCond=%g pa_IpmQrGivens=%ld pa_SatTest=%g pa_OptimaCopySwap=%ld pa_IpmTwinLabel=%ld pa_NoWaterLogO2=%g pa_IpmNoProgressNoSS=%ld pa_OptimaTpdReseed=%ld pa_OptimaExactActivity=%ld pa_OptimaHydDissolve=%ld pa_OptimaWaterCap=%ld pa_OptimaStallWindowWarm=%ld pa_OptimaEarlyCapWait=%ld pa_OptimaColdTieSeed=%.6e pa_OptimaFinishPolish=%ld pa_NativeFinishTarget=%ld pa_OptimaLSSkipHessian=%ld pa_OptimaDryTrapFloor=%.6e pa_IpmBrineDryStart=%.6e pa_HopLegCap=%ld pa_HopAcceptRepair=%ld pa_HopNoProgTargets=%ld pa_HopPHAgree=%.6e pa_OptimaPolishGiveUp=%ld pa_IpmWarmMbrOptima=%ld pa_FixedAmountCheck=%ld pa_NativeRescueCap=%ld pa_OptimaStallNetFloor=%ld pa_OptimaNetDefer=%ld pa_OptimaStallReseed=%ld pa_OptimaTwinProbe=%ld pa_OptimaFinishSkip=%.6e pa_SitWaterActivity=%ld pa_DaviesWaterActivity=%ld pa_SitNeutralSelf=%ld pa_SitMolalScale=%ld pa_SystemWaterMass=%ld pa_OptimaTailTraceTpd=%ld pa_OptimaDryTrapStall=%ld pa_OptimaWaterGuard=%g pa_OptimaLowRankSolve=%ld pa_OptimaWaterGuardEarly=%ld pa_WarmFloorSeed=%ld pa_IpmTraceSolidWeight=%g pa_IpmWaterLost=%ld pa_AqActivityPrimal=%ld pa_PsscLimitBounds=%ld pa_IpmMolalEnergy=%ld pa_OptimaIdealExact=%ld pa_OptimaSolutionSecant=%ld pa_IpmTraceSolidStop=%g pa_OptimaFloorFit=%g pa_OptimaHelperTol=%g pa_OptimaDenseRetry=%ld pa_PhaseSmoothingMin=%g pa_AqSmoothingMin=%g pa_OptimaTailRepair=%ld pa_PhaseSmoothingNear=%g pa_PhaseSmoothingFlips=%ld pa_IpmColdAbsent=%ld pa_OptimaWarmFloorPin=%.10g pa_OptimaLSWarm=%ld pa_OptimaKeepMassCheck=%ld pa_OptimaWarmFloorPinSteady=%.10g pa_OptimaRescaleRepair=%ld pa_OptimaReuse=%ld\n",
              (int)pa->PC, (int)pa->PD, (int)pa->PRD, (int)pa->PSM, (int)pa->DP,
              (int)pa->DW, (int)pa->DT, (int)pa->PLLG, (int)pa->PE, (int)pa->IIM,
              pa->DG, pa->DHB, pa->DS, pa->DK, pa->DF, pa->DFM,
@@ -648,7 +648,7 @@ void native_trace_run_header( const MULTI& pm, const BASE_PARAM* pa, long int mo
              (long)pa->OptimaPreSolveSeed, (long)pa->OptimaColdLevel, (long)pa->OptimaLevelStart,
              (long)pa->OptimaFastCollapse, (long)pa->OptimaFrozenCut, (long)pa->OptimaDryOut, (long)pa->OptimaTailStop,
              (long)pa->OptimaTailStopWarm, (long)pa->OptimaTailDryOnly, (long)pa->OptimaWaterKeep, (long)pa->OptimaSnapLeaving, (long)pa->OptimaPartialPivLU, (long)pa->IpmQrSortPivot, (long)pa->OptimaLSWarmTrials,
-             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent, pa->IpmFullStep, pa->IpmKktCond, (long)pa->IpmQrGivens, (double)pa->SatTest, (long)pa->OptimaCopySwap, (long)pa->IpmTwinLabel, (double)pa->NoWaterLogO2, (long)pa->IpmNoProgressNoSS, (long)pa->OptimaTpdReseed, (long)pa->OptimaExactActivity, (long)pa->OptimaHydDissolve, (long)pa->OptimaWaterCap, (long)pa->OptimaStallWindowWarm, (long)pa->OptimaEarlyCapWait, pa->OptimaColdTieSeed, (long)pa->OptimaFinishPolish, (long)pa->NativeFinishTarget, (long)pa->OptimaLSSkipHessian, pa->OptimaDryTrapFloor, pa->IpmBrineDryStart, (long)pa->HopLegCap, (long)pa->HopAcceptRepair, (long)pa->HopNoProgTargets, pa->HopPHAgree, (long)pa->OptimaPolishGiveUp, (long)pa->IpmWarmMbrOptima, (long)pa->FixedAmountCheck, (long)pa->NativeRescueCap, (long)pa->OptimaStallNetFloor, (long)pa->OptimaNetDefer, (long)pa->OptimaStallReseed, (long)pa->OptimaTwinProbe, pa->OptimaFinishSkip, (long)pa->SitWaterActivity, (long)pa->DaviesWaterActivity, (long)pa->SitNeutralSelf, (long)pa->SitMolalScale, (long)pa->SystemWaterMass, (long)pa->OptimaTailTraceTpd, (long)pa->OptimaDryTrapStall, pa->OptimaWaterGuard, (long)pa->OptimaLowRankSolve, (long)pa->OptimaWaterGuardEarly, (long)pa->WarmFloorSeed, pa->IpmTraceSolidWeight, (long)pa->IpmWaterLost, (long)pa->AqActivityPrimal, (long)pa->PsscLimitBounds, (long)pa->IpmMolalEnergy, (long)pa->OptimaIdealExact, (long)pa->OptimaSolutionSecant, pa->IpmTraceSolidStop, pa->OptimaFloorFit, pa->OptimaHelperTol, (long)pa->OptimaDenseRetry );
+             (long)pa->TpdStrongBasins, (long)pa->IpmLevelStart, (long)pa->OptimaFastAcceptCut, (long)pa->OptimaLevelFinish, (long)pa->IpmNoProgress, (long)pa->OptimaFDPureSkip, (long)pa->OptimaFinishStall, (long)pa->OptimaTraceRespread, (long)pa->FailRescue, (long)pa->RescueWalkSteps, (long)pa->RescueBudget, (long)pa->OptimaStallNetFactor, pa->IpmTwinSplit, (long)pa->OptimaTwinLabel, (long)pa->PhaseSmoothing, (long)pa->IpmBalanceStep, (long)pa->PsscCleanupBudget, (long)pa->DcMinMolecule, (long)pa->IpmJumpAhead, (long)pa->OptimaJumpAhead, pa->TracePolish, (long)pa->IpmWarmAbsent, pa->IpmFullStep, pa->IpmKktCond, (long)pa->IpmQrGivens, (double)pa->SatTest, (long)pa->OptimaCopySwap, (long)pa->IpmTwinLabel, (double)pa->NoWaterLogO2, (long)pa->IpmNoProgressNoSS, (long)pa->OptimaTpdReseed, (long)pa->OptimaExactActivity, (long)pa->OptimaHydDissolve, (long)pa->OptimaWaterCap, (long)pa->OptimaStallWindowWarm, (long)pa->OptimaEarlyCapWait, pa->OptimaColdTieSeed, (long)pa->OptimaFinishPolish, (long)pa->NativeFinishTarget, (long)pa->OptimaLSSkipHessian, pa->OptimaDryTrapFloor, pa->IpmBrineDryStart, (long)pa->HopLegCap, (long)pa->HopAcceptRepair, (long)pa->HopNoProgTargets, pa->HopPHAgree, (long)pa->OptimaPolishGiveUp, (long)pa->IpmWarmMbrOptima, (long)pa->FixedAmountCheck, (long)pa->NativeRescueCap, (long)pa->OptimaStallNetFloor, (long)pa->OptimaNetDefer, (long)pa->OptimaStallReseed, (long)pa->OptimaTwinProbe, pa->OptimaFinishSkip, (long)pa->SitWaterActivity, (long)pa->DaviesWaterActivity, (long)pa->SitNeutralSelf, (long)pa->SitMolalScale, (long)pa->SystemWaterMass, (long)pa->OptimaTailTraceTpd, (long)pa->OptimaDryTrapStall, pa->OptimaWaterGuard, (long)pa->OptimaLowRankSolve, (long)pa->OptimaWaterGuardEarly, (long)pa->WarmFloorSeed, pa->IpmTraceSolidWeight, (long)pa->IpmWaterLost, (long)pa->AqActivityPrimal, (long)pa->PsscLimitBounds, (long)pa->IpmMolalEnergy, (long)pa->OptimaIdealExact, (long)pa->OptimaSolutionSecant, pa->IpmTraceSolidStop, pa->OptimaFloorFit, pa->OptimaHelperTol, (long)pa->OptimaDenseRetry, pa->PhaseSmoothingMin, pa->AqSmoothingMin, (long)pa->OptimaTailRepair, pa->PhaseSmoothingNear, (long)pa->PhaseSmoothingFlips, (long)pa->IpmColdAbsent, pa->OptimaWarmFloorPin, (long)pa->OptimaLSWarm, (long)pa->OptimaKeepMassCheck, pa->OptimaWarmFloorPinSteady, (long)pa->OptimaRescaleRepair, (long)pa->OptimaReuse );
 
     // ---- EFF: the effective value of every auto-gated setting -------------
     // The SET line is literal (what the project file carries). For a three-valued field a
@@ -1228,8 +1228,8 @@ double TMultiBase::CertCurvMin( long int& worstPhase )
     const double kNone = 1e300;
     if( !pm.X || !pm.XF || !pm.L1 || pm.FIs <= 0 )
         return kNone;
-    struct SmoothKeep { TMultiBase* m; std::vector<double> d; long int it;
-        ~SmoothKeep() { m->smoothPrevD_ = d; m->smoothPrevIT_ = it; } } smoothKeep{ this, smoothPrevD_, smoothPrevIT_ };
+    struct SmoothKeep { TMultiBase* m; std::vector<double> d; long int it; std::vector<long int> f;
+        ~SmoothKeep() { m->smoothPrevD_ = d; m->smoothPrevIT_ = it; m->smoothFlips_ = f; } } smoothKeep{ this, smoothPrevD_, smoothPrevIT_, smoothFlips_ };
 
     // Restore by copy, not by recomputation: CalculateActivityCoefficients(LINK_UX_MODE) is not
     // idempotent (it accumulates pm.lnGmo and blends pm.F0 through the smoothing factor
@@ -1287,7 +1287,7 @@ double TMultiBase::CertCurvMin( long int& worstPhase )
                 const double Xi = Xsave[(size_t)jc];
                 const double h = fabs(Xi) * 1e-7;
                 if( !( h > 0. ) ) continue;
-                smoothPrevD_ = smoothKeep.d; smoothPrevIT_ = smoothKeep.it;   // every column starts from the same smoothing history
+                smoothPrevD_ = smoothKeep.d; smoothPrevIT_ = smoothKeep.it; smoothFlips_ = smoothKeep.f;   // every column starts from the same smoothing history
                 pm.X[jc] = Xi + h;
                 perturbed = true;
                 TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
@@ -1511,6 +1511,45 @@ bool TMultiBase::PhaseModelAlone( long int k ) const
 // bound, so the best one seen is kept if the repeat does not settle.
 // In plain words: gives a missing mixed phase a real saturation index, not a placeholder.
 static thread_local double s_absentBelow = -1.;   // WarmAbsentSolutionCheck(): absent threshold after an Optima answer
+
+// Calls f( array, length ) for each input of ReportAbsentPhaseIndexes() that can change between two calls.
+template<class F> static void forAbsentIndexInputs( const MULTI& pm, F&& f )
+{
+    f( pm.X, pm.L ); f( pm.XF, pm.FI ); f( pm.U, pm.N ); f( pm.Falp, pm.FI ); f( pm.Gamma, pm.L );
+    f( pm.G0, pm.L ); f( pm.fDQF, pm.L ); f( pm.DUL, pm.L ); f( &pm.Tc, 1 ); f( &pm.Pc, 1 ); f( &pm.DSM, 1 );
+}
+
+// True if the inputs are byte for byte the ones kept by absentIndexKeep(); a missing array counts as length -1.
+bool TMultiBase::absentIndexSame() const
+{
+    if( !absentIdxValid_ || absentIdxBelow_ != s_absentBelow )
+        return false;
+    const std::vector<double>& v = absentIdxState_;
+    size_t q = 0;
+    bool same = true;
+    forAbsentIndexInputs( pm, [&]( const double* p, long int n ) {
+        if( !same ) return;
+        const long int m = p ? std::max( n, 0L ) : -1;
+        if( q >= v.size() || v[q] != (double)m ) { same = false; return; }
+        q++;
+        if( m <= 0 ) return;
+        if( q + (size_t)m > v.size() || std::memcmp( v.data() + q, p, (size_t)m * sizeof( double ) ) != 0 ) { same = false; return; }
+        q += (size_t)m; } );
+    return same && q == v.size();
+}
+
+// Keeps a copy of the inputs that the current indexes belong to.
+void TMultiBase::absentIndexKeep()
+{
+    absentIdxState_.clear();
+    forAbsentIndexInputs( pm, [this]( const double* p, long int n ) {
+        const long int m = p ? std::max( n, 0L ) : -1;
+        absentIdxState_.push_back( (double)m );
+        if( m > 0 ) absentIdxState_.insert( absentIdxState_.end(), p, p + m ); } );
+    absentIdxBelow_ = s_absentBelow;
+    absentIdxValid_ = true;
+}
+
 long int TMultiBase::ReportAbsentPhaseIndexes()
 {
     if( !pm.X || !pm.XF || !pm.XFA || !pm.L1 || !pm.U || !pm.A || !pm.lnGam || !pm.Falp
@@ -1539,6 +1578,10 @@ long int TMultiBase::ReportAbsentPhaseIndexes()
     }
     if( !any )
         return 0;
+    // the same inputs as the last call: its indexes are still in pm.Falp
+    if( absentIndexSame() )
+        return 0;
+    struct KeepState { TMultiBase& m; ~KeepState() { m.absentIndexKeep(); } } keepState{ *this };
 
     struct Save { double* p; std::vector<double> v; };
     std::vector<Save> saved;
@@ -2085,8 +2128,8 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     if( n <= 1 || p1 > pm.L || !pm.X || !pm.U || !pm.A || !pm.lnGam )
         return 1e300;
     // The trial activity evaluations below also update the smoothing history; the solver's own is put back on exit.
-    struct SmoothKeep { TMultiBase* m; std::vector<double> d; long int it;
-        ~SmoothKeep() { m->smoothPrevD_ = d; m->smoothPrevIT_ = it; } } smoothKeep{ this, smoothPrevD_, smoothPrevIT_ };
+    struct SmoothKeep { TMultiBase* m; std::vector<double> d; long int it; std::vector<long int> f;
+        ~SmoothKeep() { m->smoothPrevD_ = d; m->smoothPrevIT_ = it; m->smoothFlips_ = f; } } smoothKeep{ this, smoothPrevD_, smoothPrevIT_, smoothFlips_ };
     struct Save { double* p; std::vector<double> v; };
     std::vector<Save> saved;
     auto keep = [&saved]( double* p, long int m ) { if( p && m > 0 ) saved.push_back( { p, std::vector<double>( p, p + m ) } ); };
@@ -2581,6 +2624,14 @@ static void native_trace_mb( const MULTI& pm, long int& iRelOut, double& relOut,
     native_trace_mb_of( pm, pm.Y, iRelOut, relOut, iAbsOut, absOut );
 }
 
+double TMultiBase::MassBalanceRel( const double* amt ) const
+{
+    long int iRel, iAbs;
+    double rel, absr;
+    native_trace_mb_of( pm, amt, iRel, rel, iAbs, absr );
+    return rel;
+}
+
 /// One STAGE line for MBR/IPM entry and exit. `what` is "enter" or "exit";
 /// eRet < 0 omits the return-code field. The residual pair is only meaningful
 /// once a primal exists, hence `withResidual`.
@@ -2652,10 +2703,14 @@ static void native_trace_mbr_exit( const MULTI& pm, const BASE_PARAM* pa_p,
 // decreasing amount, each kept only if its column raises the rank (the most abundant species
 // alone can be exactly linearly dependent, e.g. H2O = H+ + OH-). All N rows take part, the
 // charge row included, so the correction cannot introduce a charge imbalance.
-bool TMultiBase::MassBalanceReproject( double* amt, bool keepPartial )
+bool TMultiBase::MassBalanceReproject( double* amt, bool keepPartial, bool refresh )
 {
     const long int N = pm.N, L = pm.L;
     if( N < 1 || L < N || !pm.A || !pm.B || !amt ) return false;
+    // The last selection of carrier species: the formula columns it looked at, in order, and the ones it took.
+    // The selection depends only on these columns, so it is used again when the next one would look at the same.
+    struct Selection { long int N = 0; std::vector<long int> seen, taken; std::vector<double> cols; };
+    static thread_local Selection sel;
 
     long int i1 = -1, i2 = -1; double relOld = 0., absOld = 0.;
     native_trace_mb_of( pm, amt, i1, relOld, i2, absOld );
@@ -2702,10 +2757,20 @@ bool TMultiBase::MassBalanceReproject( double* amt, bool keepPartial )
                { return held[(size_t)a] != held[(size_t)b] ? held[(size_t)b] != 0 : amt[a] > amt[b]; } );
 
     std::vector<long int> piv;
+    bool sameSelection = sel.N == N && !sel.taken.empty() && sel.seen.size() <= ord.size()
+                         && std::equal( sel.seen.begin(), sel.seen.end(), ord.begin() );
+    for( size_t t = 0; sameSelection && t < sel.seen.size(); t++ )
+        sameSelection = std::equal( pm.A + sel.seen[t]*N, pm.A + (sel.seen[t]+1)*N, sel.cols.begin() + (long)t*N );
+    if( sameSelection )
+        piv = sel.taken;
+    else
+        sel = Selection();
     std::vector<double> Q, r( (size_t)N );
     for( size_t t = 0; t < ord.size() && (long int)piv.size() < N; t++ )
     {
         const long int j = ord[t];
+        sel.seen.push_back( j );
+        sel.cols.insert( sel.cols.end(), pm.A + j*N, pm.A + (j+1)*N );
         double nrm0 = 0.;
         for( long int i = 0; i < N; i++ )
         { r[(size_t)i] = pm.A[i + j*N]; nrm0 += r[(size_t)i]*r[(size_t)i]; }
@@ -2727,6 +2792,7 @@ bool TMultiBase::MassBalanceReproject( double* amt, bool keepPartial )
         piv.push_back( j );
     }
     if( (long int)piv.size() < N ) break;            // rank(A) < N - nothing to do
+    if( !sameSelection ) { sel.N = N; sel.taken = piv; }
 
     // Ap * dy = C, Gaussian elimination with partial pivoting (row-major).
     bool singular = false;
@@ -2868,9 +2934,19 @@ bool TMultiBase::MassBalanceReproject( double* amt, bool keepPartial )
     // the repaired state - pm.pH, FVOL, IC and the rest come from
     // CalculateConcentrations. Whichever array was repaired, the other follows it.
     for( long int j = 0; j < L; j++ ) { pm.X[j] = amt[j]; pm.Y[j] = amt[j]; }
-    TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
-    TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-    CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+    if( refresh )
+    {
+        TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
+        TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+        CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+    }
+
+    // DECIDE record of a repair that fired.
+    native_trace_decide( "mbreproject species=%ld passes=%ld clamped=%ld relbefore=%.3e "
+                         "relafter=%.3e absbefore=%.3e absafter=%.3e",
+                         (long)N, (long)nPass, (long)nClamped, relOld, relNew, absOld, absNew );
+    if( relNew < 1. && !gems_logger->should_log( spdlog::level::debug ) )
+        return true;
 
     // Names for the log: the worst element before and after, and the species that carried the repair.
     long int j1 = -1, j2 = -1; double relChk = 0., absChk = 0.;
@@ -2896,10 +2972,6 @@ bool TMultiBase::MassBalanceReproject( double* amt, bool keepPartial )
                             "({}) its own tolerance; worst absolute {:.3e} ({}) -> {:.3e} ({}) mol.",
                             nPass, N, carriers, nClamped, relOld, icName( pm, i1 ), relNew, icName( pm, j1 ),
                             absOld, icName( pm, i2 ), absNew, icName( pm, j2 ) );
-    // DECIDE record of a repair that fired.
-    native_trace_decide( "mbreproject species=%ld passes=%ld clamped=%ld relbefore=%.3e "
-                         "relafter=%.3e absbefore=%.3e absafter=%.3e",
-                         (long)N, (long)nPass, (long)nClamped, relOld, relNew, absOld, absNew );
     return true;
 }
 
@@ -3288,9 +3360,9 @@ void TMultiBase::EnergyDeterminacyCheck()
 
 // SupersaturatedAbsentSolution: reads the exact indexes that ReportAbsentPhaseIndexes() wrote for absent solution phases.
 // A phase above pa_DF should be present, so a result without it is wrong. Same filters as WarmAbsentSolutionCheck().
-long int TMultiBase::SupersaturatedAbsentSolution()
+long int TMultiBase::SupersaturatedAbsentSolution( bool gated )
 {
-    if( base_param()->IpmWarmAbsent < 2 || !pm.Falp || !pm.XF || !pm.L1 || !pm.U || !pm.A || !pm.G0 )
+    if( ( gated && base_param()->IpmWarmAbsent < 2 ) || !pm.Falp || !pm.XF || !pm.L1 || !pm.U || !pm.A || !pm.G0 )
         return -1;
     WarmRedox redox( *this );
     long int kWorst = -1;
@@ -3352,7 +3424,7 @@ void TMultiBase::MakeupDeterminacyCheck()
     std::vector<Save> saved;
     auto keep = [&saved]( double* p, long int m ) { if( p && m > 0 ) saved.push_back( { p, std::vector<double>( p, p + m ) } ); };
     keep( pm.Wx, L );  keep( pm.lnGam, L );  keep( pm.lnGmo, L );  keep( pm.Gamma, L );  keep( pm.FitVar, 5 );
-    const std::vector<double> smoothD = smoothPrevD_; const long int smoothIT = smoothPrevIT_;
+    const std::vector<double> smoothD = smoothPrevD_; const long int smoothIT = smoothPrevIT_; const std::vector<long int> smoothF = smoothFlips_;
 
     long int nWarn = 0; double worstRel = 0.; std::string listed, worstName, worstPair; bool worstFlat = false;
     for( long int k = 0, p0 = 0; k < FIs; p0 += pm.L1[k], k++ )
@@ -3503,7 +3575,7 @@ void TMultiBase::MakeupDeterminacyCheck()
         }
     }
     for( const Save& c : saved ) std::copy( c.v.begin(), c.v.end(), c.p );
-    smoothPrevD_ = smoothD; smoothPrevIT_ = smoothIT;
+    smoothPrevD_ = smoothD; smoothPrevIT_ = smoothIT; smoothFlips_ = smoothF;
     if( nWarn == 0 ) return;
     const bool firstTime = first_note_for_system( char_array_to_string( pm.stkey, EQ_RKLEN ).c_str(), "undetermined-makeup" );
     gems_logger->log( firstTime ? spdlog::level::warn : spdlog::level::debug,
@@ -4176,6 +4248,7 @@ void TMultiBase::GibbsEnergyMinimization()
   Reset_uDD( 0L, uDDtrace); // Experimental - added 06.05.2011 KD
   smoothPrevD_.clear();      // pa_PhaseSmoothing: each solve starts without a previous step
   smoothPrevIT_ = -1;
+  smoothFlips_.clear();     // pa_PhaseSmoothingFlips: the sign flips are counted again in each solve
   pm.CondNum = 0.;     // reset condition-number diagnostics for this GEM call;
   pm.CondNumDiag = 0.;  // updated to the worst case seen across internal linear solves below
   pm.SolveTimeMs = 0.;      // per-phase timing: reset, accumulated across internal linear
@@ -5771,8 +5844,16 @@ long int TMultiBase::InteriorPointsMethod( long int &status/*, long int rLoop*/ 
         for( long int k = 0; k < pm.FIs; k++ )
             if( pm.sMod[k][SGM_MODE] != SM_IDEAL && pm.PHC[k] != PH_AQUEL ) nNonIdeal++;
         if( nNonIdeal > 0 )
-            native_trace_decide( "phasesmoothing mode=%ld nonideal=%ld ag=%g dgc=%g",
-                                 (long)pa_p->PhaseSmoothing, nNonIdeal, pa_p->AG, pa_p->DGC );
+        {
+            native_trace_decide( "phasesmoothing mode=%ld nonideal=%ld ag=%g dgc=%g phasemin=%g aqmin=%g",
+                                 (long)pa_p->PhaseSmoothing, nNonIdeal, pa_p->AG, pa_p->DGC,
+                                 pa_p->PhaseSmoothingMin, pa_p->AqSmoothingMin );
+            native_trace_decide( "phasesmoothing-near criterion=%g flips=%ld", pa_p->PhaseSmoothingNear, (long)pa_p->PhaseSmoothingFlips );
+            ipm_logger->debug( "IPM solver: chemical potential terms are smoothed from a change of {:g} (mixed phases), {:g} (aqueous)",
+                               pa_p->PhaseSmoothingMin, pa_p->AqSmoothingMin );
+            ipm_logger->debug( "IPM solver: the mixed-phase limit acts below criterion {:g}, after {} sign flips in a row",
+                               pa_p->PhaseSmoothingNear, pa_p->PhaseSmoothingFlips );
+        }
     }
 
     status = 0;

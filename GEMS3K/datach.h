@@ -92,8 +92,8 @@ typedef struct
     *DD,     ///< Lookup array for diffusion coefficients of DCs (reserved) [nDC][nPp][nTp]  for now constant
 
     // Look-up grid arrays of thermodynamic data require a Lagrange interpolation subroutine to extract data
-    // for a given P,T point (new interpolation is done when P or T differs
-    // from the previous P,T by more than Ptol, Ttol)
+    // for a given P,T point (new interpolation is done when P or T changes;
+    // a grid point closer than Ptol, Ttol is used without interpolation)
     *denW,  ///< Lookup array for the density of water-solvent (kg/m3) [5][nPp][nTp]
     *denWg, ///< Optional lookup array for the density of water vapour (kg/m3) [5][nPp][nTp]
 //  *visW, // Optional lookup array for the viscosity of liquid water (units?) [5][nPp][nTp] reserved

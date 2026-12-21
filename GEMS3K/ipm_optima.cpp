@@ -357,6 +357,20 @@ static void apply_optima_snap( Optima::Options& o, long int snapAfter )
 #endif
 }
 
+// pa_OptimaReuse: results that Optima keeps between two updates. The objective gives the same result at a repeated
+// point only while memoize_objective_if_linesearch() is active, so the condition here is the same as there.
+static void apply_optima_reuse( Optima::Options& o, long int level, double lineSearch )
+{
+#ifdef OPTIMA_REUSE_SAME_POINT   // needs an Optima build with these fields
+    const bool memo = ( lineSearch > 0. || ( lineSearch < 0. && g_optimaLineSearchRetry ) ) && !g_optimaLSEscapeOff;
+    o.reuse_same_point = level > 0 && memo;
+    o.keep_variable_order = level > 1;
+    native_trace_decide( "optimareuse level=%ld point=%d order=%d", level, o.reuse_same_point ? 1 : 0, o.keep_variable_order ? 1 : 0 );
+#else
+    (void)o; (void)level; (void)lineSearch;
+#endif
+}
+
 static void apply_optima_linesearch( Optima::Options& o, double factor, long int stallEscape = 0,
                                      long int rejectWorse = 0, long int skipHessian = 0 )
 {
@@ -770,9 +784,19 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree( bool noWater ) const
         vs.push_back( v );
     };
 
+    // The valences follow from the formulas and the switched-off species alone, so they are kept for the next check.
+    struct Valences { std::vector<double> A; std::vector<char> code, on; std::vector<std::vector<double>> val; };
+    static thread_local Valences known_;
+    std::vector<char> on( (size_t)L );
+    for( long int j = 0; j < L; j++ ) on[(size_t)j] = pm.DUL[j] <= 0. ? 0 : 1;
+    const bool sameFormulas = known_.on == on && known_.code.size() == (size_t)N
+        && std::equal( known_.code.begin(), known_.code.end(), pm.ICC )
+        && std::memcmp( known_.A.data(), pm.A, sizeof(double) * (size_t)( N*L ) ) == 0;
+
     std::vector<std::vector<double>> val( (size_t)N );
+    if( sameFormulas ) val = known_.val;
     std::vector<std::vector<long int>> multi;   // species with two or more other elements
-    for( long int j = 0; j < L; j++ )
+    for( long int j = 0; j < L && !sameFormulas; j++ )
     {
         if( pm.DUL[j] <= 0. ) continue;   // switched off
         std::vector<long int> el;
@@ -816,6 +840,14 @@ TMultiBase::RedoxFreeCheck TMultiBase::CheckRedoxFree( bool noWater ) const
             }
             if( val[(size_t)unknown].size() != before ) changed = true;
         }
+    }
+
+    if( !sameFormulas )
+    {
+        known_.A.assign( pm.A, pm.A + N*L );
+        known_.code.assign( pm.ICC, pm.ICC + N );
+        known_.on = on;
+        known_.val = val;
     }
 
     // Search one valence per element with zero excess, largest amounts first, pruned by the reachable range.
@@ -2369,6 +2401,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
     options.maxiters = (unsigned)passBudget;
     options.convergence.tolerance = optima_call_tol( pa_p, optima_hop_leg );
     options.jumpahead = pa_p->OptimaJumpAhead > 0;   // pa_OptimaJumpAhead
+    apply_optima_reuse( options, pa_p->OptimaReuse, pa_p->OptimaLineSearch );
     apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
                              pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
     apply_optima_lu( options, pa_p->OptimaPartialPivLU );
@@ -3000,6 +3033,8 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
     struct SolidMassAtExit { TMultiBase* m; int ex = std::uncaught_exceptions();
         ~SolidMassAtExit() { m->pm.FitVar[0] = m->bfc_mass(); if( std::uncaught_exceptions() == ex ) m->PhasePropertiesAtExit(); } } solidMassAtExit{ this };
     g_phasePropsDone = false;
+    // pa_OptimaLSWarm: a warm call as the caller asked for it, from the node's last answer (not a start a seed set up later)
+    const bool enteredWarm = pm.pNP != 0;
     gems3k_timing::Scope timing( gems3k_timing::OptimaCall );
     gems3k_clear_tpd_memo_outside_gem_run();
     g_optimaCallStart = std::chrono::steady_clock::now();
@@ -4536,11 +4571,38 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         for( long int k = 0; k < R; k++ )
             state.x[L+k] = 0.0;
         // On a warm call, a species the previous answer left at the floor starts exactly at the
-        // floor; the change of scale between calls would otherwise lift it slightly.
-        if( pm.pNP != 0 && warmStateUsable && prevScFactIn > 0. )
+        // floor; the change of scale between calls would otherwise lift it slightly (pa_OptimaWarmFloorPin).
+        // A species higher above the floor keeps its amount. pa_OptimaWarmFloorPinSteady: a species that did not fall since the
+        // last warm call stays where it is unless it is very near the floor; a falling species is on its way to the floor.
+        if( pm.pNP != 0 && warmStateUsable && prevScFactIn > 0. && pa_p->OptimaWarmFloorPin > 0. )
+        {
+            // not in a helper of the GEMS3K IPM solver (finish, rescue), a trial re-solve or a seeded start: they keep
+            // pa_OptimaWarmFloorPin
+            const bool plainWarm = enteredWarm && !g_optimaNativeHelper && !g_optimaInTrial && !referenceMode;
+            const bool history = plainWarm && warm_pin_ratio.size() == (size_t)L;
+            // without a previous warm call the direction is unknown: the call keeps pa_OptimaWarmFloorPin
+            const double steady = history ? std::min( pa_p->OptimaWarmFloorPinSteady, pa_p->OptimaWarmFloorPin )
+                                          : pa_p->OptimaWarmFloorPin;
+            std::vector<double> ratio( (size_t)L );
+            long int pinned = 0, falling = 0;
             for( long int j = 0; j < L; j++ )
-                if( pm.Y[j] * prevScFactIn / ScFact <= 10. * dcFloor && problem.xlower[j] <= dcFloor )
+            {
+                const double r = pm.Y[j] * prevScFactIn / ScFact / dcFloor;
+                ratio[(size_t)j] = r;
+                if( !( r <= pa_p->OptimaWarmFloorPin ) || problem.xlower[j] > dcFloor )
+                    continue;
+                const bool fell = history && r < warm_pin_ratio[(size_t)j] * ( 1. - 1e-3 );
+                if( r <= steady || fell )
+                {
                     state.x[j] = problem.xlower[j];
+                    pinned++;
+                    if( r > steady ) falling++;
+                }
+            }
+            if( plainWarm ) warm_pin_ratio = ratio;
+            native_trace_decide( "warmfloorpin pinned=%ld falling=%ld margin=%.10g steady=%.10g", pinned, falling,
+                                 pa_p->OptimaWarmFloorPin, steady );
+        }
         // pa_OptimaDryOut: a warm start whose previous answer had no water starts already dried out
         const bool dryWarmStart = pm.pNP != 0 && warmStateUsable && pm.LO >= 0 && pm.LO < L
                                   && state.x[pm.LO] <= problem.xlower[pm.LO];
@@ -4603,9 +4665,19 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             // pa_OptimaLowRankSolve: the Newton step uses the factors written with each Hessian
             if( pa_p->OptimaLowRankSolve > 0 )
                 options.newtonstep.linearsolver.method = Optima::LinearSolverMethod::RangespaceLowRank;
+            apply_optima_reuse( options, pa_p->OptimaReuse, pa_p->OptimaLineSearch );
             apply_optima_linesearch( options, pa_p->OptimaLineSearch, pa_p->OptimaLSStallEscape,
                              pa_p->OptimaLSRejectWorse, pa_p->OptimaLSSkipHessian );
             apply_optima_lu( options, pa_p->OptimaPartialPivLU );
+            // pa_OptimaLSWarm: a plain warm call starts near the answer; there the line search costs evaluations and saves no
+            // steps. A start that can be far away keeps it: a leg from the GEMS3K IPM solver's answer (HOP, finish, rescue),
+            // a seeded start inside a cold call, a trial re-solve (reseed, copy swap) and a retry.
+            if( !referenceMode && enteredWarm && pm.pNP != 0 && !optima_hop_leg && !g_optimaNativeHelper && !g_optimaInTrial
+                && !g_optimaLineSearchRetry && pa_p->OptimaLSWarm == 0 && options.linesearch.enabled )
+            {
+                options.linesearch.enabled = false;
+                native_trace_decide( "lswarm off=1" );
+            }
             // pa_OptimaLSWarmTrials: a warm call starts near the answer, where the full line search costs many
             // evaluations per step for little gain; cap its trials there.
             if( pm.pNP != 0 && pa_p->OptimaLSWarmTrials > 0 && options.linesearch.enabled )
@@ -4676,6 +4748,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             std::vector<long int> tailPhases;   // pa_OptimaTailDryOnly 2: the vanished phases that held the error
             double tailErrPrev = -1., tailRatioMin = 1e300, tailRatioMax = 0.;   // step-to-step error ratio over the flat run
             bool vanishedOff = false;   // the scoped tail stop has been used in this call (not cleared by reset())
+            bool tailSeen = false;   // pa_OptimaTailRepair: a tail stop happened in this call (not cleared by reset())
             // pa_OptimaDryOut: the solve stopped because the water ran out, and where.
             bool dryOut = false; long int dryOutAt = 0; double dryOutW = 0.;
             long int wLO = -1;   // pa_OptimaDryOut: the water index, -1 = off (not cleared by reset())
@@ -5233,7 +5306,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                     native_trace_decide( "tailstop it=%ld flat=%ld carriers=%ld xmax=%.3e xsum=%.3e err=%.3e%s",
                                                          (long)args.result.iterations, stallWatch->tailRun, nCarry,
                                                          xCarryMax, xSum, args.E.errorx(), rr );
-                                    stallWatch->tailStop = true;
+                                    stallWatch->tailStop = true; stallWatch->tailSeen = true;
                                     stallWatch->tailPhases = carrierPhases;
                                     stallWatch->stalled = true;
                                     return true;   // folded back to a failure below
@@ -5315,7 +5388,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                                 native_trace_decide( "tailstop it=%ld flat=%ld carriers=%ld xmax=%.3e xsum=%.3e err=%.3e scope=vanished why=window",
                                                      (long)args.result.iterations, stallWatch->tailRun, nCarry,
                                                      xCarryMax, xSum, args.E.errorx() );
-                                stallWatch->tailStop = true;
+                                stallWatch->tailStop = true; stallWatch->tailSeen = true;
                                 stallWatch->tailPhases = carrierPhases;
                             }
                         }
@@ -7354,6 +7427,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         // pa_OptimaFinish: Newton finish on the fixed phase set from Optima's last point; the
         // checks below judge its result like Optima's own.
         bool finishTrace = false;   // a reported success with a free species at trace level
+        bool activitiesDone = false;   // the activity coefficients already belong to the amounts in pm.X
         if( pa_p->OptimaFinish > 0 && result.succeeded && R == 0 )
         {
             double bSc = 0.;
@@ -7382,7 +7456,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     }
                 const bool skip = maxg < pa_p->OptimaFinishSkip;
                 native_trace_decide( "finishskip ntrace=%ld maxg=%.3e tol=%.1e skip=%d", ntr, maxg, pa_p->OptimaFinishSkip, skip ? 1 : 0 );
-                if( skip ) finishTrace = false;
+                if( skip ) { finishTrace = false; activitiesDone = true; }
             }
         }
         // A finish already tried on this same failed end point is not repeated.
@@ -7403,8 +7477,11 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             }
         }
 
-        TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-        CalculateActivityCoefficients( LINK_UX_MODE );
+        if( !activitiesDone )
+        {
+            TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+            CalculateActivityCoefficients( LINK_UX_MODE );
+        }
 
         // Post-solve concentration/output pipeline, as native's CalculateEquilibriumState()
         // calls it: packDataBr() reads pmm->VXc/FVOL[]/FWGT[]/IC, which only
@@ -7791,6 +7868,17 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             traceXPrev.assign( pm.Y, pm.Y + L );
         }
 
+        // The steps below can change the amounts several times. The activity coefficients and the concentrations are then
+        // brought up to date only when a later step reads them, and once at the end.
+        bool derivedOld = false;
+        auto refreshDerived = [&]()
+        {
+            if( !derivedOld ) return;
+            CalculateActivityCoefficients( LINK_UX_MODE );
+            CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+            derivedOld = false;
+        };
+
         // ---- pa_OptimaZeroAbsent: absent species in the answer (see BASE_PARAM::OptimaZeroAbsent).
         // Runs after every trustworthiness check and only on a clean verdict, so it never
         // turns an accepted answer into a rejected one.
@@ -7832,7 +7920,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             if( relBefore > 1. )
             {
                 std::vector<double> Ysave( pm.Y, pm.Y + L );
-                const bool moved = MassBalanceReproject( pm.Y );
+                const bool moved = MassBalanceReproject( pm.Y, false, false );
                 double relAfter = relBefore, chgAfter = chgBefore, chgTolAfter = 0.;
                 if( moved )
                     worstResiduals( relAfter, chgAfter, chgTolAfter );
@@ -7846,8 +7934,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     for( long int j = 0; j < L; j++ ) pm.X[j] = pm.Y[j];
                     TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
                     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-                    CalculateActivityCoefficients( LINK_UX_MODE );
-                    CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+                    derivedOld = true;
                     CheckMassBalanceResiduals( pm.Y );   // pm.C[] describes the returned state
                 }
                 native_trace_decide( "optimarepair relbefore=%.3e relafter=%.3e chgbefore=%.3e chgafter=%.3e kept=%d",
@@ -8059,11 +8146,18 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 // A certified leveling start may also repair a rounding-size balance error, and so may a tail
                 // stop or the solve after it, as an answer that converged would be. So may the Optima leg of HOP/SHP
                 // that starts from native's converged answer (only there is g_hopNativePH set).
+                // pa_OptimaTailRepair: the solves after a tail stop clear tailStop, so a mark that stays is used
+                const bool tailRepair = pa_p->OptimaTailRepair > 0 && stallWatch->tailSeen && !stallWatch->tailStop && !stallWatch->vanishedOff;
                 const bool accRepair = pa_p->OptimaAcceptRepair > 0
-                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff
+                    || g_lvlShortcut || stallWatch->tailStop || stallWatch->vanishedOff || tailRepair
                     || ( pa_p->HopAcceptRepair > 0 && std::isfinite( g_hopNativePH ) );   // pa_HopAcceptRepair
                 if( ok && mbRelWorst > 1. && accRepair )
                 {
+                    if( tailRepair )
+                    {
+                        native_trace_decide( "tailrepair mb_rel=%.3e", mbRelWorst );
+                        ipm_logger->debug( "CalculateEquilibriumStateOptima: mass-balance repair allowed after an earlier tail stop (mb_rel {:g})", mbRelWorst );
+                    }
                     std::vector<double> Ysave( pm.Y, pm.Y + pm.L );
                     const bool moved = MassBalanceReproject( pm.Y );
                     double after = 0.;
@@ -8238,7 +8332,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     long int bad = brokenIC( 0.1 );
                     if( bad >= 0 )
                     {
-                        rebalanced = MassBalanceReproject( pm.Y ) ? 1 : 0;
+                        rebalanced = MassBalanceReproject( pm.Y, false, false ) ? 1 : 0;
                         bad = brokenIC( 1. );
                     }
                     if( bad < 0 ) { ok = 1; break; }
@@ -8272,8 +8366,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 for( long int j = 0; j < L; j++ ) pm.X[j] = pm.Y[j];
                 TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
                 TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-                CalculateActivityCoefficients( LINK_UX_MODE );
-                CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+                derivedOld = true;
                 CheckMassBalanceResiduals( pm.Y );   // pm.C[] describes the returned state
                 native_trace_decide( "zeroabsent3 parked=%ld zeroed=%ld species=%ld keptfloor=%ld unstable_offfloor=%ld "
                                      "supersat_floor=%ld rounds=%ld rebalanced=%d reverted=%d",
@@ -8330,7 +8423,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     int rebalanced = 0, reverted = 0;
                     if( broken() )
                     {
-                        rebalanced = MassBalanceReproject( pm.Y ) ? 1 : 0;
+                        rebalanced = MassBalanceReproject( pm.Y, false, false ) ? 1 : 0;
                         if( broken() || CheckMassBalanceResiduals( pm.Y ) >= 0 )
                         {
                             for( long int j = 0; j < L; j++ ) pm.Y[j] = Ysave[(size_t)j];
@@ -8340,8 +8433,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                     for( long int j = 0; j < L; j++ ) pm.X[j] = pm.Y[j];
                     TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
                     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
-                    CalculateActivityCoefficients( LINK_UX_MODE );
-                    CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+                    derivedOld = true;
                     CheckMassBalanceResiduals( pm.Y );   // pm.C[] describes the returned state
                     native_trace_decide( "floorspecies species=%ld mol=%.6e rebalanced=%d reverted=%d", nLow, moved / ScFact,
                                          rebalanced, reverted );
@@ -8350,6 +8442,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                 }
             }
         }
+        refreshDerived();
 
         optima_soft_unconverged = !result.succeeded && !pa_p->DW;
         if( !result.succeeded && pa_p->DW )
@@ -8426,7 +8519,38 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
     }
 
     if( pa_p->DG > 1e-5 )
+    {
+        const double mbIn = MassBalanceRel( pm.X );
         RescaleSystemFromInternal( ScFact );
+        // pa_OptimaRescaleRepair: dividing every amount and element total by ScFact can, by rounding alone, put an element just
+        // outside a tolerance of a few last digits; the amounts are then projected back onto the element totals
+        const double mbOut = MassBalanceRel( pm.X );
+        if( pa_p->OptimaRescaleRepair > 0 && mbIn <= 1. && mbOut > 1. )
+        {
+            const std::vector<double> Ysave( pm.Y, pm.Y + pm.L ), Xsave( pm.X, pm.X + pm.L );
+            for( long int j = 0; j < pm.L; j++ ) pm.Y[j] = pm.X[j];
+            const bool moved = MassBalanceReproject( pm.Y );
+            const double mbFix = MassBalanceRel( pm.Y );
+            const bool kept = moved && mbFix <= 1.;
+            if( kept )
+            {
+                for( long int j = 0; j < pm.L; j++ ) pm.X[j] = pm.Y[j];
+                TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
+                TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+                CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+            }
+            else if( moved )
+            {   // the reprojection wrote both vectors and their derived values: all go back
+                for( long int j = 0; j < pm.L; j++ ) { pm.Y[j] = Ysave[(size_t)j]; pm.X[j] = Xsave[(size_t)j]; }
+                TotalPhasesAmounts( pm.Y, pm.YF, pm.YFA );
+                TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+                CalculateConcentrations( pm.X, pm.XF, pm.XFA );
+            }
+            else
+                for( long int j = 0; j < pm.L; j++ ) pm.Y[j] = Ysave[(size_t)j];
+            native_trace_decide( "rescalerepair before=%.3e after=%.3e repaired=%.3e kept=%d", mbIn, mbOut, mbFix, kept ? 1 : 0 );
+        }
+    }
 
     // pa_OptimaTwinLabel: name the copies of one solid solution by their major end-members
     // a swap of twin copies reorders the species amounts; the sensitivities would no longer match them
@@ -8488,6 +8612,7 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
     double calcTime = 0.;
     std::vector<double> Ysave, Usave;
     double FXsave = kTotalGibbsEnergyUnset;   // native's total G, external units (restored below)
+    double mbNatSave = 1e300;   // native's worst relative mass-balance residual (pa_OptimaKeepMassCheck)
 
     // SHP (warmNative) starts the native leg warm from the state already on this node,
     // which saves most of its cost in a sweep. A node whose pm.U[] is all zero (or
@@ -8521,6 +8646,7 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
         Ysave.assign( pm.Y, pm.Y + pm.L );
         Usave.assign( pm.U, pm.U + pm.N );
         FXsave = pm.FX;
+        mbNatSave = MassBalanceRel( pm.X );
     }
     catch( TError& werr )
     {
@@ -8546,6 +8672,7 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
                 Ysave.assign( pm.Y, pm.Y + pm.L );
                 Usave.assign( pm.U, pm.U + pm.N );
                 FXsave = pm.FX;
+                mbNatSave = MassBalanceRel( pm.X );
             }
             catch( TError& nerr2 )
             {
@@ -8725,7 +8852,9 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
             {
                 // A cut leg's end point that passed the acceptance test and has a lower G is kept;
                 // otherwise native's converged answer is kept.
-                const bool optimaLower = pm.MK == 0 && pm.FX != kTotalGibbsEnergyUnset && FXsave != kTotalGibbsEnergyUnset
+                const bool massWorse = base_param()->OptimaKeepMassCheck > 0 && pm.MK == 0 && mkNative == 0 && pzNative == 0
+                    && MassBalanceRel( pm.X ) > 1. && MassBalanceRel( pm.X ) > mbNatSave;   // pa_OptimaKeepMassCheck
+                const bool optimaLower = pm.MK == 0 && !massWorse && pm.FX != kTotalGibbsEnergyUnset && FXsave != kTotalGibbsEnergyUnset
                     && pm.FX < FXsave - 1e-9 * std::max( 1., std::fabs( FXsave ) );
                 if( optimaLower )
                     native_trace_decide( "hop-legcap cap=%ld path=returned mk=0 gopt=%.12e gnat=%.12e kept=optima status=ok",
@@ -8733,8 +8862,8 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
                 else
                 {
                     const bool asOk = sameProblem();
-                    native_trace_decide( "hop-legcap cap=%ld path=returned mk=%ld gopt=%.12e gnat=%.12e restored=native status=%s",
-                                         kHopLegCap, (long)pm.MK, pm.FX, FXsave, ( asOk && !mkNative && !pzNative ) ? "ok" : "bad" );
+                    native_trace_decide( "hop-legcap cap=%ld path=returned mk=%ld massworse=%d gopt=%.12e gnat=%.12e restored=native status=%s",
+                                         kHopLegCap, (long)pm.MK, massWorse ? 1 : 0, pm.FX, FXsave, ( asOk && !mkNative && !pzNative ) ? "ok" : "bad" );
                     restoreNative( "leg cut at pa_HopLegCap", asOk );
                 }
             }
@@ -8754,6 +8883,12 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
                 ipm_logger->debug( "HOP: the Optima leg ended at a higher G ({}) than the GEMS3K IPM answer ({}); the IPM answer is kept",
                                    pm.FX, FXsave );
                 restoreNative( "higher G", true );
+            }
+            else if( base_param()->OptimaKeepMassCheck > 0 && pm.MK == 0 && mkNative == 0 && pzNative == 0 && sameProblem()
+                     && MassBalanceRel( pm.X ) > 1. && MassBalanceRel( pm.X ) > mbNatSave )
+            {   // pa_OptimaKeepMassCheck: the leg's answer does not keep the mass balance that native's answer kept
+                native_trace_decide( "hop-massbalance mbopt=%.3e mbnat=%.3e restored=native status=ok", MassBalanceRel( pm.X ), mbNatSave );
+                restoreNative( "mass balance", true );
             }
         }
         catch( TError& oerr )
@@ -8816,6 +8951,8 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     // Native's total G, without disturbing the phase totals it recomputes.
     const std::vector<double> X0 = snap( pm.X, pm.L ), XF0 = snap( pm.XF, pm.FI ), XFA0 = snap( pm.XFA, pm.FIs );
     const double Gnat = TotalGibbsEnergy();
+    const double mbNat = MassBalanceRel( X0.data() );
+    double mbOpt = 0.;
     for( long int j = 0; j < pm.L; j++ )   pm.X[j]   = X0[(size_t)j];
     for( long int k = 0; k < pm.FI; k++ )  pm.XF[k]  = XF0[(size_t)k];
     for( long int k = 0; k < pm.FIs; k++ ) pm.XFA[k] = XFA0[(size_t)k];
@@ -8840,8 +8977,11 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         dt = CalculateEquilibriumStateOptima( fiaO, ipmO, false, /* runKinetics */ false );
         optima_hop_leg = false;
         Gopt = pm.FX;
+        mbOpt = MassBalanceRel( pm.X );
         if( pm.MK || pm.PZ ) why = "notclean";
         else if( !( Gopt < Gnat - 1e-8 ) ) why = "notlower";
+        // pa_OptimaKeepMassCheck: a G can be lower only because the masses do not add up
+        else if( base_param()->OptimaKeepMassCheck > 0 && mbOpt > 1. && mbOpt > mbNat ) why = "massbalance";
         else accept = true;
     }
     catch( TError& )
@@ -8887,6 +9027,7 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     pm.pNP = savedPNP;
     native_trace_decide( "nativefinish ok=%d why=%s gnat=%.10f gopt=%.10f fiao=%ld ipmo=%ld cap=%ld",
                          accept ? 1 : 0, accept ? "-" : why.c_str(), Gnat, Gopt, (long)fiaO, (long)ipmO, (long)cap );
+    native_trace_decide( "nativefinishmb check=%ld mbnat=%.3e mbopt=%.3e", (long)base_param()->OptimaKeepMassCheck, mbNat, mbOpt );
     NumIterFIA += fiaO; NumIterIPM += ipmO;
     return dt;
 }
@@ -9135,9 +9276,9 @@ bool TMultiBase::AnswerNotAtMinimum( long int& k, double& drive, bool& present )
 // a tenth of the solids' amount and solved warm once (iteration cap 300); the answer with the lower G is kept, otherwise every
 // value is put back. A present phase is seeded there only after its content has moved to a nearly absent phase with the same
 // end-member formulas (it holds the other side of the gap).
-double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
+double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated )
 {
-    if( base_param()->OptimaTpdReseed <= 0 || pm.MK || pm.PZ || !optima_control_conditions.empty() )
+    if( ( gated && base_param()->OptimaTpdReseed <= 0 ) || pm.MK || pm.PZ || !optima_control_conditions.empty() )
         return 0.;
     double total = 0., solids = 0.;
     long int jb = 0;
@@ -9203,7 +9344,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
     const std::vector<double> Cs0 = snap( pm.C, pm.N ), dndb0 = optima_dndb, Falp0 = snap( pm.Falp, pm.FI );
     const std::vector<double> phaseProps0 = snap_phase_props( pm );
     const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
-    const double FXs = pm.FX, scf0 = prev_scfact;
+    const double FXs = pm.FX, scf0 = prev_scfact, mbOld = MassBalanceRel( pm.X );
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
     const double amt = 0.1 * solids;
     for( long int q = 0; q < pm.L1[best]; q++ )
@@ -9237,6 +9378,8 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM )
                  [&]() { for( long int i = 0; i < pm.N; i++ )
                              if( std::fabs( pm.B[i] - Bs[(size_t)i] ) > 1e-9 * std::max( std::fabs( Bs[(size_t)i] ), 1e-12 ) ) return true;
                          return false; }() ) why = "bulkchanged";   // the trial changed the element totals (e.g. an O2 target added again)
+        else if( base_param()->OptimaKeepMassCheck > 0 && MassBalanceRel( pm.X ) > 1. && MassBalanceRel( pm.X ) > mbOld )
+            why = "massbalance";   // pa_OptimaKeepMassCheck: the lower G comes with a worse mass balance
         else accept = true;
     }
     catch( TError& ) { why = "failed"; }
