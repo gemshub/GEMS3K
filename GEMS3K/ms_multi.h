@@ -706,9 +706,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int OptimaSolutionSecant = 1;
     /// pa_IpmTraceSolidStop: GEMS3K IPM solver: the solve stops only when every present pure solid that still tends to grow has log10 SI below this value, whatever its amount (with the weight of pa_IpmTraceSolidWeight); 0 = amount-weighted test only.
     double IpmTraceSolidStop = 1e-5;
-    /// pa_OptimaFloorFit: Optima: when an element holds less than its species need at the floor amount, the floor is lowered to fit
-    /// that element's mass-balance tolerance, but not below this value (a floor already below it is kept); 0 = off.
-    double OptimaFloorFit = 1e-14;
+    /// pa_OptimaFloorFit: Optima: when an element holds less than its species need at the floor amount, the floor goes down by
+    /// factors of 10 until every element fits, but not below this value (a floor already below it is kept); 0 = off.
+    double OptimaFloorFit = 1e-16;
     /// pa_OptimaHelperTol: an Optima call that serves the GEMS3K IPM solver (its finish, its rescue, the Optima leg of HOP/SHP)
     /// converges to at least this tolerance, also when pa_OptimaTol is looser; 0 = pa_OptimaTol for all Optima calls.
     double OptimaHelperTol = 1e-8;
@@ -2347,6 +2347,8 @@ public:
     /// In plain words: warns when an element is present in such a tiny amount that the
     /// Optima solver cannot represent it exactly.
     void SubFloorElementCheck( double dcFloor ) const;
+    /// The elements that SubFloorElementCheck() found in the current GEM_run() call, as one sentence with the advice; empty if none.
+    mutable std::string subFloorNote;
 
     /// The last linear system that the GEMS3K IPM solver built, as text with each row and column named by its
     /// element. Empty if no system was built since ForgetLastLinearSystem(). Written into the failure dump.

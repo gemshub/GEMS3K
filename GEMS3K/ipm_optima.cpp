@@ -3237,39 +3237,54 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         ScFact = SystemTotalMolesIC();
         ScaleSystemToInternal( ScFact );
     }
-    // Warn about elements with less material than their species' floor amounts can hold.
-    // After rescaling, so pm.B, pm.DLL and dcFloor are in the same internal units.
-    SubFloorElementCheck( dcFloor );
-    // pa_OptimaFloorFit: an element with less material than its species need at the floor lowers the floor so that all its species
-    // at the floor use at most its mass-balance tolerance; never below pa_OptimaFloorFit, and a floor already below it is kept.
+    // pa_OptimaFloorFit: when an element has less material than its species need at the floor, the floor goes down by factors of 10
+    // until every element fits, but not below pa_OptimaFloorFit. Each lower floor makes Optima slower, so it stops at the first that fits.
     if( pa_p->OptimaFloorFit > 0. && dcFloor > pa_p->OptimaFloorFit )
     {
-        double fit = dcFloor;
-        long int iWorst = -1;
-        for( long int i = 0; i < pm.N; i++ )
+        // the element that most exceeds its bulk at this floor (need / bulk), -1 if every element fits
+        auto worstShort = [&]( double floor, double& ratio ) -> long int
         {
-            if( !( pm.B[i] > 0. ) || ( pm.ICC && ( pm.ICC[i] == IC_CHARGE || pm.ICC[i] == IC_VOLUME ) ) ) continue;
-            double need = 0., stoich = 0.;
-            for( long int j = 0; j < pm.L; j++ )
+            long int iw = -1; ratio = 1.;
+            for( long int i = 0; i < pm.N; i++ )
             {
-                const double a = pm.A[i + j*pm.N];
-                if( !( a > 0. ) ) continue;
-                need += a * std::max( pm.DLL ? pm.DLL[j] : 0., dcFloor );
-                stoich += a;
+                if( !( pm.B[i] > 0. ) || ( pm.ICC && ( pm.ICC[i] == IC_CHARGE || pm.ICC[i] == IC_VOLUME ) ) ) continue;
+                double need = 0.;
+                for( long int j = 0; j < pm.L; j++ )
+                {
+                    const double a = pm.A[i + j*pm.N];
+                    if( a > 0. ) need += a * std::max( pm.DLL ? pm.DLL[j] : 0., floor );
+                }
+                if( need / pm.B[i] > ratio ) { ratio = need / pm.B[i]; iw = i; }
             }
-            if( !( stoich > 0. ) || need <= pm.B[i] ) continue;
-            const double fi = pm.B[i] * std::max( pa_p->DHB, 1e-300 ) / stoich;
-            if( fi < fit ) { fit = fi; iWorst = i; }
-        }
+            return iw;
+        };
+        double ratio = 1.;
+        long int iWorst = worstShort( dcFloor, ratio );
         if( iWorst >= 0 )
         {
-            const double fl = std::max( fit, pa_p->OptimaFloorFit );
-            native_trace_decide( "floorfit ic=%s floor=%.3e from=%.3e", char_array_to_string( pm.SB[iWorst], MAXICNAME ).c_str(), fl, dcFloor );
-            ipm_logger->debug( "Optima: the element {} has less material than its species need at the floor amount; the floor is lowered "
-                               "from {:g} to {:g}", char_array_to_string( pm.SB[iWorst], MAXICNAME ), dcFloor, fl );
-            dcFloor = fl;
+            double fl = dcFloor;
+            long int iLast = iWorst;
+            while( iWorst >= 0 && fl > pa_p->OptimaFloorFit )
+            {
+                const double next = std::max( fl * 0.1, pa_p->OptimaFloorFit );
+                double nextRatio = 1.;
+                const long int iNext = worstShort( next, nextRatio );
+                if( iNext >= 0 && !( nextRatio < ratio ) )
+                    break;   // lower limits of the species, not the floor, hold the element: a lower floor does not help
+                fl = next; iLast = iWorst; iWorst = iNext; ratio = nextRatio;
+            }
+            if( fl < dcFloor )
+            {
+                native_trace_decide( "floorfit ic=%s floor=%.3e from=%.3e", char_array_to_string( pm.SB[iLast], MAXICNAME ).c_str(), fl, dcFloor );
+                ipm_logger->debug( "Optima: the element {} has less material than its species need at the floor amount; the floor is lowered "
+                                   "from {:g} to {:g}", char_array_to_string( pm.SB[iLast], MAXICNAME ), dcFloor, fl );
+                dcFloor = fl;
+            }
         }
     }
+    // Warn about elements with less material than their species can hold at the floor that Optima uses (after the fit).
+    // After rescaling, so pm.B, pm.DLL and dcFloor are in the same internal units.
+    SubFloorElementCheck( dcFloor );
 
     // Scale of this node's previous solve, so a warm call can tell which species it left at the floor.
     const double prevScFactIn = prev_scfact;

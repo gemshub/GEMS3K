@@ -575,6 +575,9 @@ void TNode::ReportFailure( long int requested, long int st )
     const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E93IPM";
     if( !inputError && !modesShown && !otherModes.empty() )
         r += "Also try: " + otherModes + ".\n";
+    // elements below the Optima floor amount: their dual is not fixed, which can make a finish or rescue by Optima fail
+    if( !multi_ptr()->subFloorNote.empty() )
+        r += "Also check: " + multi_ptr()->subFloorNote + "\n";
 
     r += fmt::format( "Conditions: T = {:g} K, P = {:g} bar.\n", CNode->TK, CNode->P / bar_to_Pa );
     const TMultiBase::HopLegSplit& hop = multi_ptr()->hop_split;
@@ -793,6 +796,11 @@ static bool callFailed( long int st )
 void gems3k_clear_tpd_memo();   // ipm_main.cpp: the phase searches keep their results only within one call
 extern thread_local long int g_gemRunDepth;   // ipm_main.cpp
 
+const std::string& TNode::subFloorNote() const
+{
+    return multi_ptr()->subFloorNote;
+}
+
 long int TNode::GEM_run( bool uPrimalSol )
 {
     struct RunDepth { RunDepth() { g_gemRunDepth++; } ~RunDepth() { g_gemRunDepth--; } } runDepth;
@@ -801,6 +809,7 @@ long int TNode::GEM_run( bool uPrimalSol )
     gemsSettings();   // reads the settings file once, with the failure report settings
     lastFailureReport_.clear();
     failureMessage_.clear();
+    multi_ptr()->subFloorNote.clear();
     multi_ptr()->ForgetLastLinearSystem();
     // A time step without any kinetic phase has no effect: the call runs as with dt = 0, and the caller's dt is
     // given back on every exit. (A transport code can export equilibrium nodes with its time step.)

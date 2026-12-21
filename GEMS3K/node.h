@@ -1435,6 +1435,9 @@ public:
     const std::string& lastFailureReport() const {
         return lastFailureReport_;
     }
+    /// Elements of the last GEM_run() call with less material than the Optima floor amount allows, as one sentence with
+    /// the advice. Empty if there were none, or if no Optima call ran.
+    const std::string& subFloorNote() const;
     /// Text to show to the user for the last call: the report (one line for a BAD result without "report-bad")
     /// while the report limit is not reached, one notice
     /// when it is reached, and empty after that or after a good call.
