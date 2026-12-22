@@ -3002,23 +3002,25 @@ bool TMultiBase::ICIsDefaultSeed( long int i ) const
 // SubFloorElementCheck - see the declaration in ms_multi.h. One warning per call, naming every sub-floor element.
 void TMultiBase::SubFloorElementCheck( double dcFloor ) const
 {
+    subFloorNote.clear();   // each Optima call gives its own verdict; a later call that fits clears an earlier note
     const long int N = pm.N, L = pm.L;
     if( N < 1 || L < 1 || !pm.A || !pm.B || !( dcFloor > 0. ) ) return;
     const double toReal = pm.SizeFactor > 0. ? 1. / pm.SizeFactor : 1.;
-    std::string report;
+    std::string report, shortList;
     long int nWarn = 0;
     double floorHint = std::numeric_limits<double>::infinity(), bulkHint = 0.;
     for( long int i = 0; i < N; i++ )
     {
         if( !( pm.B[i] > 0. ) ) continue;
         if( pm.ICC && ( pm.ICC[i] == IC_CHARGE || pm.ICC[i] == IC_VOLUME ) ) continue;
-        double need = 0., stoich = 0.;
+        double need = 0., stoich = 0., needDll = 0.;
         long int carriers = 0;
         for( long int j = 0; j < L; j++ )
         {
             const double a = pm.A[i + j*N];
             if( !( a > 0. ) ) continue;
             need += a * std::max( pm.DLL ? pm.DLL[j] : 0., dcFloor );
+            needDll += a * ( pm.DLL ? pm.DLL[j] : 0. );
             stoich += a;
             carriers++;
         }
@@ -3031,7 +3033,11 @@ void TMultiBase::SubFloorElementCheck( double dcFloor ) const
         report += fmt::format( "{}{}{}: {:.2g} mol, but its {} species must each hold at least {:.2g} mol, "
                                "{:.2g} mol of it in total", report.empty() ? "" : "; ", name, tag,
                                pm.B[i] * toReal, carriers, dcFloor * toReal, need * toReal );
-        floorHint = std::min( floorHint, 0.1 * pm.B[i] / stoich );
+        shortList += fmt::format( "{}{} {:.2g} mol", shortList.empty() ? "" : ", ", name, pm.B[i] * toReal );
+        // max(DLL, f) <= DLL + f, so a floor f at most 0.1 (B - needDll) / stoich clears the element; if the lower limits
+        // alone take its bulk, no floor clears it and there is no hint
+        if( needDll < pm.B[i] )
+            floorHint = std::min( floorHint, 0.1 * ( pm.B[i] - needDll ) / stoich );
         bulkHint = std::max( bulkHint, 10. * need * toReal );
         nWarn++;
     }
@@ -3042,6 +3048,7 @@ void TMultiBase::SubFloorElementCheck( double dcFloor ) const
         if( pm.B[i] > 0. && !( pm.ICC && ( pm.ICC[i] == IC_CHARGE || pm.ICC[i] == IC_VOLUME ) ) )
             totalReal += pm.B[i] * toReal;
     const double fraction = totalReal > 0. ? bulkHint / totalReal : 0.;
+    const bool floorHelps = std::isfinite( floorHint );
     gems_logger->warn(
         "Optima: {0} element(s) have less material than the solver's floor amount allows. Their mass "
         "balance is then fixed afterwards, so their amounts and pH/Eh may be wrong (native modes are not "
@@ -3049,9 +3056,15 @@ void TMultiBase::SubFloorElementCheck( double dcFloor ) const
         "is the smallest amount that clears the floor, and it is only {4:.0e} of the {5:.3g} mol in the whole system. "
         "If the amount is a minimum that the program added for an element you did not specify, raise that minimum "
         "(xGEMS: Material.min_amount or the min_amount argument of equilibrate/setB/clear, default 1e-11 mol); "
-        "or remove the element if it is a placeholder; or set pa_OptimaDcFloor to {2:.1g} or lower (in the "
-        "project's -ipm file; not in GEMS). Elements: {3}",
-        nWarn, bulkHint, floorHint, report, fraction, totalReal );
+        "or remove the element if it is a placeholder{2}. Elements: {3}",
+        nWarn, bulkHint, floorHelps ? fmt::format( "; or set pa_OptimaDcFloor to {:.1g} or lower (in the project's -ipm file; "
+                                                   "not in GEMS)", floorHint ) : std::string(),
+        report, fraction, totalReal );
+    subFloorNote = fmt::format( "{} element(s) have less material than the Optima floor amount allows ({}). The Optima answer can then "
+                                "have wrong saturation indices for their phases, and a GEMS3K IPM call can fail when Optima must finish it. "
+                                "Raise each of these elements to about {:.1g} mol{}.",
+                                nWarn, shortList, bulkHint,
+                                floorHelps ? fmt::format( ", or set pa_OptimaDcFloor to {:.1g} or lower", floorHint ) : std::string() );
 }
 
 // EnergyDeterminacyCheck: is each present phase's amount actually fixed by the energy?
