@@ -2767,9 +2767,20 @@ long int TPitzer::ExcessProp( double *Zex )
     {
         const double u = al*Is;
         g = get_g( u );
-        ga = gaa = 0.;
-        if( approximatelyZero( u ) )
+        if( u < 0.5 )   // the formulas below lose digits at small u: sum of 2*(k+1)/(k+2)! * (-u)^k instead
+        {
+            double ck = 1., uk = 1., gu = 0., guu = 0.;   // ck: coefficient of u^k; uk: u^(k-1)
+            for( int k=1; k<=16; k++ )
+            {
+                ck *= -( k+1. )/( k*( k+2. ) );
+                gu += k*ck*uk;
+                guu -= k*( k+2. )/( k+3. )*ck*uk;
+                uk *= u;
+            }
+            ga = Is*gu;
+            gaa = Is*Is*guu;
             return;
+        }
         const double e = 2.*exp( -u ), gu = ( e - 2.*g )/u;    // dg/du
         ga = Is*gu;
         gaa = Is*Is*( ( 2.*g - e )/( u*u ) - ( e + 2.*gu )/u );

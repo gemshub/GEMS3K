@@ -1688,9 +1688,6 @@ public:
     /// changed slightly. Used only in USE_OPTIMA_SOLVER builds.
     bool optima_want_sensitivity = false;
 
-    /// >= 0: used in place of pa_PhaseHessianFloor (second attempt of OptimaTpdReseed). Used only in USE_OPTIMA_SOLVER builds.
-    double hessianFloorTrial_ = -1.;
-
     /// dn/db from the last solve when optima_want_sensitivity was set, row-major
     /// [ (L+R) x N ]. Empty if not requested, if the solve did not reach the sensitivity step,
     /// or if the answer came from a retry.
@@ -2368,6 +2365,8 @@ public:
 private:
     int lastSystemKind = 0;          // 0 = none, 1 = mass balance refinement, 2 = main descent
     long int lastSystemIter = 0;     // IPM iteration at which it was built
+    // New members come last and exist in every build: programs built with an older version then still find the members above.
+    double hessianFloorTrial_ = -1.; // >= 0: used in place of pa_PhaseHessianFloor (second attempt of OptimaTpdReseed)
 };
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
