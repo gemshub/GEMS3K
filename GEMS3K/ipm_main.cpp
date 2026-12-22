@@ -1222,7 +1222,7 @@ void TMultiBase::CertRank( CertRankReport& r ) const
     }
 }
 
-double TMultiBase::CertCurvMin( long int& worstPhase )
+double TMultiBase::CertCurvMin( long int& worstPhase, long int only )
 {
     worstPhase = -1;
     const double kNone = 1e300;
@@ -1267,7 +1267,7 @@ double TMultiBase::CertCurvMin( long int& worstPhase )
             const bool isAq = ( pm.LO >= p0 && pm.LO < p1 );
             // pm.XF[k] > pm.DSM is the presence test the KEY record uses, so curv_min is scored
             // over the phases KEY calls present.
-            if( isAq || nEnd <= 1 || p1 > pm.L || pm.XF[k] <= pm.DSM ) { p0 = p1; continue; }
+            if( isAq || nEnd <= 1 || p1 > pm.L || pm.XF[k] <= pm.DSM || ( only >= 0 && k != only ) ) { p0 = p1; continue; }
 
             // Present end-members only, on the same test as the pa_PhaseHessianFloor site.
             const double dcFloor = cert_dc_floor( pm, base_param() );
