@@ -1713,6 +1713,37 @@ TBerman::TBerman( SolutionData *sd, double *G0, const double *S0, const double *
 {
     alloc_internal();
     G0f = G0;
+    if( MixCode == MR_B_RCPT_ && NSub > 0 && NSub <= 6 && NMoi > 0 && NComp > 1 )
+    {
+        reciprocal_ = !hasMixedSite();
+        if( !reciprocal_ )
+            solmod_logger->warn( "Phase {}: the reciprocal part of the Berman model is not used, because an end member has more than one "
+                                 "moiety on a site. The reciprocal part needs end members with one moiety on each site. Remove the "
+                                 "code R of the mixing model, or write the phase with such end members.", sd->phaseName );
+    }
+}
+
+bool TBerman::hasMixedSite() const
+{
+    for( long int s=0; s<NSub; s++ )
+    {
+        bool same = true, mixed = false;
+        for( long int j=0; j<NComp; j++ )
+        {
+            long int nm = 0;
+            for( long int m=0; m<NMoi; m++ )
+            {
+                if( noZero( mn[j][s][m] ) )
+                    nm++;
+                if( fabs( mn[j][s][m] - mn[0][s][m] ) > 1e-14 )
+                    same = false;
+            }
+            mixed = mixed || nm > 1;
+        }
+        if( mixed && !same )
+            return true;   // a site with the same moieties in all end members has no effect
+    }
+    return false;
 }
 
 TBerman::~TBerman()
@@ -2073,7 +2104,7 @@ long int TBerman::ExcessProp( double *Zex )
     }
 
     // Reciprocal part: the end members in the proportions of the site fractions, less the end members as they are
-    if( MixCode == MR_B_RCPT_ && NSub <= 6 )
+    if( reciprocal_ )
         for( j=0; j<NComp; j++ )
         {
             const double w = PYproduct( j ) - x[j];
@@ -2367,7 +2398,7 @@ long int TBerman::ReciprocalPart()
     for( j=0; j<NComp; j++)
          lnGamRecip[j] = 0.;
 
-    if( MixCode != MR_B_RCPT_ )  // blocking CEF reciprocal part in Berman model
+    if( !reciprocal_ )  // not asked for, or not possible for these end members
         return 0;
 
     if( NSub == 0L || NMoi == 0L )
@@ -3891,7 +3922,7 @@ template<class R> void TBerman::lnGammaFromMoleFractionsT( const R* xx, R* out )
     auto Y = [&]( long int s, long int m ) -> const R& { return ys[(size_t)( s*NMoi + m )]; };
     // The reciprocal part (ReciprocalPart(), RefFrameTerm(), dGref_dysigma(), dGref_dysm()); its tables were built
     // by the plain calculation
-    if( MixCode == MR_B_RCPT_ && NSub <= 6 )
+    if( reciprocal_ )
     {
         std::vector<R> pyp( (size_t)NComp, R( 1. ) );
         R Gref( 0. );
@@ -3985,7 +4016,9 @@ long int TBerman::MoleFractionDirectionalDerivatives( const std::vector<double>&
     if( !x || NComp < 2 )
         return -1;
     // the reciprocal part reads the structure tables of the plain calculation
-    if( MixCode == MR_B_RCPT_ && ( NSub > 6 || emCount.empty() || kronTable.empty() || mjTable.empty() ) )
+    if( MixCode == MR_B_RCPT_ && NSub > 6 )
+        return -1;
+    if( reciprocal_ && ( emCount.empty() || kronTable.empty() || mjTable.empty() ) )
         return -1;
     return gems3k::mole_fraction_directional_derivatives( [this]( const auto* xx, auto* out ) { lnGammaFromMoleFractionsT( xx, out ); },
                                                           x, NComp, D, nDir, Out );

@@ -26,6 +26,7 @@
 //-------------------------------------------------------------------
 //
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <type_traits>
@@ -2759,8 +2760,20 @@ long int TPitzer::ExcessProp( double *Zex )
     addMixing( pmc, zc, Nc );
     addMixing( pma, za, Na );
 
-    // Ionic strength functions of the cation-anion pairs; the alpha values do not depend on temperature
-    std::vector<double> g1( (size_t)( Nc*Na ) ), g2( (size_t)( Nc*Na ) );
+    // Ionic strength functions of the cation-anion pairs, and their first and second derivative on alpha
+    const size_t np = (size_t)( Nc*Na );
+    std::vector<double> g1( np ), g2( np ), g1a( np ), g2a( np ), g1aa( np ), g2aa( np );
+    auto gAndDerivatives = [&]( double al, double& g, double& ga, double& gaa )
+    {
+        const double u = al*Is;
+        g = get_g( u );
+        ga = gaa = 0.;
+        if( approximatelyZero( u ) )
+            return;
+        const double e = 2.*exp( -u ), gu = ( e - 2.*g )/u;    // dg/du
+        ga = Is*gu;
+        gaa = Is*Is*( ( 2.*g - e )/( u*u ) - ( e + 2.*gu )/u );
+    };
     for( c=0; c<Nc; c++ )
         for( a=0; a<Na; a++ )
         {
@@ -2769,17 +2782,55 @@ long int TPitzer::ExcessProp( double *Zex )
                 alp = Alp1[c][a];
             if( !essentiallyEqual( Alp2[c][a], 0.0 ) )
                 alp1 = Alp2[c][a];
-            g1[(size_t)( c*Na+a )] = get_g( alp*Is );
-            g2[(size_t)( c*Na+a )] = get_g( alp1*Is );
+            const size_t ca = (size_t)( c*Na+a );
+            gAndDerivatives( alp, g1[ca], g1a[ca], g1aa[ca] );
+            gAndDerivatives( alp1, g2[ca], g2a[ca], g2aa[ca] );
         }
 
     // Interaction part and its temperature derivatives: the sum is linear in the parameters
     const double in0 = interactionSum( g1, g2 );
+    double in1, in2;
+    // An alpha parameter with temperature coefficients also changes g1 or g2 with temperature. Then more terms are needed:
+    // B1*g1(alpha) gives B1*g1a*alpha' in the first derivative, and 2*B1'*g1a*alpha' + B1*( g1aa*alpha'^2 + g1a*alpha'' ) in the second.
+    // Without an alpha parameter, Alp1 and Alp2 are 0 in all passes.
+    auto pairSum = [&]( const std::vector<double>& b1, const std::vector<double>& f1, const std::vector<double>& b2, const std::vector<double>& f2 )
+    {
+        double sum = 0.;
+        for( const int ca : sp_.pairs )
+            sum += 2.*pmc[ca/Na]*pma[ca%Na]*( b1[(size_t)ca]*f1[(size_t)ca] + b2[(size_t)ca]*f2[(size_t)ca] );
+        return sum;
+    };
+    auto table = [&]( double** t )
+    {
+        std::vector<double> v( np );
+        for( long int i=0; i<Nc; i++ )
+            for( long int k=0; k<Na; k++ )
+                v[(size_t)( i*Na+k )] = t[i][k];
+        return v;
+    };
+    const std::vector<double> b1 = table( Bet1 ), b2 = table( Bet2 );
     PTcalc( 1 );
-    const double in1 = interactionSum( g1, g2 );
+    in1 = interactionSum( g1, g2 );
+    const std::vector<double> b1T = table( Bet1 ), b2T = table( Bet2 ), a1T = table( Alp1 ), a2T = table( Alp2 );
     PTcalc( 2 );
-    const double in2 = interactionSum( g1, g2 );
+    in2 = interactionSum( g1, g2 );
+    const std::vector<double> a1TT = table( Alp1 ), a2TT = table( Alp2 );
     PTcalc( 0 );   // the parameter values again
+    auto isSet = []( double v ) { return v != 0.; };
+    if( std::any_of( a1T.begin(), a1T.end(), isSet ) || std::any_of( a2T.begin(), a2T.end(), isSet )
+        || std::any_of( a1TT.begin(), a1TT.end(), isSet ) || std::any_of( a2TT.begin(), a2TT.end(), isSet ) )
+    {
+        std::vector<double> d1( np ), d2( np ), dd1( np ), dd2( np );
+        for( size_t i=0; i<np; i++ )
+        {
+            d1[i] = g1a[i]*a1T[i];
+            d2[i] = g2a[i]*a2T[i];
+            dd1[i] = g1aa[i]*a1T[i]*a1T[i] + g1a[i]*a1TT[i];
+            dd2[i] = g2aa[i]*a2T[i]*a2T[i] + g2a[i]*a2TT[i];
+        }
+        in1 += pairSum( b1, d1, b2, d2 );
+        in2 += 2.*pairSum( b1T, d1, b2T, d2 ) + pairSum( b1, dd1, b2, dd2 );
+    }
 
     const double dAphidP = 0.5*Aphi*( RhoW[3]/RhoW[0] - 3.*EpsW[3]/EpsW[0] );
     const double h = in0 + el;                        // Gex/RT

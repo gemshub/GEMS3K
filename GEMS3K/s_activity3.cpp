@@ -754,7 +754,7 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
 
         case SM_BERMAN:  // Non-ideal (multi-site) model
         {
-                TBerman* myPT = new TBerman( &sd, act.G0+jb );
+                TBerman* myPT = new TBerman( &sd, act.G0+jb, act.S0 ? act.S0+jb : nullptr, act.Cp0 ? act.Cp0+jb : nullptr );
                 mySM = (TSolMod*)myPT;
                 break;
         }

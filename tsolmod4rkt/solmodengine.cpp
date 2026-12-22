@@ -690,7 +690,7 @@ void SolModEngine::SolMod_create(SolutionData& sd, const AddSolutionData& addsd)
     case SM_BERMAN:  // Non-ideal (multi-site) model
     {
         model_name = "TBerman";
-        TBerman* myPT = new TBerman(&sd, addsd.arG0);
+        TBerman* myPT = new TBerman(&sd, addsd.arG0, addsd.arS0, addsd.arCp0);
         mySM = myPT;
         break;
     }

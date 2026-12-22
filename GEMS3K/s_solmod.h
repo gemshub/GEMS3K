@@ -1377,6 +1377,7 @@ class TBerman: public TSolMod
                 std::vector<char> dysigDone;     ///< marks the dysigCall entries already computed in this call
                 double *G0f;   ///< standard molar Gibbs energies of end members (constant)
                 const double *S0f, *Cp0f;   ///< standard molar entropies and heat capacities of end members, or nullptr
+                bool reciprocal_ = false;   ///< the reciprocal part is used: mix code 'R' and one moiety on each site of each end member
             double *DGrc; ///< molar effects of reciprocal reactions [NrecR]
             double *pyp;  ///< Products of site fractions for end members (CEF mod.) [NComp]
 //            double *pyn;  // Products of site fractions for sites not in the end member [NComp]
@@ -1405,6 +1406,9 @@ class TBerman: public TSolMod
 
         /// Exact directional derivatives of lnGamma in mole-fraction space
         long int MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
+
+                /// An end member has two or more moieties on a site where the end members differ
+                bool hasMixedSite() const;
 
                 /// Constructor
                 /// S0 and Cp0 (J/K/mol) of the end members are used only for the entropy and heat capacity of the reciprocal part
