@@ -1264,7 +1264,8 @@ double TMultiBase::CertCurvMin( long int& worstPhase, long int only )
         {
             const long int p1 = p0 + pm.L1[k];
             const long int nEnd = p1 - p0;
-            const bool isAq = ( pm.LO >= p0 && pm.LO < p1 );
+            // pm.LO is also 0 in a system without water, so the phase type is tested too
+            const bool isAq = ( pm.LO >= p0 && pm.LO < p1 && pm.PHC[k] == PH_AQUEL );
             // pm.XF[k] > pm.DSM is the presence test the KEY record uses, so curv_min is scored
             // over the phases KEY calls present.
             if( isAq || nEnd <= 1 || p1 > pm.L || pm.XF[k] <= pm.DSM || ( only >= 0 && k != only ) ) { p0 = p1; continue; }

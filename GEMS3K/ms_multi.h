@@ -1688,6 +1688,9 @@ public:
     /// changed slightly. Used only in USE_OPTIMA_SOLVER builds.
     bool optima_want_sensitivity = false;
 
+    /// >= 0: used in place of pa_PhaseHessianFloor (second attempt of OptimaTpdReseed). Used only in USE_OPTIMA_SOLVER builds.
+    double hessianFloorTrial_ = -1.;
+
     /// dn/db from the last solve when optima_want_sensitivity was set, row-major
     /// [ (L+R) x N ]. Empty if not requested, if the solve did not reach the sensitivity step,
     /// or if the answer came from a retry.
@@ -1763,7 +1766,6 @@ public:
     /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
     /// gated = false: the trial runs also when pa_OptimaTpdReseed is 0 (the pa_IpmColdAbsent check)
     double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated = true );
-    double hessianFloorTrial_ = -1.;   // >= 0: used in place of pa_PhaseHessianFloor (second attempt of OptimaTpdReseed)
     double HessianFloorNow() const { return hessianFloorTrial_ >= 0. ? hessianFloorTrial_ : base_param()->PhaseHessianFloor; }
     /// pa_OptimaDenseRetry: true if the answer is visibly not the minimum (a supersaturated absent phase, or a present
     /// non-ideal mixed phase with a composition of lower G); k is that phase

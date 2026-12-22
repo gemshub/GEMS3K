@@ -2796,7 +2796,7 @@ long int TPitzer::ExcessProp( double *Zex )
     auto pairSum = [&]( const std::vector<double>& b1, const std::vector<double>& f1, const std::vector<double>& b2, const std::vector<double>& f2 )
     {
         double sum = 0.;
-        for( const int ca : sp_.pairs )
+        for( long int ca=0; ca<Nc*Na; ca++ )   // all pairs: a parameter can be 0 at this temperature and still change with it
             sum += 2.*pmc[ca/Na]*pma[ca%Na]*( b1[(size_t)ca]*f1[(size_t)ca] + b2[(size_t)ca]*f2[(size_t)ca] );
         return sum;
     };

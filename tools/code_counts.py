@@ -227,7 +227,7 @@ def main():
               "reason in the same line." % (", ".join(higher), os.path.basename(args.allowed)))
     if lower and args.lower and not errors:
         out = [re.sub(r"^(\w+\s+)\d+", lambda m: m.group(1) + str(counts[m.group(1).strip()][0]), l)
-               if l.split(" ")[0] in lower else l for l in lines]
+               if l.split()[:1] and l.split()[0] in lower else l for l in lines]
         with open(args.allowed, "w", encoding="utf-8") as f:
             f.write("\n".join(out) + "\n")
         print("\nLowered: " + ", ".join(lower))
