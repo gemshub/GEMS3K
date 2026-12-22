@@ -27,6 +27,7 @@
 //
 
 #include <fstream>
+#include <map>
 #include <type_traits>
 #include <cstdlib>
 using namespace std;
@@ -1101,7 +1102,7 @@ double TPitzer::S_ex_par8(long int ii)
     double S_ex_par;
 
     S_ex_par = aIPc[ii * NPcoef + 1] - aIPc[ii * NPcoef + 2] * pow(Tk, (-2.)) + aIPc[ii * NPcoef + 3] * pow(Tk, (-1.)) -
-                    aIPc[ii * NPcoef + 4] * pow((Tk -263.), (-2.)) + 2. * aIPc[ii * NPcoef + 5] * Tk -
+                    aIPc[ii * NPcoef + 4] * pow((Tk -263.), (-2.)) + 2. * aIPc[ii * NPcoef + 5] * Tk +
                     aIPc[ii * NPcoef + 6] * pow((680. - Tk), (-2.)) - aIPc[ii * NPcoef + 7] * pow((Tk - 227.), (-2.));
 
     return S_ex_par;
@@ -1549,7 +1550,7 @@ void TPitzer::PTcalc( int Gex_or_Sex )
 
     // dAphidT
     const_term = 1./3. * pow((2.*pi*N0*1000.),0.5) * pow(el*el/(4.*pi*eps0*k),1.5);
-    dAphidT = const_term*( (0.5* pow(RhoW[0], 0.5)* RhoW[1]) * pow(EpsW[0], -3./2. )                * pow(Tk, -3./2.) +
+    dAphidT = const_term*( (0.5* pow(RhoW[0], -0.5)* RhoW[1]) * pow(EpsW[0], -3./2. )                * pow(Tk, -3./2.) +
                             pow(RhoW[0], 0.5)              * (-3./2. * pow(EpsW[0], -5./2.) *EpsW[1]) * pow(Tk, -3./2.) +
                             pow(RhoW[0], 0.5)              * pow(EpsW[0], -3./2.)                * (-3./2. *pow(Tk, -5./2.)) );
 
@@ -2051,14 +2052,6 @@ R TPitzer::lnActivityH2OT( State<R>& s, double DH_term )
     return Lna;
 }
 
-/// Calculate ln activity coefficient of water-solvent
-double TPitzer::lnGammaH2O( double DH_term )
-{
-    State<double> st = dState();
-    const double Lna = lnActivityH2OT( st, DH_term );
-    return Lna-log(x[Ns]);
-}
-
 
 /// retrieve Alpha parameter
 void TPitzer::getAlp( long int c, long int a, double& alp, double& alp1 )
@@ -2082,7 +2075,7 @@ void TPitzer::getAlp( long int c, long int a, double& alp, double& alp1 )
 }
 
 
-/// Fill the cation-anion terms that lnGammaM(), lnGammaX() and lnGammaH2O() use for every ion.
+/// Fill the cation-anion terms that lnGammaMT(), lnGammaXT() and lnActivityH2OT() use for every ion.
 /// Each term is computed as in those functions, so the results do not change.
 template<class R>
 void TPitzer::fillPairTermsT( State<R>& s )
@@ -2108,11 +2101,6 @@ void TPitzer::fillPairTermsT( State<R>& s )
         }
 }
 
-void TPitzer::fillPairTerms()
-{
-    State<double> st = dState();
-    fillPairTermsT( st );
-}
 
 /// calculate g
 template<class R>
@@ -2222,12 +2210,6 @@ R TPitzer::F_FactorT( State<R>& s, double DH_term )
     return F;
 }
 
-double TPitzer::F_Factor( double DH_term )
-{
-    State<double> st = dState();
-    return F_FactorT( st, DH_term );
-}
-
 
 /// Calculate lnGammaM - activity coefficient of a cation with index X
 template<class R>
@@ -2315,12 +2297,6 @@ R TPitzer::lnGammaMT( State<R>& s, long int M, double DH_term )
     GM = GM1+GM2+GM3+GM4+GM5+GM6;
 
     return GM;
-}
-
-double TPitzer::lnGammaM( long int M, double DH_term  )
-{
-    State<double> st = dState();
-    return lnGammaMT( st, M, DH_term );
 }
 
 
@@ -2414,12 +2390,6 @@ R TPitzer::lnGammaXT( State<R>& s, long int X, double DH_term )
     return GX;
 }
 
-double TPitzer::lnGammaX( long int X, double DH_term )
-{
-    State<double> st = dState();
-    return lnGammaXT( st, X, DH_term );
-}
-
 
 /// Calculate lngammaN - activity coefficient of a neutral species with index N
 template<class R>
@@ -2465,12 +2435,6 @@ R TPitzer::lnGammaNT( State<R>& s, long int N )
 
 
   return GN;
-}
-
-double TPitzer::lnGammaN( long int N )
-{
-    State<double> st = dState();
-    return lnGammaNT( st, N );
 }
 
 
@@ -2713,110 +2677,123 @@ double TPitzer::McInnes_KCl( )
 }
 
 
-/// Calculation of bulk Excess Gibbs Energy per kilogram of water
+/// Sum of the interaction terms of Gex/RT per kilogram of water, for the present parameter tables.
+/// g1, g2: ionic strength functions of Bet1 and Bet2 for each cation-anion pair [Nc*Na]
+double TPitzer::interactionSum( const std::vector<double>& g1, const std::vector<double>& g2 ) const
+{
+    long int c, a, n;
+    double sum = 0.;
+
+    for( const int ca : sp_.pairs )
+    {
+        c = ca / Na; a = ca % Na;
+        const double B = Bet0[c][a] + Bet1[c][a]*g1[(size_t)ca] + Bet2[c][a]*g2[(size_t)ca];
+        sum += pmc[c]*pma[a]*( 2.*B + Zfac*Cphi[c][a]/( 2.*sqrt( fabs( za[a]*zc[c] ) ) ) );
+    }
+    for( c=0; c<Nc; c++ )
+        for( long int c1=c+1; c1<Nc; c1++ )
+            sum += 2.*pmc[c]*pmc[c1]*Theta[c][c1];
+    for( a=0; a<Na; a++ )
+        for( long int a1=a+1; a1<Na; a1++ )
+            sum += 2.*pma[a]*pma[a1]*Theta1[a][a1];
+    for( a=0; a<Na; a++ )
+        for( const auto& cc : sp_.psiCC[(size_t)a] )
+            sum += pma[a]*pmc[cc.first]*pmc[cc.second]*Psi[cc.first][cc.second][a];
+    for( c=0; c<Nc; c++ )
+        for( const auto& aa : sp_.psi1AA[(size_t)c] )
+            sum += pmc[c]*pma[aa.first]*pma[aa.second]*Psi1[aa.first][aa.second][c];
+    for( n=0; n<Nn; n++ )
+    {
+        for( c=0; c<Nc; c++ )
+            sum += 2.*pmn[n]*pmc[c]*Lam[n][c];
+        for( a=0; a<Na; a++ )
+            sum += 2.*pmn[n]*pma[a]*Lam1[n][a];
+    }
+    for( const auto& t : sp_.zeta )
+        sum += pmn[t[0]]*pmc[t[1]]*pma[t[2]]*Zeta[t[0]][t[1]][t[2]];
+    for( const auto& t : sp_.etaU )
+        sum += pmn[t[2]]*pmc[t[0]]*pmc[t[1]]*Eta[t[0]][t[1]][t[2]];
+    for( const auto& t : sp_.eta1U )
+        sum += pmn[t[2]]*pma[t[0]]*pma[t[1]]*Eta1[t[0]][t[1]][t[2]];
+    return sum;
+}
+
+
+/// Bulk excess properties per kilogram of water, from the Pitzer equation for the excess Gibbs energy.
+/// The activity coefficients and the osmotic coefficient are derivatives of the same equation.
+/// Uses the molalities of the last MixMod() call.
 long int TPitzer::ExcessProp( double *Zex )
 {
-    long int M, N, X;
-    double OsmCoeffGex, catGex, aniGex, neutGex;
-    double OsmCoeffSex, catSex, aniSex, neutSex;
-    double OsmCoeffCPex, catCPex, aniCPex, neutCPex;
-    OsmCoeffGex=0.0, catGex=0.0, aniGex=0.0, neutGex=0.0;
+    using D1 = gems3k::DualN<1>;
+    long int c, a;
+    double alp, alp1;
 
     Is = IonicStr( I );
-    fillPairTerms();
-    Ffac = F_Factor( Aphi );
     Zfac = Z_Term();
-    OsmCoeffGex = lnGammaH2O( Aphi );
 
-    for( M=0; M<Nc; M++ )
+    // Electrostatic part of Gex/RT, and its first and second derivative on Aphi
+    double el, elA, elAA = 0.;
+    elA = -4.*I/1.2*log( 1.+1.2*Is );
+    el = Aphi*elA;
+    // Mixing of ions with the same sign and different charge: it depends on the total molality of each charge
+    auto addMixing = [&]( const double* m, const double* z, long int n )
     {
-        catGex += ( pmc[M]* ( 1. - OsmCoeffGex + lnGammaM( M , Aphi  ) ) );
-    }
+        std::map<double, double> mz;
+        for( long int i=0; i<n; i++ )
+            mz[z[i]] += m[i];
+        for( auto p = mz.begin(); p != mz.end(); ++p )
+            for( auto q = std::next( p ); q != mz.end(); ++q )
+            {
+                D1 Ii( I ), E, Ep;   // E-theta, its derivative on I, and one more derivative of each
+                Ii.d[0] = 1.;
+                EcalcRawT<D1>( p->first, q->first, Ii, Aphi, E, Ep );
+                const double mm = 2.*p->second*q->second;
+                // I*E depends on Aphi*sqrt(I) only: this gives the derivatives on Aphi from those on I
+                const double EA = 2.*( E.v + I*Ep.v )/Aphi;
+                const double EAA = EA/Aphi + 4.*I/( Aphi*Aphi )*( 2.*Ep.v + I*Ep.d[0] );
+                el += mm*E.v;
+                elA += mm*EA;
+                elAA += mm*EAA;
+            }
+    };
+    addMixing( pmc, zc, Nc );
+    addMixing( pma, za, Na );
 
-    for( X=0; X<Na; X++ )
-    {
-        aniGex += ( pma[X]* ( 1. - OsmCoeffGex + lnGammaX( X , Aphi  ) ) );
-    }
-
-    if( Nn > 0 )
-    {
-        for( N=0; N<Nn; N++ )
+    // Ionic strength functions of the cation-anion pairs; the alpha values do not depend on temperature
+    std::vector<double> g1( (size_t)( Nc*Na ) ), g2( (size_t)( Nc*Na ) );
+    for( c=0; c<Nc; c++ )
+        for( a=0; a<Na; a++ )
         {
-            neutGex += ( pmn[N]* ( 1. - OsmCoeffGex + lnGammaN( N ) ) );
+            getAlp( c, a, alp, alp1 );
+            if( !essentiallyEqual( Alp1[c][a], 0.0 ) )
+                alp = Alp1[c][a];
+            if( !essentiallyEqual( Alp2[c][a], 0.0 ) )
+                alp1 = Alp2[c][a];
+            g1[(size_t)( c*Na+a )] = get_g( alp*Is );
+            g2[(size_t)( c*Na+a )] = get_g( alp1*Is );
         }
-    }
 
-    Gex = R_CONST * Tk * ( catGex + aniGex + neutGex );
-
-
-    // Calculation of bulk Excess Entropy per kilogram of water
-    OsmCoeffSex=0.0, catSex=0.0, aniSex=0.0, neutSex=0.0;
+    // Interaction part and its temperature derivatives: the sum is linear in the parameters
+    const double in0 = interactionSum( g1, g2 );
     PTcalc( 1 );
-    fillPairTerms();   // the pair terms follow the tables of this pass
-    Ffac = F_Factor( dAphidT );
-    OsmCoeffSex = lnGammaH2O( dAphidT );
-
-    for( M=0; M<Nc; M++ )
-    {
-        catSex += ( pmc[M]* ( lnGammaM( M , dAphidT ) - OsmCoeffSex  ) );
-    }
-
-    for( X=0; X<Na; X++ )
-    {
-        aniSex += ( pma[X]* ( lnGammaX( X , dAphidT ) - OsmCoeffSex ) );
-    }
-
-    if( Nn > 0 )
-    {
-        for( N=0; N<Nn; N++ )
-        {
-            neutSex += ( pmn[N]* ( lnGammaN( N ) - OsmCoeffSex ) );
-            // neutSex += ( mc[M]* ( lnGammaN( N ) - OsmCoeffSex ) );
-        }
-    }
-
-    // Excess entropy
-    Sex = -( Gex / Tk + R_CONST * Tk * ( catSex + aniSex + neutSex ) );
-
-    // Excess Enthalpy per kilogram of water
-    Hex = Gex + Tk * Sex;
-
-    // Calculation of bulk Excess Heat Capacity per kilogram of water
-    OsmCoeffCPex=0.0, catCPex=0.0, aniCPex=0.0, neutCPex=0.0;
-
-    // correct interaction parameters and Debye Hueckel term to T (and P) of system
+    const double in1 = interactionSum( g1, g2 );
     PTcalc( 2 );
-    fillPairTerms();   // the pair terms follow the tables of this pass
-    Ffac = F_Factor( d2AphidT2 );
+    const double in2 = interactionSum( g1, g2 );
+    PTcalc( 0 );   // the parameter values again
 
-    // activity and osmotic coefficients
-    OsmCoeffCPex = lnGammaH2O( d2AphidT2 );
+    const double dAphidP = 0.5*Aphi*( RhoW[3]/RhoW[0] - 3.*EpsW[3]/EpsW[0] );
+    const double h = in0 + el;                        // Gex/RT
+    const double hT = in1 + elA*dAphidT;
+    const double hTT = in2 + elA*d2AphidT2 + elAA*dAphidT*dAphidT;
 
-    for( M=0; M<Nc; M++ )
-    {
-        catCPex += ( pmc[M]* ( lnGammaM( M , d2AphidT2 ) - OsmCoeffCPex  ) );
-    }
-
-    for( X=0; X<Na; X++ )
-    {
-        aniCPex += ( pma[X]* ( lnGammaX( X , d2AphidT2 ) - OsmCoeffCPex ) );
-    }
-
-    if( Nn > 0 )
-    {
-        for( N=0; N<Nn; N++ )
-        {
-            neutCPex += ( pmn[N]* ( lnGammaN( N ) - OsmCoeffCPex ) );
-            // neutCPex += ( pmc[M]* ( lnGammaN( N ) - OsmCoeffCPex ) );
-        }
-    }
-
-    // Excess heat capacity
-        CPex = (-4.)*Sex -2.*Gex/Tk + R_CONST*Tk*Tk*(catCPex + aniCPex + neutCPex);
-
-    // Assignments
+    Gex = R_CONST*Tk*h;
+    Sex = -R_CONST*( h + Tk*hT );
+    Hex = Gex + Tk*Sex;
+    CPex = -R_CONST*Tk*( 2.*hT + Tk*hTT );
+    Vex = R_CONST*Tk*elA*dAphidP;                     // only Aphi depends on pressure
     Aex = Gex - Vex*Pbar;
     Uex = Hex - Vex*Pbar;
+
     Zex[0] = Gex;
     Zex[1] = Hex;
     Zex[2] = Sex;
@@ -2824,9 +2801,6 @@ long int TPitzer::ExcessProp( double *Zex )
     Zex[4] = Vex;
     Zex[5] = Aex;
     Zex[6] = Uex;
-
-    // Restore old values into Bet1 and other
-    PTcalc( 0 );
     return 0;
 }
 
