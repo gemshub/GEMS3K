@@ -34,6 +34,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # A count above its allowed value gives a warning only. To make it an error, remove the part after "--check".
+      - name: Code counts
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 tools/code_counts.py --check || echo "::warning title=Code counts::A count is above its allowed value, see the step Code counts"
+
       - name: Setup Conda
         uses: conda-incubator/setup-miniconda@v4
         with:

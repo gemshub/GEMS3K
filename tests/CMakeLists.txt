@@ -12,3 +12,11 @@ target_compile_definitions(
 )
 
 add_test(NAME pstall_default_reset COMMAND pstall_default_test)
+
+# The structure of the code does not get worse: tools/code_counts.txt holds the highest allowed counts
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME code_counts COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/code_counts.py --check)
+else()
+    message(STATUS "Python 3 not found: the test code_counts is not added")
+endif()

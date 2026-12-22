@@ -49,3 +49,16 @@ Options:
 >  <ID_key> "Kaolinite G  pHtitr      0    0       1       25      0   "
 > ```
 
+## code_counts.py
+
+*code_counts.py* counts what makes the library hard to maintain: thread-local variables, settings, long functions, `goto`, reads of environment variables, and methods that exist two times.
+It compares each count with the highest allowed value in `code_counts.txt`. It needs only Python 3 and no build.
+
+```sh
+python3 tools/code_counts.py              # show the counts
+python3 tools/code_counts.py --check      # exit code 1 if a count is too high
+python3 tools/code_counts.py --list goto  # show the places of one count
+python3 tools/code_counts.py --lower      # keep a gain: write the lower values
+```
+
+If a count must go up, change its value in `code_counts.txt` in the same pull request and give the reason in the line.

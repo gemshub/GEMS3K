@@ -597,7 +597,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// present the pa_IpmNoProgress wait is kept. 0 = always pa_IpmNoProgress.
     long int IpmNoProgressNoSS = 100;
     /// pa_OptimaTpdReseed: Optima solver (AOP/SOP, HOP/SHP and the no-water hand-off): a solid solution that holds almost nothing but would
-    /// lower G at another composition is put there with a small amount and solved warm once; the lower G is kept. 0 = off.
+    /// lower G at another composition is put there with a small amount and solved warm; the lower G is kept. Also for a copy inside its miscibility gap whose
+    /// other copy is present. Up to three attempts, the next one only if the last one failed. 0 = off.
     long int OptimaTpdReseed = 1;
     /// pa_OptimaExactActivity: Optima solver: the Hessian columns of solution species come from the activity model's exact
     /// derivatives (aqueous: Pitzer, SIT, Helgeson, Davies; solutions: ideal, Guggenheim, Redlich-Kister, regular, Van Laar, Berman). 1 = exact where the finite-difference step is small next to the amount, and the model's own
@@ -706,8 +707,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int OptimaSolutionSecant = 1;
     /// pa_IpmTraceSolidStop: GEMS3K IPM solver: the solve stops only when every present pure solid that still tends to grow has log10 SI below this value, whatever its amount (with the weight of pa_IpmTraceSolidWeight); 0 = amount-weighted test only.
     double IpmTraceSolidStop = 1e-5;
-    /// pa_OptimaFloorFit: Optima: when an element holds less than its species need at the floor amount, the floor goes down by
-    /// factors of 10 until every element fits, but not below this value (a floor already below it is kept); 0 = off.
+    /// pa_OptimaFloorFit: Optima: when an element holds less than its species need at the floor amount, the floor goes to 1e-14,
+    /// then down by factors of 10 until every element fits, but not below this value (a floor already below it is kept); 0 = off.
     double OptimaFloorFit = 1e-16;
     /// pa_OptimaHelperTol: an Optima call that serves the GEMS3K IPM solver (its finish, its rescue, the Optima leg of HOP/SHP)
     /// converges to at least this tolerance, also when pa_OptimaTol is looser; 0 = pa_OptimaTol for all Optima calls.
@@ -762,6 +763,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
 /// The largest species floor that pa_DHB can give in the Optima path. A loose mass-balance tolerance must not
 /// lift every species above the amount of a trace element.
 constexpr double kOptimaDcFloorFromDhbMax = 1e-10;
+/// pa_OptimaFloorFit: the first floor that the fit takes. A higher one can fit every element and still hold a large part of it,
+/// and then Optima can stall.
+constexpr double kOptimaFloorFitFirst = 1e-14;
 
 /// The lowest species amount in the Optima path, in internal units: pa_OptimaDcFloor if set,
 /// else pa_DHB, but at most kOptimaDcFloorFromDhbMax.
@@ -1606,7 +1610,7 @@ public:
     /// \return the minimum, or +1e300 if no phase qualified.
     /// In plain words: checks that each mixed phase in the answer is truly stable and not
     /// sitting where it would rather split in two.
-    double CertCurvMin( long int& worstPhase );
+    double CertCurvMin( long int& worstPhase, long int only = -1 );   // only >= 0: this phase only
 
     /// pa_StabTPD = 1: tangent-plane stability scan of every absent or trace non-aqueous mixed
     /// phase at the returned answer. Sorption, ion-exchange and polyelectrolyte phases are
@@ -1684,6 +1688,9 @@ public:
     /// changed slightly. Used only in USE_OPTIMA_SOLVER builds.
     bool optima_want_sensitivity = false;
 
+    /// >= 0: used in place of pa_PhaseHessianFloor (second attempt of OptimaTpdReseed). Used only in USE_OPTIMA_SOLVER builds.
+    double hessianFloorTrial_ = -1.;
+
     /// dn/db from the last solve when optima_want_sensitivity was set, row-major
     /// [ (L+R) x N ]. Empty if not requested, if the solve did not reach the sensitivity step,
     /// or if the answer came from a retry.
@@ -1759,6 +1766,7 @@ public:
     /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
     /// gated = false: the trial runs also when pa_OptimaTpdReseed is 0 (the pa_IpmColdAbsent check)
     double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated = true );
+    double HessianFloorNow() const { return hessianFloorTrial_ >= 0. ? hessianFloorTrial_ : base_param()->PhaseHessianFloor; }
     /// pa_OptimaDenseRetry: true if the answer is visibly not the minimum (a supersaturated absent phase, or a present
     /// non-ideal mixed phase with a composition of lower G); k is that phase
     bool AnswerNotAtMinimum( long int& k, double& drive, bool& present );

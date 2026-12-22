@@ -223,7 +223,8 @@ Only the Optima modes can fix the pH or the Eh. See the options guide.
    - The GEMS3K IPM solver failed in step 1. In SHP, the solver first runs again with a cold start. If there is
      still no result, Optima runs alone with a cold start, as in AOP.
 5. As after AOP and SOP, GEMS3K then tries the other copy of a solid solution (`pa_OptimaCopySwap`) and a new
-   composition for a solid solution that is almost gone (`pa_OptimaTpdReseed`). It keeps a result only if
+   composition for a solid solution that is almost gone, or that is inside its miscibility gap while its
+   copy is present (`pa_OptimaTpdReseed`). It keeps a result only if
    its Gibbs energy is lower.
 
 The iteration count of a hybrid call is the sum of the two parts. `GEM_IterationsHOP()` gives the two parts

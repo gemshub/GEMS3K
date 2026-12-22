@@ -1176,7 +1176,7 @@ bool TMultiBase::SolutionExactColumns( long int k, const std::vector<long int>& 
 
 void TMultiBase::PhaseHessianBegin()
 {
-    phfTwin = ( base_param()->PhaseHessianFloor > 0. ) ? PhaseHessianTwins()
+    phfTwin = ( HessianFloorNow() > 0. ) ? PhaseHessianTwins()
                                                       : std::vector<char>( (size_t)pm.FIs, 0 );
     phfFired.assign( (size_t)pm.FIs, 0 );
 }
@@ -2311,7 +2311,7 @@ bool TMultiBase::OptimaReducedPreSolve( long int maxPasses, double dcFloor, doub
     const bool kMoleFracHessian = ( pa_p->OptimaMoleFracHessian != 0 );
     const bool kFDHessian       = ( pa_p->OptimaFDHessian != 0 );
     const double kLogBarrierTau = pa_p->LogBarrierTau;
-    const double kPhaseHessianFloor = pa_p->PhaseHessianFloor;
+    const double kPhaseHessianFloor = HessianFloorNow();
     if( phfTwin.size() != (size_t)pm.FIs ) PhaseHessianBegin();
     const std::vector<char> phTwin = phfTwin;
     const bool hasAq = HasAqueousPhase();
@@ -3237,8 +3237,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         ScFact = SystemTotalMolesIC();
         ScaleSystemToInternal( ScFact );
     }
-    // pa_OptimaFloorFit: when an element has less material than its species need at the floor, the floor goes down by factors of 10
-    // until every element fits, but not below pa_OptimaFloorFit. Each lower floor makes Optima slower, so it stops at the first that fits.
+    // pa_OptimaFloorFit: when an element has less material than its species need at the floor, the floor goes to 1e-14, and from there
+    // down by factors of 10 until every element fits, but not below pa_OptimaFloorFit. Each lower floor makes Optima slower, so it
+    // stops at the first that fits.
     if( pa_p->OptimaFloorFit > 0. && dcFloor > pa_p->OptimaFloorFit )
     {
         // the element that most exceeds its bulk at this floor (need / bulk), -1 if every element fits
@@ -3266,7 +3267,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             long int iLast = iWorst;
             while( iWorst >= 0 && fl > pa_p->OptimaFloorFit )
             {
-                const double next = std::max( fl * 0.1, pa_p->OptimaFloorFit );
+                const double next = std::max( std::min( fl * 0.1, kOptimaFloorFitFirst ), pa_p->OptimaFloorFit );
                 double nextRatio = 1.;
                 const long int iNext = worstShort( next, nextRatio );
                 if( iNext >= 0 && !( nextRatio < ratio ) )
@@ -3839,7 +3840,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         const double kLogBarrierTau = pa_p->LogBarrierTau;
         // The objective, gradient and Hessian are the same for AOP/SOP and ROP; the modes
         // differ only in Optima::Options and in their retry chains.
-        const double kPhaseHessianFloor = pa_p->PhaseHessianFloor;
+        const double kPhaseHessianFloor = HessianFloorNow();
         if( phfTwin.size() != (size_t)pm.FIs ) PhaseHessianBegin();
         const std::vector<char> phTwin = phfTwin;
         // Captured by value like the constants above - pa_p is not in scope inside the lambda.
@@ -9290,7 +9291,8 @@ bool TMultiBase::AnswerNotAtMinimum( long int& k, double& drive, bool& present )
 // cannot grow; the phase stability test at the answer finds the composition where it would lower G. The phase is put there with
 // a tenth of the solids' amount and solved warm once (iteration cap 300); the answer with the lower G is kept, otherwise every
 // value is put back. A present phase is seeded there only after its content has moved to a nearly absent phase with the same
-// end-member formulas (it holds the other side of the gap).
+// end-member formulas (it holds the other side of the gap). If both copies are present, a copy that is inside the gap (negative
+// curvature) gives its content to the other copy and is seeded again.
 double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated )
 {
     if( ( gated && base_param()->OptimaTpdReseed <= 0 ) || pm.MK || pm.PZ || !optima_control_conditions.empty() )
@@ -9313,11 +9315,11 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
                                               && pm.sMod[k][SPHAS_TYP] != SM_IDEAL; };
     auto nearAbsent = [&]( long int k ) { return pm.XF[k] < 1e-9 * total; };
     // a nearly absent phase with the same end-member formulas as k, which can take over k's present content (-1 if none)
-    auto partner = [&]( long int k, std::vector<long int>& map ) -> long int
+    auto partner = [&]( long int k, std::vector<long int>& map, bool absent ) -> long int
     {
         for( long int b = 0; b < pm.FIs; b++ )
         {
-            if( b == k || !solidSS( b ) || !nearAbsent( b ) || pm.L1[b] != pm.L1[k] ) continue;
+            if( b == k || !solidSS( b ) || nearAbsent( b ) != absent || pm.L1[b] != pm.L1[k] ) continue;
             std::vector<long int> m( (size_t)pm.L1[k], -1 ); std::vector<char> usedR( (size_t)pm.L1[b], 0 ); bool ok = true;
             for( long int q = 0; q < pm.L1[k] && ok; q++ )
             {
@@ -9340,7 +9342,15 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     {
         if( !solidSS( k ) ) continue;
         std::vector<long int> map; long int to = -1;
-        if( !nearAbsent( k ) && ( to = partner( k, map ) ) < 0 ) continue;
+        if( !nearAbsent( k ) && ( to = partner( k, map, true ) ) < 0 )
+        {
+            // both copies are present: only a copy inside its own gap (negative curvature) gives its content to the other one
+            if( ( to = partner( k, map, false ) ) < 0 ) continue;
+            long int kc = -1;
+            const double curv = CertCurvMin( kc, k ) * pm.XF[k];   // in RT, independent of the amount
+            native_trace_decide( "tpdreseed-twin phase=%s curv=%.4e", trace_safe_name( char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) ).c_str(), curv );
+            if( !( curv < -1e-2 ) ) continue;
+        }
         std::vector<double> yb;
         const double tpd = NativeTpdPhase( k, start[(size_t)k], yb );
         if( !g_tpdTrialThrew && tpd < bestTpd ) { bestTpd = tpd; best = k; bestTo = to; bestY = yb; bestMap = map; }
@@ -9362,15 +9372,33 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     const double FXs = pm.FX, scf0 = prev_scfact, mbOld = MassBalanceRel( pm.X );
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
     const double amt = 0.1 * solids;
-    for( long int q = 0; q < pm.L1[best]; q++ )
+    // Third attempt: the members of the phase and of its copy that sit at the floor start at a small amount. The answer can hold a
+    // member at the floor that belongs in the phase, and a member at the floor cannot come back within a short warm solve.
+    std::vector<long int> copyMap; const long int copy = bestTo >= 0 ? bestTo : partner( best, copyMap, false );
+    auto lift = [&]()
     {
-        if( bestTo >= 0 )
+        for( long int k : { best, copy } )
         {
-            const long int jt = start[(size_t)bestTo] + bestMap[(size_t)q];
-            pm.Y[jt] += pm.Y[bestStart+q]; pm.X[jt] = pm.Y[jt];
+            if( k < 0 ) continue;
+            const long int b = start[(size_t)k], e = b + pm.L1[k];
+            double all = 0.;
+            for( long int j = b; j < e; j++ ) all += pm.Y[j];
+            for( long int j = b; j < e; j++ )
+                if( pm.Y[j] < 1e-9 * all && pm.DUL[j] >= 1e-4 * all ) pm.Y[j] = pm.X[j] = 1e-4 * all;
         }
-        pm.Y[bestStart+q] = pm.X[bestStart+q] = amt * bestY[(size_t)q];
-    }
+    };
+    auto seed = [&]()
+    {
+        for( long int q = 0; q < pm.L1[best]; q++ )
+        {
+            if( bestTo >= 0 )
+            {
+                const long int jt = start[(size_t)bestTo] + bestMap[(size_t)q];
+                pm.Y[jt] += pm.Y[bestStart+q]; pm.X[jt] = pm.Y[jt];
+            }
+            pm.Y[bestStart+q] = pm.X[bestStart+q] = amt * bestY[(size_t)q];
+        }
+    };
     long int fia = 0, ipm = 0; double dt = 0., Gnew = 0.; bool accept = false; std::string why;
     // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
     // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
@@ -9382,23 +9410,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
                     g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
                     g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
     } budget( 300 );
-    pm.pNP = 1;
-    try
-    {
-        dt = CalculateEquilibriumStateOptima( fia, ipm, false, /* runKinetics */ false );
-        Gnew = pm.FX;
-        if( pm.MK || pm.PZ ) why = "notclean";
-        else if( !( Gnew < Gans - 1e-8 * std::max( fabs( Gans ), 1. ) ) ) why = "notlower";
-        else if(
-                 [&]() { for( long int i = 0; i < pm.N; i++ )
-                             if( std::fabs( pm.B[i] - Bs[(size_t)i] ) > 1e-9 * std::max( std::fabs( Bs[(size_t)i] ), 1e-12 ) ) return true;
-                         return false; }() ) why = "bulkchanged";   // the trial changed the element totals (e.g. an O2 target added again)
-        else if( base_param()->OptimaKeepMassCheck > 0 && MassBalanceRel( pm.X ) > 1. && MassBalanceRel( pm.X ) > mbOld )
-            why = "massbalance";   // pa_OptimaKeepMassCheck: the lower G comes with a worse mass balance
-        else accept = true;
-    }
-    catch( TError& ) { why = "failed"; }
-    if( !accept )
+    auto restore = [&]()
     {
         for( long int j = 0; j < pm.L; j++ )
         {
@@ -9418,15 +9430,45 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
         TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
         CalculateConcentrations( pm.X, pm.XF, pm.XFA );
         put_phase_props( pm, phaseProps0 );   // the phase properties of the kept answer, as saved before the trial
+    };
+    // The next attempts, only after a failed one, are without the curvature floor (pa_PhaseHessianFloor): the floor can make the
+    // steps too short, and the start is already on the right side of the gap.
+    struct FloorScope { double& v; ~FloorScope() { v = -1.; } } floorScope{ hessianFloorTrial_ };
+    long int attempts = 0;
+    while( attempts == 0 || ( attempts < 3 && why == "failed" && g_optimaIterBudget > 0 ) )
+    {
+        if( attempts++ > 0 ) { restore(); hessianFloorTrial_ = 0.; why.clear(); }
+        seed();
+        if( attempts > 2 ) lift();
+        long int fiaT = 0, ipmT = 0;
+        pm.pNP = 1;
+        try
+        {
+            dt += CalculateEquilibriumStateOptima( fiaT, ipmT, false, /* runKinetics */ false );
+            Gnew = pm.FX;
+            if( pm.MK || pm.PZ ) why = "notclean";
+            else if( !( Gnew < Gans - 1e-8 * std::max( fabs( Gans ), 1. ) ) ) why = "notlower";
+            else if(
+                     [&]() { for( long int i = 0; i < pm.N; i++ )
+                                 if( std::fabs( pm.B[i] - Bs[(size_t)i] ) > 1e-9 * std::max( std::fabs( Bs[(size_t)i] ), 1e-12 ) ) return true;
+                             return false; }() ) why = "bulkchanged";   // the trial changed the element totals (e.g. an O2 target added again)
+            else if( base_param()->OptimaKeepMassCheck > 0 && MassBalanceRel( pm.X ) > 1. && MassBalanceRel( pm.X ) > mbOld )
+                why = "massbalance";   // pa_OptimaKeepMassCheck: the lower G comes with a worse mass balance
+            else accept = true;
+        }
+        catch( TError& ) { why = "failed"; }
+        fia += fiaT; ipm += ipmT;
     }
+    if( !accept )
+        restore();
     pm.pNP = savedPNP;
     pm.ITF = itf0 + fia; pm.ITG = itg0 + ipm;   // the reported count holds the first solve and the trial
-    native_trace_decide( "tpdreseed phase=%s moved_to=%s tpd=%.4e amount=%.4e ok=%d why=%s gans=%.10f gnew=%.10f fia=%ld ipm=%ld",
+    native_trace_decide( "tpdreseed phase=%s moved_to=%s tpd=%.4e amount=%.4e attempts=%ld ok=%d why=%s gans=%.10f gnew=%.10f fia=%ld ipm=%ld",
                          char_array_to_string( pm.SF[best] + MAXSYMB, MAXPHNAME ).c_str(),
-                         bestTo >= 0 ? char_array_to_string( pm.SF[bestTo] + MAXSYMB, MAXPHNAME ).c_str() : "-", bestTpd, amt, accept ? 1 : 0,
+                         bestTo >= 0 ? char_array_to_string( pm.SF[bestTo] + MAXSYMB, MAXPHNAME ).c_str() : "-", bestTpd, amt, (long)attempts, accept ? 1 : 0,
                          accept ? "-" : why.c_str(), Gans, Gnew, (long)fia, (long)ipm );
     if( accept )
-        ipm_logger->debug( "Optima: a nearly absent solid solution formed at another composition and lowered G by {:.3g} RT", Gans - Gnew );
+        ipm_logger->debug( "Optima: a solid solution moved to another composition and lowered G by {:.3g} RT", Gans - Gnew );
     NumIterFIA += fia; NumIterIPM += ipm;
     return dt;
 }

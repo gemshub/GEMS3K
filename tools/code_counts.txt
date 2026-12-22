@@ -1,0 +1,10 @@
+# Highest allowed values for tools/code_counts.py. The aim is that they go down.
+# A change that raises a value raises it here too, in the same pull request, and gives the reason after the value.
+
+thread_local            112   declarations of variables that keep a value between calls, outside the objects
+environment_reads        37   calls of getenv() in the library
+goto                     80
+settings                198   members of BASE_PARAM
+long_functions           46   functions with more than 200 lines
+optima_function_lines  5583   lines of TMultiBase::CalculateEquilibriumStateOptima(); the check allows 50 more
+duplicate_methods        53   methods of TActivity and TKinetics that TMultiBase also has

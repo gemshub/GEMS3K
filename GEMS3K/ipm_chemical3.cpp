@@ -930,7 +930,7 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
 
         case SM_BERMAN:  // Non-ideal (multi-site) model
         {
-                TBerman* myPT = new TBerman( &sd, pm.G0+jb );
+                TBerman* myPT = new TBerman( &sd, pm.G0+jb, pm.S0 ? pm.S0+jb : nullptr, pm.Cp0 ? pm.Cp0+jb : nullptr );
                 mySM = myPT;
                 break;
         }

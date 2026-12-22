@@ -39,6 +39,8 @@ struct AddSolutionData {
     double *ardenW=nullptr;
     double *arepsW=nullptr;
     double *arG0=nullptr;
+    double *arS0=nullptr;    ///< standard molar entropies, or nullptr
+    double *arCp0=nullptr;   ///< standard molar heat capacities, or nullptr
     double *arFWGT=nullptr;
     double *arX=nullptr;
 };

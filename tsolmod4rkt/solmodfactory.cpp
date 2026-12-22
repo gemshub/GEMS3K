@@ -398,6 +398,8 @@ void SolModFactory::InitalizeTSolMod()
         addsd.ardenW = pm.denW;
         addsd.arepsW = pm.epsW;
         addsd.arG0 = pm.G0+jb;
+        addsd.arS0 = pm.S0 ? pm.S0+jb : nullptr;
+        addsd.arCp0 = pm.Cp0 ? pm.Cp0+jb : nullptr;
         addsd.arFWGT = pm.FWGT+k;
         addsd.arX = pm.X+jb;
 
