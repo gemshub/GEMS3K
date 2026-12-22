@@ -3237,8 +3237,9 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
         ScFact = SystemTotalMolesIC();
         ScaleSystemToInternal( ScFact );
     }
-    // pa_OptimaFloorFit: when an element has less material than its species need at the floor, the floor goes down by factors of 10
-    // until every element fits, but not below pa_OptimaFloorFit. Each lower floor makes Optima slower, so it stops at the first that fits.
+    // pa_OptimaFloorFit: when an element has less material than its species need at the floor, the floor goes to 1e-14, and from there
+    // down by factors of 10 until every element fits, but not below pa_OptimaFloorFit. Each lower floor makes Optima slower, so it
+    // stops at the first that fits.
     if( pa_p->OptimaFloorFit > 0. && dcFloor > pa_p->OptimaFloorFit )
     {
         // the element that most exceeds its bulk at this floor (need / bulk), -1 if every element fits
@@ -3266,7 +3267,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             long int iLast = iWorst;
             while( iWorst >= 0 && fl > pa_p->OptimaFloorFit )
             {
-                const double next = std::max( fl * 0.1, pa_p->OptimaFloorFit );
+                const double next = std::max( std::min( fl * 0.1, kOptimaFloorFitFirst ), pa_p->OptimaFloorFit );
                 double nextRatio = 1.;
                 const long int iNext = worstShort( next, nextRatio );
                 if( iNext >= 0 && !( nextRatio < ratio ) )

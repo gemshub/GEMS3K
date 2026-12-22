@@ -706,8 +706,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int OptimaSolutionSecant = 1;
     /// pa_IpmTraceSolidStop: GEMS3K IPM solver: the solve stops only when every present pure solid that still tends to grow has log10 SI below this value, whatever its amount (with the weight of pa_IpmTraceSolidWeight); 0 = amount-weighted test only.
     double IpmTraceSolidStop = 1e-5;
-    /// pa_OptimaFloorFit: Optima: when an element holds less than its species need at the floor amount, the floor goes down by
-    /// factors of 10 until every element fits, but not below this value (a floor already below it is kept); 0 = off.
+    /// pa_OptimaFloorFit: Optima: when an element holds less than its species need at the floor amount, the floor goes to 1e-14,
+    /// then down by factors of 10 until every element fits, but not below this value (a floor already below it is kept); 0 = off.
     double OptimaFloorFit = 1e-16;
     /// pa_OptimaHelperTol: an Optima call that serves the GEMS3K IPM solver (its finish, its rescue, the Optima leg of HOP/SHP)
     /// converges to at least this tolerance, also when pa_OptimaTol is looser; 0 = pa_OptimaTol for all Optima calls.
@@ -762,6 +762,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
 /// The largest species floor that pa_DHB can give in the Optima path. A loose mass-balance tolerance must not
 /// lift every species above the amount of a trace element.
 constexpr double kOptimaDcFloorFromDhbMax = 1e-10;
+/// pa_OptimaFloorFit: the first floor that the fit takes. A higher one can fit every element and still hold a large part of it,
+/// and then Optima can stall.
+constexpr double kOptimaFloorFitFirst = 1e-14;
 
 /// The lowest species amount in the Optima path, in internal units: pa_OptimaDcFloor if set,
 /// else pa_DHB, but at most kOptimaDcFloorFromDhbMax.
