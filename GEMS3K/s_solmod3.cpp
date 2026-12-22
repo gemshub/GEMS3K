@@ -1708,8 +1708,8 @@ long int TGuggenheim::IdealProp( double *Zid )
 //=============================================================================================
 
 // Generic constructor for the TBerman class
-TBerman::TBerman( SolutionData *sd, double *G0 ):
-                TSolMod( sd )
+TBerman::TBerman( SolutionData *sd, double *G0, const double *S0, const double *Cp0 ):
+                TSolMod( sd ), S0f( S0 ), Cp0f( Cp0 )
 {
     alloc_internal();
     G0f = G0;
@@ -2036,36 +2036,61 @@ long int TBerman::MixMod()
 }
 
 
-// calculates bulk phase excess properties - to be done yet!
+/// Bulk excess properties per mole of phase: the sum of x*RT*lnGamma over the end members, without the ideal part.
+/// It has the interactions on the sites and, if they are used, the reciprocal terms.
 long int TBerman::ExcessProp( double *Zex )
 {
+    long int j, ip, q;
+    double g = 0., s = 0., v = 0., cp = 0.;
 
-    // check and add calculation of excess properties here
-    long int ip, i1, i2;
-    double g, v, s, u;
+    if( NSub < 1 || NMoi < 2 || NPar < 1 || NComp < 2 || MaxOrd < 4 || NPcoef < 3 || !x || !lnGamma )
+        return 1;
+    retrieve_sitefr();
 
-    if ( NPcoef < 3 || NPar < 1 || NComp < 2 || MaxOrd < 2 || !x || !lnGamma )
-            return 1;
-
-    // calculate bulk phase excess properties
-    g = 0.0; s = 0.0; v = 0.0; u = 0.0;
-
-    for (ip=0; ip<NPar; ip++)
+    // Interactions on the sites: W = Wu - Ws*T + Wv*P
+    for( ip=0; ip<NPar; ip++ )
     {
-            i1 = aIPx[MaxOrd*ip];
-            i2 = aIPx[MaxOrd*ip+1];
-            g += x[i1]*x[i2]*Wpt[ip];
-            v += x[i1]*x[i2]*Wv[ip];
-            u += x[i1]*x[i2]*Wu[ip];
-            s -= x[i1]*x[i2]*Ws[ip];
+        const long int* ipx = aIPx + MaxOrd*ip;   // site, then the moieties d, e, f (f < 0: symmetric parameter)
+        const long int order = ipx[3] < 0 ? 2 : 3;
+        const long int st = ipx[0];
+        double yy = 1.;
+        for( q=1; q<=order; q++ )
+            yy *= y[st][ipx[q]];
+        if( yy <= 0. )
+            continue;
+        // the weight is 1 if each end member has one moiety on the site
+        double weight = 1. - (double)order;
+        for( q=1; q<=order; q++ )
+        {
+            double sq = 0.;
+            for( j=0; j<NComp; j++ )
+                sq += x[j]*pow( mn[j][st][ipx[q]]/mns[st], 2. );
+            weight += sq/y[st][ipx[q]];
+        }
+        g += weight*yy*Wpt[ip];
+        s += weight*yy*Ws[ip];
+        v += weight*yy*Wv[ip];
     }
+
+    // Reciprocal part: the end members in the proportions of the site fractions, less the end members as they are
+    if( MixCode == MR_B_RCPT_ && NSub <= 6 )
+        for( j=0; j<NComp; j++ )
+        {
+            const double w = PYproduct( j ) - x[j];
+            g += w*oGf[j]*R_CONST*Tk;
+            if( S0f )
+                s += w*S0f[j];
+            if( Cp0f )
+                cp += w*Cp0f[j];
+            if( aVol )
+                v += w*aVol[j]/10.;   // cm3/mol to J/bar/mol
+        }
 
     Gex = g;
     Sex = s;
-    CPex = 0.0;
+    CPex = cp;
     Vex = v;
-    Uex = u;
-    Hex = Uex + Vex*Pbar;
+    Hex = Gex + Tk*Sex;
     Aex = Gex - Vex*Pbar;
     Uex = Hex - Vex*Pbar;
 

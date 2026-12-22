@@ -1376,6 +1376,7 @@ class TBerman: public TSolMod
                 std::vector<double> dysigCall;   ///< dGref_dysigma() per mjClass entry in this ReciprocalPart() call
                 std::vector<char> dysigDone;     ///< marks the dysigCall entries already computed in this call
                 double *G0f;   ///< standard molar Gibbs energies of end members (constant)
+                const double *S0f, *Cp0f;   ///< standard molar entropies and heat capacities of end members, or nullptr
             double *DGrc; ///< molar effects of reciprocal reactions [NrecR]
             double *pyp;  ///< Products of site fractions for end members (CEF mod.) [NComp]
 //            double *pyn;  // Products of site fractions for sites not in the end member [NComp]
@@ -1406,7 +1407,8 @@ class TBerman: public TSolMod
         long int MoleFractionDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out );
 
                 /// Constructor
-                TBerman( SolutionData *sd, double *G0 );
+                /// S0 and Cp0 (J/K/mol) of the end members are used only for the entropy and heat capacity of the reciprocal part
+                TBerman( SolutionData *sd, double *G0, const double *S0 = nullptr, const double *Cp0 = nullptr );
 
                 /// Destructor
                 ~TBerman();
@@ -1671,7 +1673,7 @@ private:
     double Is;  ///< Ionic Strength square root
     double Ffac; ///< F-Factor
     double Zfac; ///< Z-Term
-    /// Cation-anion terms that depend only on the pair and the ionic strength, filled by fillPairTerms() [Nc*Na]
+    /// Cation-anion terms that depend only on the pair and the ionic strength, filled by fillPairTermsT() [Nc*Na]
     std::vector<double> pairB_;   ///< B term (Beta0 + Beta1*g + Beta2*g)
     std::vector<double> pairC_;   ///< C term (Cphi / 2 sqrt|zc*za|)
     double pairSumC_ = 0.;        ///< sum over all pairs of mc*ma*C
@@ -1804,7 +1806,6 @@ private:
 	double IonicStr( double& I );
 	void getAlp( long int c, long int a, double& alp, double& alp1 );
 	double get_g( double x_alp );
-	void fillPairTerms();
 	double get_gp( double x_alp );
 	double G_ex_par5( long int ii );
     double G_ex_par6( long int ii );
@@ -1815,11 +1816,7 @@ private:
 	double CP_ex_par5( long int ii );
     double CP_ex_par6( long int ii );
 	double CP_ex_par8( long int ii );
-	double F_Factor( double DH_term );
-	double lnGammaN( long int N );
-	double lnGammaM( long int M, double DH_term );
-	double lnGammaX( long int X, double DH_term );
-	double lnGammaH2O( double DH_term );
+	double interactionSum( const std::vector<double>& g1, const std::vector<double>& g2 ) const;
 
     /// Calc vector of interaction parameters corrected to T,P of interest
 	void PTcalc( int Gex_or_Sex );
