@@ -4438,9 +4438,10 @@ long int TCORKcalc::FugacityH2O( long int j )
     struct Attraction { double a, da, d2a; };
     auto attraction = [&]( bool liquid ) {
         double k1 = -0.22291, k2 = -3.8022e-4, k3 = 1.7791e-7;    // above 673 K
-        double sign = Tk > 695. ? 1. : -1.;                       // s = T-673 or 673-T
+        double sign = 1.;                                         // s = T-673 above 673 K (Holland and Powell 1991, eq. 6)
         if( Tk < 673. )
         {
+            sign = -1.;                                           // s = 673-T
             k1 = liquid ? -0.88517 : 5.8487;
             k2 = liquid ? 4.53e-3 : -2.1370e-2;
             k3 = liquid ? -1.3183e-5 : 6.8133e-5;
@@ -4661,6 +4662,7 @@ long int TCORKcalc::VolumeFugacity( long int phState, double pp, double p0, doub
 /// finds roots of cubic equation
 long int TCORKcalc::Cardano(double cb, double cc, double cd, double &v1, double &v2, double &v3)
 {
+    const double PI = 3.14159265358979323846;
     double co, cp, cq, cr, cp2, cq3;
 
     cp = (2.*pow(cb,3.)-9.*cb*cc+27.*cd)/54.;
@@ -4689,10 +4691,10 @@ long int TCORKcalc::Cardano(double cb, double cc, double cd, double &v1, double 
     {
         co = atan(sqrt(1.-cp2/(cq3))/(cp/sqrt(cq3)));
         if (co<0.)
-            co = co + 3.1415927;
+            co = co + PI;
         v1 = (-2.)*sqrt(cq)*cos(co/3.) - cb/3.;
-        v2 = (-2.)*sqrt(cq)*cos((co+2.*3.1415927)/3.) - cb/3.;
-        v3 = (-2.)*sqrt(cq)*cos((co-2.*3.1415927)/3.) - cb/3.;
+        v2 = (-2.)*sqrt(cq)*cos((co+2.*PI)/3.) - cb/3.;
+        v3 = (-2.)*sqrt(cq)*cos((co-2.*PI)/3.) - cb/3.;
     }
 
     return 0;
