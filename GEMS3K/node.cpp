@@ -265,6 +265,7 @@ template<class F> static OnScopeExit<F> onScopeExit( F f ) { return OnScopeExit<
 thread_local bool g_optimaCgSeedArmed = false;
 thread_local bool g_optimaTargetWarned = false;   // the unusual-target warning is shown once per GEM_run()
 thread_local long int g_optimaIterBudget = -1;     // Optima iterations left for this call; -1 = no limit
+thread_local long int g_optimaQuickSpare = 0;      // in the quick first try: iterations that the call has left beyond the limit of that try
 thread_local long int g_optimaQuickDropped = 0;    // quick-try allowance given up unused (pa_OptimaLevelFinish 2); not charged to the call
 thread_local bool g_optimaFixAccept = false;     // Optima takes the full step, clipped to the bounds
 // pa_OptimaHydDissolve: the hydrate step ran in this call
@@ -375,7 +376,8 @@ std::string TNode::EhTargetError() const
         else if( c.name == "Eh" ) Eh = c.target;
     }
     const double TK = CNode->TK, Pbar = CNode->P / bar_to_Pa;
-    if( !std::isfinite( pH ) || !std::isfinite( Eh ) || CSD->ccPH[0] != PH_AQUEL || !( TK > 0. ) || !( Pbar > 1e-5 ) )
+    if( !std::isfinite( pH ) || !std::isfinite( Eh ) || CSD->ccPH[0] != PH_AQUEL || !( TK > 0. ) || !( Pbar > 1e-5 )
+        || ( pmm->YOF && pmm->YOF[0] != 0. ) )
         return "";
     const long int N = CSD->nIC, iH = IC_name_to_xCH( "H" ), iO = IC_name_to_xCH( "O" ), jH = DC_name_to_xCH( "H+" ), jW = pmm->LO;
     if( iH < 0 || iO < 0 || jH < 0 || jW < 0 || jW >= CSD->nDCinPH[0] )
@@ -385,6 +387,7 @@ std::string TNode::EhTargetError() const
         for( long int k = 0, j0 = 0; k < CSD->nPS; j0 += CSD->nDCinPH[k], k++ )
         {
             if( CSD->ccPH[k] != PH_GASMIX && CSD->ccPH[k] != PH_FLUID ) continue;
+            if( pmm->YOF && pmm->YOF[k] != 0. ) continue;   // an energy added to the phase moves the limit
             if( pmm->sMod[k][SPHAS_TYP] != SM_IDEAL && Pbar > 10. ) continue;
             for( long int j = j0; j < j0 + CSD->nDCinPH[k]; j++ )
             {
@@ -1796,12 +1799,15 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
         g_optimaIterBudget = budget0 < 0 ? fastCap : std::min( fastCap, budget0 );
         g_optimaQuickDropped = 0;
         const long int budgetSet = g_optimaIterBudget;
+        g_optimaQuickSpare = budget0 < 0 ? 1000000 : budget0 - budgetSet;
+        auto noSpare = onScopeExit( []() { g_optimaQuickSpare = 0; } );   // also on a throw
         const long int allowance0 = g_optimaCapAllowance;   // the repair allowance is not for this attempt
         g_optimaCapAllowance = 0;
         g_optimaFixAccept = true;
         g_errorsHandledByCaller++;   // a failed quick try is followed by the full solve
         const long int fast = GEM_run_single( uPrimalSol );
         g_errorsHandledByCaller--;
+        g_optimaQuickSpare = 0;
         g_optimaFixAccept = false;
         g_optimaCapAllowance = allowance0;
         *bp = saved;

@@ -4144,6 +4144,7 @@ void TMultiBase::TraceGrowthCheck()
             nZeroed++;
             if( -s > worstZeroed ) { worstZeroed = -s; jZeroed = j; }
         }
+    zeroedAsksMore_ = nZeroed > 0;   // from here: such a species is in the answer
     if( nFound == 0 && nZeroed == 0 ) return;
     trace_growth_stuck = true;
     if( nZeroed > 0 )

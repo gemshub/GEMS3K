@@ -82,6 +82,7 @@ extern thread_local bool g_ipmNoProgFired;   // pa_IpmNoProgress (ipm_main.cpp)
 extern thread_local bool g_optimaCgSeedArmed;   // defined in node.cpp (needed without USE_OPTIMA_SOLVER)
 extern thread_local bool g_optimaTargetWarned;  // defined in node.cpp
 extern thread_local long int g_optimaIterBudget;  // defined in node.cpp; -1 = no limit
+extern thread_local long int g_optimaQuickSpare;  // defined in node.cpp; iterations of the call beyond the limit of the quick first try
 extern thread_local long int g_optimaQuickDropped; // defined in node.cpp
 thread_local bool g_optimaInTrial = false;   // inside an optional post-solve trial (copy swap, reseed)
 thread_local bool g_optimaCappedLeg = false;   // pa_HopLegCap: the Optima leg of HOP/SHP runs under its step cap
@@ -9021,9 +9022,9 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         pm.MK = savedMK; pm.PZ = savedPZ;
         pm.FitVar[0] = fitVar0[0];   // the solid mass of the native answer, also when only a trace solid asked for the finish
         put_phase_props( pm, phaseProps0 );   // the phase properties of the kept answer, as saved before the trial
-        // Asked for by the activity check: put back the whole native state, so a later warm call starts as it
-        // would have without the finish. Asked for by a growing trace solid only: keep the earlier behaviour.
-        if( activity_mismatch )
+        // Asked for by the activity check or by a removed dissolved species: put back the whole native state, so a later warm
+        // call starts as it would have without the finish. Asked for by a growing trace solid only: keep the earlier behaviour.
+        if( activity_mismatch || zeroedAsksMore_ )
         {
             copyMULTIData( *nativeState, false );
             std::copy( fitVar0.begin(), fitVar0.end(), pm.FitVar );
@@ -9429,14 +9430,14 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
     struct Budget {
         long int outer, allowance, granted; bool trialWas;
-        // own: the whole limit also inside a smaller budget (the quick first try of a cold call leaves only a few iterations)
-        Budget( long int n, bool own ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ),
-            granted( outer >= 0 && !( own && outer > 0 ) ? std::min( n, outer ) : n ), trialWas( g_optimaInTrial )
+        // spare: the quick first try of a cold call leaves only a few iterations, but the call itself can have more
+        Budget( long int n, long int spare ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ),
+            granted( outer >= 0 ? std::min( n, outer + spare ) : n ), trialWas( g_optimaInTrial )
         { g_optimaIterBudget = granted; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
         ~Budget() { const long int used = std::max( 0L, granted - g_optimaIterBudget );
                     g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
                     g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
-    } budget( 300, fluid );
+    } budget( 300, fluid ? g_optimaQuickSpare : 0 );
     auto restore = [&]()
     {
         for( long int j = 0; j < pm.L; j++ )

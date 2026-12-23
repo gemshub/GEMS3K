@@ -2378,7 +2378,8 @@ public:
     /// Some models keep copies of their parameters, so the next calculation builds the models again, once.
     void MarkModelParamsChanged() { modelParamsChanged_ = true; }
 private:
-    bool zeroedAsksMore_ = false;     // the phase cleanup met a zeroed dissolved species that asks for more than all of its phase
+    bool zeroedAsksMore_ = false;     // the phase cleanup met a zeroed dissolved species that asks for more than all of its phase;
+                                      // after TraceGrowthCheck(): the answer has such a species
 public:
 };
 

@@ -25,7 +25,7 @@ threads=3
 git status
 USING_THERMOFUN_MODE=$1
 # The sources are built in a new temporary folder. Only this user can open it, and it stays until the script ends
-BUILD_ROOT=$(mktemp -d) || exit 1
+BUILD_ROOT=$(mktemp -d /tmp/gems-build.XXXXXXXXXX) || exit 1
 trap 'cd / && rm -rf "$BUILD_ROOT"' EXIT
 BRANCH_TFUN=master
 
