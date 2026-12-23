@@ -271,6 +271,7 @@ if (status == OK_GEM_AOP)
   The check needs H2 or O2 gas without an upper limit, in an ideal gas phase or at up to 10 bar. It is not possible
   for an Eh target alone. It does not run with a kinetic time step or with `pa_FixedAmountCheck` = 0.
   It does not use a gas phase to which the project adds an energy, and does not run if the aqueous phase has one.
+  Eh values up to about 0.09 V (at 25 C) above the upper limit are not refused, because a brine can reach them.
 - A target can be impossible to reach. An example is an Eh in a system with no redox couple. Check the
   status. Do not trust the Eh in such a system.
 - A target can use all the water (for example, an extreme pH). GEMS3K then reports the result as not fully
