@@ -267,4 +267,23 @@ Settings, in the section "failure" of *gems3k-config.json*:
 
 In source code: `GemsSettings::set_failure_report( on, report_max, dump_max, report_bad )`.
 In xGEMS: `xgems.set_failure_report(on, report_max, dump_max, report_bad)`.
+
+### Warning about an unstable solution phase
+
+An Optima mode (AOP, SOP, HOP, SHP) can find that a solution phase is not stable at its composition. Then a part of the
+phase with another composition lowers the energy, and the result may not be the true equilibrium. Usually the phase
+splits into two phases, but the project contains only one. Add a second copy of the phase to the project, or check its
+interaction parameters. GEMS3K shows this warning once per process.
+
+To switch it off, use the section "warnings" of *gems3k-config.json*:
+
+```json
+{
+    "warnings": {
+        "phase-split": false
+    }
+}
+```
+
+In source code: `GemsSettings::phase_split_warning = false`.
 A negative value keeps the current value.
