@@ -466,7 +466,7 @@ long int TPRSVcalc::AB( double Tcrit, double Pcrit, double omg, double k1, doubl
 				- (k0 + k1*(1.+sqrt(Tred))*(0.7-Tred))/(2*sqrt(Tred)*Tcrit);
 	da = 2.*ac*(sqa*dsqa);
 	d2sqa = ( - (k1*(0.7-Tred))/(4.*pow(Tred,1.5)*pow(Tcrit,2.)) - k1/(sqrt(Tred)*pow(Tcrit,2.)) ) * (1.-sqrt(Tred))
-				+ ( - k1*(0.7-Tred)/(2.*sqrt(Tred)*Tcrit) - k1*(1.+sqrt(Tred))/Tcrit ) / (sqrt(Tred)*Tcrit)
+				+ ( - k1*(0.7-Tred)/(2.*sqrt(Tred)*Tcrit) + k1*(1.+sqrt(Tred))/Tcrit ) / (sqrt(Tred)*Tcrit)
 				+ ( k0 + k1*(1.+sqrt(Tred))*(0.7-Tred) ) / (4.*pow(Tred,1.5)*pow(Tcrit,2.));
 	d2a = 2.*ac*(dsqa*dsqa + sqa*d2sqa);
 
@@ -478,7 +478,7 @@ long int TPRSVcalc::AB( double Tcrit, double Pcrit, double omg, double k1, doubl
 /// calculates fugacities and residual functions of pure fluid species
 long int TPRSVcalc::FugacityPure( long int i )
 {
-	double Tcrit, Pcrit, Tred, aprsv, bprsv, alph, da, d2a, k, A, B, a2, a1, a0,
+	double aprsv, bprsv, da, d2a, A, B, a2, a1, a0,
 			z1, z2, z3, vol1, vol2, vol3, lnf1, lnf2, lnf3, z, vol, lnf;
     double /*gig, hig, sig, cpig,*/ fugpure, grs, hrs, srs, cprs,
 			cv, dPdT, dPdV, dVdT;
@@ -490,9 +490,6 @@ long int TPRSVcalc::FugacityPure( long int i )
     //cpig = 0.;
 
 	// retrieve a and b terms of cubic EoS
-	Tcrit = Eosparm[i][0];
-	Pcrit = Eosparm[i][1];
-	Tred = Tk/Tcrit;
 	aprsv = Pureparm[i][0];
 	bprsv = Pureparm[i][1];
 	da = Pureparm[i][2];
@@ -544,12 +541,11 @@ long int TPRSVcalc::FugacityPure( long int i )
 	}
 
 	// calculate thermodynamic properties
-	alph = aprsv/((0.457235)*pow(R_CONST,2.)*pow(Tcrit,2.) / Pcrit);
-	k = (sqrt(alph)-1.)/(1.-sqrt(Tred));
 	grs = R_CONST*Tk*(z-1.-log(z-B)-A/(B*sqrt(8.))
 				*log((z+(1+sqrt(2.))*B)/(z+(1-sqrt(2.))*B)));
-	hrs = R_CONST*Tk*(z-1.-log((z+(1+sqrt(2.))*B)/(z+(1-sqrt(2.))*B))
-				*A/(B*sqrt(8.))*(1+k*sqrt(Tred)/sqrt(alph)));
+	// with da/dT of the model: below Tc its k changes with T
+	hrs = R_CONST*Tk*(z-1.) + (Tk*da-aprsv)/(bprsv*sqrt(8.))
+				*log((z+(1+sqrt(2.))*B)/(z+(1-sqrt(2.))*B));
 	srs = (hrs-grs)/Tk;
 
 	// heat capacity part
@@ -949,8 +945,7 @@ void TCGFcalc::alloc_internal()
     paar1 = 0;
     FugCoefs =  0;
     EoSparam =  0;
-    EoSparam1 = 0;
-    Cf = new double [NComp][8];
+    Cf = new double [NComp][4];
 }
 
 
@@ -963,7 +958,6 @@ void TCGFcalc::free_internal()
         paar1 = 0;
     if( FugCoefs ) delete[]FugCoefs;
     if( EoSparam ) delete[]EoSparam;
-    if( EoSparam1 ) delete[]EoSparam1;
     delete[]Cf;
 }
 
@@ -973,9 +967,7 @@ void TCGFcalc::free_internal()
 long int TCGFcalc::PureSpecies()
 {
 	double Fugacity = 0.1, Volume = 0.0;
-	double X[1] = {1.};
-	double Eos4parPT[4] = { 0.0, 0.0, 0.0, 0.0 },
-            Eos4parPT1[4] = { 0.0, 0.0, 0.0, 0.0 } ;
+	double Eos4parPT[4] = { 0.0, 0.0, 0.0, 0.0 };
 	double roro;  // added, 21.06.2008 (TW)
 	long int j, retCode = 0;
 
@@ -993,10 +985,6 @@ long int TCGFcalc::PureSpecies()
             Cf[j][1] = aDCc[j*NP_DC+1];
             Cf[j][2] = aDCc[j*NP_DC+2];
             Cf[j][3] = aDCc[j*NP_DC+3];
-            Cf[j][4] = 0.;
-            Cf[j][5] = 0.;
-            Cf[j][6] = 0.;
-            Cf[j][7] = 0.;
             continue;
         }
 
@@ -1012,18 +1000,6 @@ long int TCGFcalc::PureSpecies()
         Cf[j][2] = Eos4parPT[2];
         Cf[j][3] = Eos4parPT[3];
 
-        CGFugacityPT( aDCc+j*NP_DC, Eos4parPT1, Fugacity, Volume, Pbar, Tk+Tk*GetDELTA(), roro );
-
-        // passing corrected EoS coeffs for T+T*DELTA
-        Cf[j][4] = Eos4parPT1[0];
-        if( Cf[j][4] < 1. || Cf[j][4] > 10. )
-                Cf[j][4] = 1.;                            // foolproof temporary
-        Cf[j][5] = Eos4parPT1[1];
-        Cf[j][6] = Eos4parPT1[2];
-        Cf[j][7] = Eos4parPT1[3];
-
-        // Calculation of departure functions
-        CGResidualFunct( X, Eos4parPT, Eos4parPT1, 1, roro, Tk );  // changed, 21.06.2008 (TW)
     }  // j
 
 	if ( retCode )
@@ -1042,12 +1018,11 @@ long int TCGFcalc::PTparam()
 
 	if( FugCoefs ) delete[]FugCoefs;
 	if( EoSparam ) delete[]EoSparam;
-	if( EoSparam1 ) delete[]EoSparam1;
 
     FugCoefs = new double[ NComp ];
     EoSparam = new double[ NComp*4 ];
-    EoSparam1 = new double[ NComp*4 ];
 
+    densityAt.clear();   // new parameters
     PureSpecies();
 
     // Copying T,P corrected coefficients
@@ -1055,8 +1030,6 @@ long int TCGFcalc::PTparam()
     {
     	for( i=0; i<4; i++)
                 EoSparam[j*4+i] = Cf[j][i];
-    	for( i=0; i<4; i++)
-                EoSparam1[j*4+i] = Cf[j][i+4];
     }
     return 0;
 }
@@ -1081,6 +1054,8 @@ long int TCGFcalc::MixMod()
 		// through set_phVOL_from_molar(): phWGT[0] is pm.FWGT[k], the phase TOTAL weight, so
 		// weight/density is already the extensive total the phVOL slot expects.
 		phVOL[0] = phWGT[0] / roro;
+		densityAt.assign( aX, aX+NComp );   // ExcessProp() at the same state takes this density
+		densityT = Tk; densityP = Pbar; density = roro;
 
 	}
 	else  // Setting Fugcoefs to 0 outside TP interval
@@ -1108,14 +1083,17 @@ long int TCGFcalc::ExcessProp( double *Zex )
 
 	if( Tk >= 273.15 && Tk < 1e4 && Pbar >= 1e-6 && Pbar < 1e5 )
 	{
-		CGActivCoefPT( aX, EoSparam, FugCoefs, NComp, Pbar, Tk, roro );  // changed, 21.06.2008 (TW)
+		if( densityT == Tk && densityP == Pbar && (long int)densityAt.size() == NComp && std::equal( densityAt.begin(), densityAt.end(), aX ) )
+			roro = density;
+		else
+			CGActivCoefPT( aX, EoSparam, FugCoefs, NComp, Pbar, Tk, roro );  // changed, 21.06.2008 (TW)
 		if (roro <= 0. )
 		{
             Error( "E71IPM IPMgamma: ", std::string("CG fluid: bad calculation of density ro= ")+std::to_string(roro));
 		}
 
 		// calculate residual functions
-		CGResidualFunct( aX, EoSparam, EoSparam1, NComp, roro, Tk );
+		CGResidualFunct( aX, aDCc, NP_DC, NComp, roro, Pbar, Tk );
 
 	}
 
@@ -1182,6 +1160,17 @@ long int TCGFcalc::IdealProp( double *Zid )
 
 
 /// high-level method to retrieve pure fluid properties
+/// The four parameters of a species at the temperature T
+void TCGFcalc::CGparamT( const double *coef, double T, double *par )
+{
+    par[0] = coef[0] + coef[4]*exp(T*coef[5]);
+    par[1] = coef[1] + coef[6]*exp(T*coef[7]);
+    par[2] = coef[2] + coef[8]/(T+coef[9]);
+    par[3] = coef[3] + coef[10]/(T+coef[11]);
+}
+
+
+
 long int TCGFcalc::CGFugacityPT( double *EoSparam2, double *EoSparPT, double &Fugacity,
         double &Volume, double P, double T, double &roro )
 {
@@ -1191,10 +1180,7 @@ long int TCGFcalc::CGFugacityPT( double *EoSparam2, double *EoSparPT, double &Fu
 	double FugPure[1];
 
 	// modification to simplify CG database structure, 20.03.2007 (TW)
-    EoSparPT[0] = EoSparam2[0] + EoSparam2[4]*exp(T*EoSparam2[5]);
-    EoSparPT[1] = EoSparam2[1] + EoSparam2[6]*exp(T*EoSparam2[7]);
-    EoSparPT[2] = EoSparam2[2] + EoSparam2[8]/(T+EoSparam2[9]);
-    EoSparPT[3] = EoSparam2[3] + EoSparam2[10]/(T+EoSparam2[11]);
+    CGparamT( EoSparam2, T, EoSparPT );
 
 	// returns density
 	CGActivCoefPT( X, EoSparPT, FugPure, 1, P, T, roro );  // changed, 21.06.2008 (TW)
@@ -1304,46 +1290,48 @@ long int TCGFcalc::CGActivCoefPT( double *X,double *param, double *act,
 
 
 
-/// calculate residual functions through numerical derivative
-long int TCGFcalc::CGResidualFunct( double *X, double *param, double *param1, unsigned long int NN,
-		double ro, double T )
+/// Residual functions of the fluid at T and P, from the residual Helmholtz energy F(T,ro) and its numerical derivatives.
+/// coef: the constants of the NN species, nPerSpecies for each. ro: density at T and P, mol/cm3
+long int TCGFcalc::CGResidualFunct( double *X, const double *coef, long int nPerSpecies, unsigned long int NN,
+		double ro, double P, double T )
 {
-	double F0, Z, F1, vmix;
-	double delta = DELTA;
-	double *xtmp = new double [NN];
+	const double h = 2e-3;   // relative step in T and ro; with a smaller one, the noise of F spoils Cp
+	double F[3][3];          // F[T step][ro step]; the middle one is the state itself
+	std::vector<double> param( NN*4 ), xtmp( NN );
 
-	if(!paar)
-		paar = new  EOSPARAM(X, param, NN);
-	else
-		paar->init( X, param, NN );
+	for( int it=0; it<3; it++ )
+	{
+		const double Ti = T*(1.+(it-1)*h);
+		for( unsigned long int j=0; j<NN; j++ )
+		{
+			CGparamT( coef+j*nPerSpecies, Ti, &param[j*4] );
+			if( param[j*4] < 1. || param[j*4] > 10. )
+				param[j*4] = 1.;   // as in PureSpecies()
+		}
+		if( !paar1 )
+			paar1 = new EOSPARAM( X, param.data(), NN );
+		else
+			paar1->init( X, param.data(), NN );
+		norm( paar1->XX0, paar1->NCmp() );
+		copy( paar1->XX0, xtmp.data(), paar1->NCmp() );
+		paar1->ParamMix( xtmp.data() );
+		for( int ir=0; ir<3; ir++ )
+			F[it][ir] = FTOTALMIX( Ti, ro*(1.+(ir-1)*h), paar1 );
+	}
+	const double F0 = F[1][1];
+	const double tFt = (F[2][1]-F[0][1])/(2.*h);                             // T dF/dT
+	const double ttFtt = (F[2][1]-2.*F0+F[0][1])/(h*h);                      // T2 d2F/dT2
+	const double rFr = (F[1][2]-F[1][0])/(2.*h);                             // ro dF/dro
+	const double rrFrr = (F[1][2]-2.*F0+F[1][0])/(h*h);                      // ro2 d2F/dro2
+	const double trFtr = (F[2][2]-F[2][0]-F[0][2]+F[0][0])/(4.*h*h);         // T ro d2F/dTdro
+	const double Z = P/10./(R*T*ro);
 
-	if(!paar1)
-		paar1 = new  EOSPARAM(X, param1, NN);
-	else
-		paar1->init( X, param1, NN );
-
-	norm(paar->XX0,paar->NCmp());
-	norm(paar1->XX0,paar1->NCmp());
-	copy(paar->XX0,xtmp,paar->NCmp());
-	paar->ParamMix(xtmp);
-	paar1->ParamMix(xtmp);
-	Z = ZTOTALMIX(T,ro,paar);
-
-	F0 = FTOTALMIX(T,ro,paar);
-	// recalculate param1 for T+T*delta
-	F1 = FTOTALMIX(T+T*delta,ro,paar1);
-	// F1 = FTOTALMIX(T+T*delta,ro,paar);
-
-	Srs = - ( (F1-F0)/(delta*Tk)*Tk + F0 ) * R_CONST;	// corrected, 20.06.2008 (TW)
-	Hrs = (F0*Tk*R_CONST + Tk*Srs) + Z*R_CONST*Tk;
-	Grs = Hrs - Tk*Srs;
-	CPrs = 0.;
-	vmix = Z*R_CONST*Tk/Pbar;
-	Vrs = vmix;
-
-    delete[]xtmp;
-    return 0;
-
+	Grs = ( F0 + Z - 1. - log(Z) )*R_CONST*T;
+	Srs = ( log(Z) - F0 - tFt )*R_CONST;
+	Hrs = Grs + T*Srs;
+	CPrs = ( - 2.*tFt - ttFtt - 1. + pow(1.+rFr+trFtr,2.)/(1.+2.*rFr+rrFrr) )*R_CONST;
+	Vrs = Z*R_CONST*T/P;
+	return 0;
 }
 
 
@@ -2266,8 +2254,7 @@ long int TCGFcalc::CGcalcFugPure( double Tmin, float *Cemp, double *FugProps )
 	double X[1] = {1.};
 	double roro = 1.;  // added 21.06.2008 (TW)
 	double Coeff[12];  // MAXEOSPARAM = 20;
-	double Eos4parPT[4] = { 0.0, 0.0, 0.0, 0.0 },
-		Eos4parPT1[4] = { 0.0, 0.0, 0.0, 0.0 } ;
+	double Eos4parPT[4] = { 0.0, 0.0, 0.0, 0.0 };
 
 	T = Tk;
 	P = Pbar;
@@ -2282,10 +2269,10 @@ long int TCGFcalc::CGcalcFugPure( double Tmin, float *Cemp, double *FugProps )
 		FugProps[0] = Fugacity/Pbar;
 		FugProps[1] = 8.31451 * Tk * log( Fugacity / P );
 		FugProps[4] = Volume;
-		retCode = CGFugacityPT( Coeff, Eos4parPT1, Fugacity, Volume, P, T+T*DELTA, roro );
-		CGResidualFunct( X, Eos4parPT, Eos4parPT1, 1, roro, T );
+		CGResidualFunct( X, Coeff, 12, 1, roro, P, T );
 		FugProps[2] = Hrs;
 		FugProps[3] = Srs;
+		FugProps[5] = CPrs;
 		return retCode;
 	}
 
@@ -4087,7 +4074,7 @@ void TCORKcalc::alloc_internal()
     Eosparm = new double [NComp][2];
     Fugpure = new double [NComp][6];
     Fugci = new double [NComp][4];
-    Rho = new double [NComp][11];
+    Rho = new double [NComp][4];
     A = new double *[NComp];
     W = new double *[NComp];
     B = new double *[NComp];
@@ -4383,168 +4370,112 @@ long int TCORKcalc::FugacityPT( long int j, double *EoSparam )
 
 
 
+/// Residual H and Cp (J/mol, J/K/mol) of the MRK part at p (kbar) and its volume v (kJ/kbar), and the derivatives of v
+TCORKcalc::MRKpart TCORKcalc::ResidualMRK( double a, double da, double d2a, double b, double p, double v )
+{
+    MRKpart m;
+    const double sT = sqrt(Tk), q = v*(v+b);
+    const double as = a/sT, das = da/sT - 0.5*a/(Tk*sT), d2as = d2a/sT - da/(Tk*sT) + 0.75*a/(Tk*Tk*sT);   // a/sqrt(T), derivatives
+    const double pT = RR/(v-b) - das/q, pTT = -d2as/q, pv = -RR*Tk/pow(v-b,2.) + as*(2.*v+b)/(q*q);
+    const double pTv = -RR/pow(v-b,2.) + das*(2.*v+b)/(q*q);
+    const double pvv = 2.*RR*Tk/pow(v-b,3.) + as*( 2./(q*q) - 2.*pow(2.*v+b,2.)/(q*q*q) );
+    m.vT = -pT/pv;
+    m.vP = 1./pv;
+    m.vTT = -( pTT + 2.*pTv*m.vT + pvv*m.vT*m.vT )/pv;
+    const double lnv = log( v/(v+b) );
+    m.h = ( p*v - RR*Tk - ( Tk*das - as )/b*lnv )*1000.;
+    m.cp = ( - Tk*d2as/b*lnv + Tk*pT*m.vT - RR )*1000.;
+    return m;
+}
+
+
+
+/// Stores the density (mol/cm3) and its derivatives (per K, K2 and MPa) from the volume (kJ/kbar) and its derivatives
+void TCORKcalc::DensityOf( long int j, double v, double vT, double vTT, double vP )
+{
+    Rho[j][0] = 0.1/v;
+    Rho[j][1] = -0.1*vT/(v*v);
+    Rho[j][2] = 0.1*( 2.*vT*vT/v - vTT )/(v*v);
+    Rho[j][3] = -0.001*vP/(v*v);
+}
+
+
+
+/// Volume derivatives and residual functions with the virial term above p0 (kbar): V = c*x^(1/2) + d*x + e*x^(1/4), x = P-p0,
+/// c = c0 + c1*T, d = d0 + d1*T. m: the MRK part at P. h and cp: residual H and Cp of the MRK part or parts
+void TCORKcalc::StoreFluid( long int j, double fc, double vc, const MRKpart& m, double h, double cp,
+        double p0, double c, double d, double e, double c1, double d1 )
+{
+    double vT = m.vT, vP = m.vP;
+    if( Pkb > p0 )
+    {
+        const double px = Pkb-p0, sx = sqrt(px);
+        const double gvir = 1000.*( (2./3.)*c*px*sx + d/2.*px*px + (4./5.)*e*px*sqrt(sx) );
+        const double svir = -1000.*( (2./3.)*c1*px*sx + d1/2.*px*px );
+        h += gvir + Tk*svir;
+        vT += c1*sx + d1*px;
+        vP += 0.5*c/sx + d + 0.25*e/(sx*sqrt(sx));
+    }
+    const double g = R_CONST*Tk*log(fc);
+    Fugpure[j][0] = fc;  // fugacity coefficient
+    Fugpure[j][1] = g;
+    Fugpure[j][2] = h;
+    Fugpure[j][3] = (h-g)/Tk;
+    Fugpure[j][4] = vc;
+    Fugpure[j][5] = cp;
+    DensityOf( j, vc, vT, m.vTT, vP );
+}
+
+
+
 /// calculates fugacity and state functions of H2O
 long int TCORKcalc::FugacityH2O( long int j )
 {
-    long int phState;   // 1: vapor, 2: liquid
-    double a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a, da, d2a, b, c0, c1, c,
-            d0, d1, d, e0, e, /*dc, dd,*/ p0, Psat, vc, fc, v, g1, g2, g3, rho, z;
-    double grs, hrs, srs, cprs, cvrs, dpr, dprr, dpt, dptt, dprt,
-            drt, drtt, drp, drpp, drtp, dpv, dvt;
+    const double a0 = 1113.4, b = 1.465, c = -8.909e-2, d = 1.9853e-3, e = 8.0331e-2, p0 = 2.;
+    double vc, fc, vm;
 
-    a0 = 1113.4;
-    a1 = -0.88517;
-    a2 = 4.53e-3;
-    a3 = -1.3183e-5;
-    a4 = -0.22291;
-    a5 = -3.8022e-4;
-    a6 = 1.7791e-7;
-    a7 = 5.8487;
-    a8 = -2.1370e-2;
-    a9 = 6.8133e-5;
-    b = 1.465;
-    c0 = -8.909e-2;
-    c1 = 0.;
-    d0 = 1.9853e-3;
-    d1 = 0.;
-    e0 = 8.0331e-2;
-    c = c0 + c1*Tk;
-    d = d0 + d1*Tk;
-    e = e0;
-    //dc = c1;
-    //dd = d1;
-    p0 = 2.;
+    // a(T) = a0 + k1*s + k2*s2 + k3*s3 with its derivatives; the coefficients depend on the phase below 673 K
+    struct Attraction { double a, da, d2a; };
+    auto attraction = [&]( bool liquid ) {
+        double k1 = -0.22291, k2 = -3.8022e-4, k3 = 1.7791e-7;    // above 673 K
+        double sign = Tk > 695. ? 1. : -1.;                       // s = T-673 or 673-T
+        if( Tk < 673. )
+        {
+            k1 = liquid ? -0.88517 : 5.8487;
+            k2 = liquid ? 4.53e-3 : -2.1370e-2;
+            k3 = liquid ? -1.3183e-5 : 6.8133e-5;
+        }
+        const double s = sign*(Tk-673.);
+        return Attraction{ a0 + k1*s + k2*pow(s,2.) + k3*pow(s,3.), sign*( k1 + 2.*k2*s + 3.*k3*pow(s,2.) ), 2.*k2 + 6.*k3*s };
+    };
 
-    // molar volume and fugacity coefficient
-    if (Tk > 695.)   // supercritical fluid phase
+    // saturation pressure, kbar
+    const double Psat = (-13.627e-3) + (7.29395e-7)*pow(Tk,2.) - (2.34622e-9)*pow(Tk,3.) + (4.83607e-15)*pow(Tk,5.);
+    const Attraction vap = attraction( false );
+    if( Tk > 695. || Pkb < Psat )   // one phase: supercritical fluid or vapor
     {
-        phState = 1;
-        a = a0 + a4*(Tk-673.) + a5*pow((Tk-673.),2.) + a6*pow((Tk-673.),3.);
-        da = -a4 - 2.*a5*(673.-Tk) - 3.*a6*pow((673.-Tk),2.);
-        d2a = 2.*a5 + 6.*a6*(673.-Tk);
-        VolumeFugacity(phState, Pkb, p0, a, b, c, d, e, vc, fc);
+        VolumeFugacity( 1, Pkb, p0, vap.a, b, c, d, e, vc, fc, &vm );
+        const MRKpart m = ResidualMRK( vap.a, vap.da, vap.d2a, b, Pkb, vm );
+        StoreFluid( j, fc, vc, m, m.h, m.cp, p0, c, d, e, 0., 0. );
+        return 0;
     }
 
-    else   // subcritical region
-    {
-        Psat = (-13.627e-3) + (7.29395e-7)*pow(Tk,2.) - (2.34622e-9)*pow(Tk,3.) + (4.83607e-15)*pow(Tk,5.);
-        if (Pkb < Psat)
-        {
-            phState = 1;   // vapor
-            if (Tk < 673.)
-            {
-                a = a0 + a7*(673.-Tk) + a8*pow((673.-Tk),2.) + a9*pow((673.-Tk),3.);
-                da = -a7 - 2.*a8*(673.-Tk) - 3.*a9*pow((673.-Tk),2.);
-                d2a = 2.*a8 + 6.*a9*(673.-Tk);
-            }
-            else
-            {
-                a = a0 + a4*(673.-Tk) + a5*pow((673.-Tk),2.) + a6*pow((673.-Tk),3.);
-                da = -a4 - 2.*a5*(673.-Tk) - 3.*a6*pow((673.-Tk),2.);
-                d2a = 2.*a5 + 6.*a6*(673.-Tk);
-            }
-            VolumeFugacity(phState, Pkb, p0, a, b, c, d, e, vc, fc);
-        }
-
-        else
-        {
-            phState = 1;   // gaseous phase at Psat
-            if (Tk < 673.)
-            {
-                a = a0 + a7*(673.-Tk) + a8*pow((673.-Tk),2.) + a9*pow((673.-Tk),3.);
-                da = -a7 - 2.*a8*(673.-Tk) - 3.*a9*pow((673.-Tk),2.);
-                d2a = 2.*a8 + 6.*a9*(673.-Tk);
-            }
-            else
-            {
-                a = a0 + a4*(673.-Tk) + a5*pow((673.-Tk),2.) + a6*pow((673.-Tk),3.);
-                da = -a4 - 2.*a5*(673.-Tk) - 3.*a6*pow((673.-Tk),2.);
-                d2a = 2.*a5 + 6.*a6*(673.-Tk);
-            }
-            VolumeFugacity(phState, Psat, p0, a, b, c, d, e, v, g1);
-
-            phState = 2; // liquid phase at Psat
-            if (Tk < 673.)
-            {
-                a = a0 + a1*(673.-Tk) + a2*pow((673.-Tk),2.) + a3*pow((673.-Tk),3.);
-                da = -a1 - 2.*a2*(673.-Tk) - 3.*a3*pow((673.-Tk),2.);
-                d2a = 2.*a2 + 6.*a3*(673.-Tk);
-            }
-            else
-            {
-                a = a0 + a4*(673.-Tk) + a5*pow((673.-Tk),2.) + a6*pow((673.-Tk),3.);
-                da = -a4 - 2.*a5*(673.-Tk) - 3.*a6*pow((673.-Tk),2.);
-                d2a = 2.*a5 + 6.*a6*(673.-Tk);
-            }
-            VolumeFugacity(phState, Psat, p0, a, b, c, d, e, v, g2);
-
-            phState = 2; // fluid phase at Pkb
-            if (Tk < 673.)
-            {
-                a = a0 + a1*(673.-Tk) + a2*pow((673.-Tk),2.) + a3*pow((673.-Tk),3.);
-                da = -a1 - 2.*a2*(673.-Tk) - 3.*a3*pow((673.-Tk),2.);
-                d2a = 2.*a2 + 6.*a3*(673.-Tk);
-            }
-            else
-            {
-                a = a0 + a4*(673.-Tk) + a5*pow((673.-Tk),2.) + a6*pow((673.-Tk),3.);
-                da = -a4 - 2.*a5*(673.-Tk) - 3.*a6*pow((673.-Tk),2.);
-                d2a = 2.*a5 + 6.*a6*(673.-Tk);
-            }
-            VolumeFugacity(phState, Pkb, p0, a, b, c, d, e, vc, g3);  // corrected from (phState, Pkb, psat ...)
-            fc = g1/g2*g3;  // this formula needs checking
-        }
-    }
-
-    // pressure and density derivatives (MRK part)
-    rho = (1./vc);
-    dpr = (RR*Tk)/(pow((1./rho-b),2.)*pow(rho,2.)) - a/((1./rho+b)*pow(Tk,0.5))
-            - a/(rho*pow((1./rho+b),2.)*pow(Tk,0.5));
-    dprr = (2.*RR*Tk)/(pow((1./rho-b),3.)*pow(rho,4.)) - (2.*RR*Tk)/(pow((1./rho-b),2.)*pow(rho,3.))
-            - (2.*a)/(pow(rho,3.)*pow((1./rho+b),3.)*pow(Tk,0.5));
-    dpt = RR/(1./rho-b) - (da*rho)/((1./rho+b)*pow(Tk,0.5)) + (0.5*a*rho)/((1./rho+b)*pow(Tk,1.5));
-    dptt = - (d2a*rho)/((1./rho+b)*pow(Tk,0.5)) + (da*rho)/((1./rho+b)*pow(Tk,1.5))
-            - (0.75*a*rho)/((1./rho+b)*pow(Tk,2.5));
-    dprt = RR/(pow((1./rho-b),2.)*pow(rho,2.)) - da/((1./rho+b)*pow(Tk,0.5))
-            - da/(rho*pow((1./rho+b),2.)*pow(Tk,0.5)) + (0.5*a)/((1./rho+b)*pow(Tk,1.5))
-            + (0.5*a)/(rho*pow((1./rho+b),2.)*pow(Tk,1.5));
-    drp = (1./dpr);
-    drpp = (-1.)*dprr*pow(dpr,-3.);
-    drt = (-1.)*(1./dpr)*dpt;
-    drtt = (dpt - dptt + dpt*(dprt-dpr)*pow(dpr,-1.))*pow(dpr,-1.)
-            + (dprt - dpt*dprr*pow(dpr,-1.))*pow(dpr,-2.)*dpt;
-    drtp = - pow(dpr,-1.) - (dprt-dpr)*pow(dpr,-2.) + dprr*dpt*pow(dpr,-3.);
-
-    // thermodynamic properties (MRK part)
-    z = (Pkb*vc)/(RR*Tk);
-    grs = R_CONST*Tk*log(fc);
-    hrs = ( (z-1.) - 1./(b*RR*Tk)*(pow(Tk,0.5)*da-(3./2.)*a/pow(Tk,0.5))*log(vc/(vc+b)) )*R_CONST*Tk;
-    srs = (hrs-grs)/Tk;
-    cvrs = ( -1./(b*RR)*(-da/pow(Tk,0.5)+pow(Tk,0.5)*d2a+(3.*a)/(4.*pow(Tk,1.5))))*log(vc/(vc+b) )*R_CONST;
-    dpv = (- RR*Tk/pow((vc-b),2.) + a/(pow(vc,2.)*(vc+b)*pow(Tk,0.5))
-            + a/(vc*pow((vc+b),2.)*pow(Tk,0.5)))*(1000.);
-    dvt = (-1.)*(1./dpv)*(dpt*1000.);
-    cprs = cvrs + Tk*(dpt*1000.)*dvt - R_CONST;
-
-    // copy results
-    Fugpure[j][0] = fc;  // fugacity coefficient
-    Fugpure[j][1] = grs;
-    Fugpure[j][2] = hrs;
-    Fugpure[j][3] = srs;
-    Fugpure[j][4] = vc;
-    Fugpure[j][5] = cprs;
-    Rho[j][0] = rho*(0.1);       // mol cm-3
-    Rho[j][1] = drt*(0.1);       // mol cm-3 K-1
-    Rho[j][2] = drtt*(0.1);      // mol cm-3 K-2
-    Rho[j][3] = drp*(0.001);     // mol cm-3 MPa-1
-    Rho[j][4] = drpp*(0.00001);  // mol cm-3 MPa-2
-    Rho[j][5] = drtp*(0.001);    // mol cm-3 K-1 MPa-1
-    Rho[j][6] = dpr*(1000.);     // MPa cm3 mol-1
-    Rho[j][7] = dprr*(10000.);   // MPa cm6 mol-2
-    Rho[j][8] = dpt*(100.);      // MPa K-1
-    Rho[j][9] = dptt*(100.);     // MPa K-2
-    Rho[j][10] = dprt*(1000.);   // MPa cm3 mol-1 K-1
-
+    // liquid: G = G(vapor, Psat) - G(liquid, Psat) + G(liquid, P)
+    const Attraction liq = attraction( true );
+    double v, g1, g2, g3, v1, v2;
+    VolumeFugacity( 1, Psat, p0, vap.a, b, c, d, e, v, g1, &v1 );
+    VolumeFugacity( 2, Psat, p0, liq.a, b, c, d, e, v, g2, &v2 );
+    VolumeFugacity( 2, Pkb, p0, liq.a, b, c, d, e, vc, g3, &vm );
+    fc = g1/g2*g3;
+    const MRKpart m1 = ResidualMRK( vap.a, vap.da, vap.d2a, b, Psat, v1 );
+    const MRKpart m2 = ResidualMRK( liq.a, liq.da, liq.d2a, b, Psat, v2 );
+    const MRKpart m3 = ResidualMRK( liq.a, liq.da, liq.d2a, b, Pkb, vm );
+    // Psat changes with T
+    const double dPs = 2.*7.29395e-7*Tk - 3.*2.34622e-9*pow(Tk,2.) + 5.*4.83607e-15*pow(Tk,4.);
+    const double d2Ps = 2.*7.29395e-7 - 6.*2.34622e-9*Tk + 20.*4.83607e-15*pow(Tk,3.);
+    const double h = m1.h - m2.h + m3.h - 1000.*Tk*(v1-v2)*dPs;
+    const double cp = m1.cp - m2.cp + m3.cp - 1000.*Tk*( 2.*dPs*(m1.vT-m2.vT) + dPs*dPs*(m1.vP-m2.vP) + (v1-v2)*d2Ps );
+    StoreFluid( j, fc, vc, m3, h, cp, p0, c, d, e, 0., 0. );
     return 0;
 }
 
@@ -4553,81 +4484,15 @@ long int TCORKcalc::FugacityH2O( long int j )
 /// calculates fugacity and state functions of CO2
 long int TCORKcalc::FugacityCO2( long int j )
 {
-    long int phState;
-    double a0, a1, a2, a, b, c0, c1, c, d0, d1, d, e0, e, da, d2a, p0, vc, fc, rho, z;
-    double grs, hrs, srs, cprs, cvrs, dpr, dprr, dpt, dptt, dprt,
-            drt, drtt, drp, drpp, drtp, dpv, dvt;
+    const double a1 = 0.21078, a2 = -6.3976e-4, b = 3.057, c1 = 2.45317e-5, d1 = -1.59046e-6, e = 0., p0 = 5.;
+    const double a = 659.8 + a1*Tk + a2*pow(Tk,2.);
+    const double c = -1.78198e-1 + c1*Tk;
+    const double d = 5.40776e-3 + d1*Tk;
+    double vc, fc, vm;
 
-    a0 = 659.8;
-    a1 = 0.21078;
-    a2 = -6.3976e-4;
-    b = 3.057;
-    c0 = -1.78198e-1;
-    c1 = 2.45317e-5;
-    d0 = 5.40776e-3;
-    d1 = -1.59046e-6;
-    e0 = 0.;
-    a = a0 + a1*Tk + a2*pow(Tk,2.);
-    da = a1 + 2.*a2*Tk;
-    d2a = 2.*a2;
-    c = c0 + c1*Tk;
-    d = d0 + d1*Tk;
-    e = e0;
-    p0 = 5.;
-
-    // molar volume and fugacity coefficient
-    phState = 1;
-    VolumeFugacity(phState, Pkb, p0, a, b, c, d, e, vc, fc);
-
-    // pressure and density derivatives (MRK part)
-    rho = (1./vc);
-    dpr = (RR*Tk)/(pow((1./rho-b),2.)*pow(rho,2.)) - a/((1./rho+b)*pow(Tk,0.5))
-            - a/(rho*pow((1./rho+b),2.)*pow(Tk,0.5));
-    dprr = (2.*RR*Tk)/(pow((1./rho-b),3.)*pow(rho,4.)) - (2.*RR*Tk)/(pow((1./rho-b),2.)*pow(rho,3.))
-            - (2.*a)/(pow(rho,3.)*pow((1./rho+b),3.)*pow(Tk,0.5));
-    dpt = RR/(1./rho-b) - (da*rho)/((1./rho+b)*pow(Tk,0.5)) + (0.5*a*rho)/((1./rho+b)*pow(Tk,1.5));
-    dptt = - (d2a*rho)/((1./rho+b)*pow(Tk,0.5)) + (da*rho)/((1./rho+b)*pow(Tk,1.5))
-            - (0.75*a*rho)/((1./rho+b)*pow(Tk,2.5));
-    dprt = RR/(pow((1./rho-b),2.)*pow(rho,2.)) - da/((1./rho+b)*pow(Tk,0.5))
-            - da/(rho*pow((1./rho+b),2.)*pow(Tk,0.5)) + (0.5*a)/((1./rho+b)*pow(Tk,1.5))
-            + (0.5*a)/(rho*pow((1./rho+b),2.)*pow(Tk,1.5));
-    drp = (1./dpr);
-    drpp = (-1.)*dprr*pow(dpr,-3.);
-    drt = (-1.)*(1./dpr)*dpt;
-    drtt = (dpt - dptt + dpt*(dprt-dpr)*pow(dpr,-1.))*pow(dpr,-1.)
-            + (dprt - dpt*dprr*pow(dpr,-1.))*pow(dpr,-2.)*dpt;
-    drtp = - pow(dpr,-1.) - (dprt-dpr)*pow(dpr,-2.) + dprr*dpt*pow(dpr,-3.);
-
-    // thermodynamic properties (MRK part)
-    z = (Pkb*vc)/(RR*Tk);
-    grs = R_CONST*Tk*log(fc);
-    hrs = ( (z-1.) - 1./(b*RR*Tk)*(pow(Tk,0.5)*da-(3./2.)*a/pow(Tk,0.5))*log(vc/(vc+b)) )*R_CONST*Tk;
-    srs = (hrs-grs)/Tk;
-    cvrs = ( -1./(b*RR)*(-da/pow(Tk,0.5)+pow(Tk,0.5)*d2a+(3.*a)/(4.*pow(Tk,1.5))))*log(vc/(vc+b) )*R_CONST;
-    dpv = (- RR*Tk/pow((vc-b),2.) + a/(pow(vc,2.)*(vc+b)*pow(Tk,0.5))
-            + a/(vc*pow((vc+b),2.)*pow(Tk,0.5)))*(1000.);
-    dvt = (-1.)*(1./dpv)*(dpt*1000.);
-    cprs = cvrs + Tk*(dpt*1000.)*dvt - R_CONST;
-
-    // copy results
-    Fugpure[j][0] = fc;     // fugacity coefficient
-    Fugpure[j][1] = grs;
-    Fugpure[j][2] = hrs;
-    Fugpure[j][3] = srs;
-    Fugpure[j][4] = vc;
-    Fugpure[j][5] = cprs;
-    Rho[j][0] = rho*(0.1);       // mol cm-3
-    Rho[j][1] = drt*(0.1);       // mol cm-3 K-1
-    Rho[j][2] = drtt*(0.1);      // mol cm-3 K-2
-    Rho[j][3] = drp*(0.001);     // mol cm-3 MPa-1
-    Rho[j][4] = drpp*(0.00001);  // mol cm-3 MPa-2
-    Rho[j][5] = drtp*(0.001);    // mol cm-3 K-1 MPa-1
-    Rho[j][6] = dpr*(1000.);     // MPa cm3 mol-1
-    Rho[j][7] = dprr*(10000.);   // MPa cm6 mol-2
-    Rho[j][8] = dpt*(100.);      // MPa K-1
-    Rho[j][9] = dptt*(100.);     // MPa K-2
-    Rho[j][10] = dprt*(1000.);   // MPa cm3 mol-1 K-1
-
+    VolumeFugacity( 1, Pkb, p0, a, b, c, d, e, vc, fc, &vm );
+    const MRKpart m = ResidualMRK( a, a1 + 2.*a2*Tk, 2.*a2, b, Pkb, vm );
+    StoreFluid( j, fc, vc, m, m.h, m.cp, p0, c, d, e, c1, d1 );
     return 0;
 }
 
@@ -4725,13 +4590,6 @@ long int TCORKcalc::FugacityCorresponding( long int j )
     Rho[j][1] = drt*(0.1);   // mol cm-3 K-1
     Rho[j][2] = drtt*(0.1);  // mol cm-3 K-2
     Rho[j][3] = drp;         // mol cm-3 MPa-1
-    Rho[j][4] = drpp*(10.);  // mol cm-3 MPa-2
-    Rho[j][5] = drtp;        // mol cm-3 K-1 MPa-1
-    Rho[j][6] = 1.0;         // MPa cm3 mol-1
-    Rho[j][7] = 1.0;         // MPa cm6 mol-2
-    Rho[j][8] = 1.0;         // MPa K-1
-    Rho[j][9] = 1.0;         // MPa K-2
-    Rho[j][10] = 1.0;        // MPa cm3 mol-1 K-1
 
     return 0;
 }
@@ -4740,7 +4598,7 @@ long int TCORKcalc::FugacityCorresponding( long int j )
 
 /// calculate volume and fugacity coefficient
 long int TCORKcalc::VolumeFugacity( long int phState, double pp, double p0, double a, double b, double c,
-        double d, double e, double &vol, double &fc )
+        double d, double e, double &vol, double &fc, double *vmrkOut )
 {
     double cb, cc, cd, v1, v2, v3, vmrk, vvir, lng, lnvir;
 
@@ -4791,6 +4649,8 @@ long int TCORKcalc::VolumeFugacity( long int phState, double pp, double p0, doub
     }
 
     vol = vmrk + vvir;
+    if( vmrkOut )
+        *vmrkOut = vmrk;
     lng = lng + lnvir;
     fc = exp(lng);
     return 0;

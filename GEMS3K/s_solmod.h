@@ -613,8 +613,9 @@ class TCGFcalc: public TSolMod
                 EOSPARAM *paar1;
                 double *FugCoefs;
                 double *EoSparam;
-                double *EoSparam1;
-                double (*Cf)[8];   ///< corrected EoS coefficients
+                std::vector<double> densityAt;   ///< composition of the last density calculation of the mixture, with its T, P and result
+                double densityT = 0., densityP = 0., density = 0.;
+                double (*Cf)[4];   ///< corrected EoS coefficients
 
                 // internal functions
                 void alloc_internal();
@@ -715,8 +716,10 @@ class TCGFcalc: public TSolMod
 				double &Volume, double P, double T, double &roro );
 
         /// Calculates departure functions
-		long int CGResidualFunct( double *X, double *param, double *param1, unsigned long int NN,
-				double ro, double T );
+		long int CGResidualFunct( double *X, const double *coef, long int nPerSpecies, unsigned long int NN,
+				double ro, double P, double T );
+		/// The four parameters of a species at the temperature T
+		static void CGparamT( const double *coef, double T, double *par );
 
 		double GetDELTA( void )
 		{
@@ -971,7 +974,7 @@ class TCORKcalc: public TSolMod
                 double (*Eosparm)[2];   ///< EoS parameters
                 double (*Fugpure)[6];   ///< Fugacity parameters of pure gas species
                 double (*Fugci)[4];     ///< Fugacity parameters of species in the mixture
-                double (*Rho)[11];      ///< density parameters
+                double (*Rho)[4];       ///< density (mol/cm3) and its derivatives: T, T2, P (MPa)
                 char *EosCode;    ///< identifier of EoS routine
                 double *phi;
                 double *dphi;
@@ -992,7 +995,13 @@ class TCORKcalc: public TSolMod
                 long int FugacityCO2( long int j );
                 long int FugacityCorresponding( long int j );
                 long int VolumeFugacity( long int phState, double pp, double p0, double a, double b, double c,
-                        double d, double e, double &vol, double &fc );
+                        double d, double e, double &vol, double &fc, double *vmrkOut = nullptr );
+                /// Residual H and Cp of the MRK part, and the derivatives of its volume
+                struct MRKpart { double h, cp, vT, vTT, vP; };
+                MRKpart ResidualMRK( double a, double da, double d2a, double b, double p, double v );
+                void DensityOf( long int j, double v, double vT, double vTT, double vP );
+                void StoreFluid( long int j, double fc, double vc, const MRKpart& m, double h, double cp,
+                        double p0, double c, double d, double e, double c1, double d1 );
                 long int Cardano( double cb, double cc, double cd, double &v1, double &v2, double &v3 );
                 long int FugacityMix();
                 long int ResidualFunct();
