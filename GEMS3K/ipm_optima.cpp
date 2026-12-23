@@ -9292,7 +9292,8 @@ bool TMultiBase::AnswerNotAtMinimum( long int& k, double& drive, bool& present )
 // a tenth of the solids' amount and solved warm once (iteration cap 300); the answer with the lower G is kept, otherwise every
 // value is put back. A present phase is seeded there only after its content has moved to a nearly absent phase with the same
 // end-member formulas (it holds the other side of the gap). If both copies are present, a copy that is inside the gap (negative
-// curvature) gives its content to the other copy and is seeded again.
+// curvature) gives its content to the other copy and is seeded again. An absent gas or fluid phase that should form is seeded with
+// a hundredth of the total amount.
 double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated )
 {
     if( ( gated && base_param()->OptimaTpdReseed <= 0 ) || pm.MK || pm.PZ || !optima_control_conditions.empty() )
@@ -9356,7 +9357,31 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
         if( !g_tpdTrialThrew && tpd < bestTpd ) { bestTpd = tpd; best = k; bestTo = to; bestY = yb; bestMap = map; }
     }
     g_tpdStrongSearch = strongWas;
-    if( best < 0 || !( solids > 0. ) ) return 0.;
+    // An absent non-ideal gas or fluid phase that should form (stability index above pa_DF, the index of the output) is put
+    // in at its best composition too: a solve that has removed it does not bring it back.
+    bool fluid = false;
+    if( best < 0 )
+    {
+        try { ReportAbsentPhaseIndexes(); } catch( ... ) { return 0.; }
+        double siMax = base_param()->DF;
+        for( long int k = 0; k < pm.FIs; k++ )
+        {
+            const char ph = pm.PHC[k];
+            if( ( ph != PH_GASMIX && ph != PH_FLUID && ph != PH_PLASMA ) || pm.L1[k] < 2 || pm.sMod[k][SPHAS_TYP] == SM_IDEAL
+                || pm.XF[k] > pm.DSM || !( pm.Falp[k] > siMax ) ) continue;
+            bool canForm = true;   // a phase with a switched-off or limited member is left as it is
+            for( long int j = start[(size_t)k]; j < start[(size_t)k+1]; j++ )
+                if( pm.DUL[j] < 1e6 ) canForm = false;
+            if( canForm ) { siMax = pm.Falp[k]; best = k; }
+        }
+        if( best >= 0 )
+        {
+            bestTpd = NativeTpdPhase( best, start[(size_t)best], bestY );
+            if( g_tpdTrialThrew || !( bestTpd < -1e-4 ) ) return 0.;
+            fluid = true;
+        }
+    }
+    if( best < 0 || !( fluid || solids > 0. ) ) return 0.;
     const long int bestStart = start[(size_t)best];
     auto snap = [&]( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
     const double Gans = TotalGibbsEnergy();
@@ -9371,7 +9396,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
     const double FXs = pm.FX, scf0 = prev_scfact, mbOld = MassBalanceRel( pm.X );
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
-    const double amt = 0.1 * solids;
+    const double amt = fluid ? 0.01 * total : 0.1 * solids;
     // Third attempt: the members of the phase and of its copy that sit at the floor start at a small amount. The answer can hold a
     // member at the floor that belongs in the phase, and a member at the floor cannot come back within a short warm solve.
     std::vector<long int> copyMap; const long int copy = bestTo >= 0 ? bestTo : partner( best, copyMap, false );
@@ -9403,13 +9428,15 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
     // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
     struct Budget {
-        long int outer, allowance; bool trialWas;
-        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ), trialWas( g_optimaInTrial )
-        { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
-        ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
+        long int outer, allowance, granted; bool trialWas;
+        // own: the whole limit also inside a smaller budget (the quick first try of a cold call leaves only a few iterations)
+        Budget( long int n, bool own ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ),
+            granted( outer >= 0 && !( own && outer > 0 ) ? std::min( n, outer ) : n ), trialWas( g_optimaInTrial )
+        { g_optimaIterBudget = granted; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
+        ~Budget() { const long int used = std::max( 0L, granted - g_optimaIterBudget );
                     g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
                     g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
-    } budget( 300 );
+    } budget( 300, fluid );
     auto restore = [&]()
     {
         for( long int j = 0; j < pm.L; j++ )
@@ -9468,7 +9495,8 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
                          bestTo >= 0 ? char_array_to_string( pm.SF[bestTo] + MAXSYMB, MAXPHNAME ).c_str() : "-", bestTpd, amt, (long)attempts, accept ? 1 : 0,
                          accept ? "-" : why.c_str(), Gans, Gnew, (long)fia, (long)ipm );
     if( accept )
-        ipm_logger->debug( "Optima: a solid solution moved to another composition and lowered G by {:.3g} RT", Gans - Gnew );
+        ipm_logger->debug( "Optima: {} was put in at another composition and lowered G by {:.3g} RT",
+                           trace_safe_name( char_array_to_string( pm.SF[best] + MAXSYMB, MAXPHNAME ) ), Gans - Gnew );
     NumIterFIA += fia; NumIterIPM += ipm;
     return dt;
 }

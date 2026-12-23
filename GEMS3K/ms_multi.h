@@ -599,7 +599,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int IpmNoProgressNoSS = 100;
     /// pa_OptimaTpdReseed: Optima solver (AOP/SOP, HOP/SHP and the no-water hand-off): a solid solution that holds almost nothing but would
     /// lower G at another composition is put there with a small amount and solved warm; the lower G is kept. Also for a copy inside its miscibility gap whose
-    /// other copy is present. Up to three attempts, the next one only if the last one failed. 0 = off.
+    /// other copy is present, and for an absent non-ideal gas or fluid phase with a stability index above pa_DF.
+    /// Up to three attempts, the next one only if the last one failed. 0 = off.
     long int OptimaTpdReseed = 1;
     /// pa_OptimaExactActivity: Optima solver: the Hessian columns of solution species come from the activity model's exact
     /// derivatives (aqueous: Pitzer, SIT, Helgeson, Davies; solutions: ideal, Guggenheim, Redlich-Kister, regular, Van Laar, Berman). 1 = exact where the finite-difference step is small next to the amount, and the model's own
