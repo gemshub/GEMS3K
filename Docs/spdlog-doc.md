@@ -267,6 +267,7 @@ Settings, in the section "failure" of *gems3k-config.json*:
 
 In source code: `GemsSettings::set_failure_report( on, report_max, dump_max, report_bad )`.
 In xGEMS: `xgems.set_failure_report(on, report_max, dump_max, report_bad)`.
+A negative value keeps the current value.
 
 ### Warning about an unstable solution phase
 
@@ -274,6 +275,9 @@ An Optima mode (AOP, SOP, HOP, SHP) can find that a solution phase is not stable
 phase with another composition lowers the energy, and the result may not be the true equilibrium. Usually the phase
 splits into two phases, but the project contains only one. Add a second copy of the phase to the project, or check its
 interaction parameters. GEMS3K shows this warning once per process.
+
+The warning uses the stability test of `pa_OptimaDenseRetry`. There is no warning if this test does not run: if
+`pa_OptimaDenseRetry` or `pa_OptimaLowRankSolve` is 0, with a pH or Eh target, or with a kinetic time step.
 
 To switch it off, use the section "warnings" of *gems3k-config.json*:
 
@@ -286,4 +290,3 @@ To switch it off, use the section "warnings" of *gems3k-config.json*:
 ```
 
 In source code: `GemsSettings::phase_split_warning = false`.
-A negative value keeps the current value.
