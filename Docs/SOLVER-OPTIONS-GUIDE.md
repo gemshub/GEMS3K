@@ -270,6 +270,7 @@ if (status == OK_GEM_AOP)
   pressure. If it is not, the call stops at once with the error E21IPM. The message gives the possible Eh range.
   The check needs H2 or O2 gas without an upper limit, in an ideal gas phase or at up to 10 bar. It is not possible
   for an Eh target alone. It does not run with a kinetic time step or with `pa_FixedAmountCheck` = 0.
+  It does not use a gas phase to which the project adds an energy, and does not run if the aqueous phase has one.
 - A target can be impossible to reach. An example is an Eh in a system with no redox couple. Check the
   status. Do not trust the Eh in such a system.
 - A target can use all the water (for example, an extreme pH). GEMS3K then reports the result as not fully
