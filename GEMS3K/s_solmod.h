@@ -622,67 +622,16 @@ class TCGFcalc: public TSolMod
                 void free_internal();
                 void set_internal();
 
-                void choose( double *pres, double P,unsigned long int &x1,unsigned long int &x2 );
-                double Melt2( double T );
-                double Melt( double T );
                 void copy( double* sours,double *dest,unsigned long int num );
                 void norm( double *X,unsigned long int mNum );
-                double RPA( double beta,double nuw );
-                double dHS( double beta,double ro );
-
-                inline double fI1_6( double nuw )
-                {
-                    return (1.+(A4+(A5+A6*nuw)*nuw)*nuw)/
-                        ((1.+(AA1+(AA2+AA3*nuw)*nuw)*nuw)*3.);
-                }
-
-                inline double fI1_12( double nuw )
-                {
-                    return (1.+(B4+(B5+B6*nuw)*nuw)*nuw)/
-                        ((1.+(BB1+(BB2+BB3*nuw)*nuw)*nuw)*9.);
-                }
-
-                inline double fa0( double nuw ,double nu1w2 )
-                {
-                    return (A00 + A01*nuw)/nu1w2;
-                }
-
-                inline double fa1( double nuw ,double nu1w3 )
-                {
-                    return (A10+(A11+A12*nuw)*nuw)/nu1w3;
-                }
-
-                inline double fa2( double nuw ,double nu1w4 )
-                {
-                    return ((A21+(A22+A23*nuw)*nuw)*nuw)/nu1w4;
-                }
-
-                inline double fa3( double nuw ,double nu1w5 )
-                {
-                    return ((A31+(A32+(A33+A34*nuw)*nuw)*nuw)*nuw)/nu1w5;
-                }
-
                 double DIntegral( double T, double ro, unsigned long int IType ); // not used
                 double LIntegral( double T, double ro, unsigned long int IType ); // not used
                 double KIntegral( double T, double ro, unsigned long int IType ); // not used
-                double K23_13( double T, double ro );
-                double J6LJ( double T,double ro );
-                double FDipPair( double T,double ro,double m2 ); // not used
-                double UWCANum( double T,double ro );
-                double ZWCANum( double T,double ro );
-
-                double FWCA( double T,double ro );
+		struct Mixture;   ///< free energy of the mixture with its exact derivatives
 		double FTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param );
-		double UTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param ); // not used
-		double ZTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param );
-		double PTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param );
 		double ROTOTALMIX( double P,double TT,EOSPARAM* param );
 
-		double PRESSURE( double *X, double *param, unsigned long int NN, double ro, double T ); // not used
 		double DENSITY( double *X,double *param, unsigned long int NN ,double Pbar, double T );
-		long int CGActivCoefRhoT( double *X,double *param, double *act, unsigned long int NN,
-				double ro, double T ); // not used
-
 		long int CGActivCoefPT(double *X,double *param,double *act, unsigned long int NN,
 				double Pbar, double T, double &roro );
 

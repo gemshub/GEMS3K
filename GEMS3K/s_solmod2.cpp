@@ -25,6 +25,7 @@
 // along with GEMS3K code. If not, see <http://www.gnu.org/licenses/>.
 //-------------------------------------------------------------------
 
+#include <numeric>
 #include "s_solmod.h"
 //#include "v_detail.h"
 
@@ -1042,7 +1043,9 @@ long int TCGFcalc::MixMod()
 	long int j;
 	double roro; // changed, 21.06.2008 (TW)
 
-	if( Tk >= 273.15 && Tk < 1e4 && Pbar >= 1e-6 && Pbar < 1e5 )
+	if( std::accumulate( aX, aX+NComp, 0. ) <= 0. )   // the fluid is absent: no composition
+		std::fill( FugCoefs, FugCoefs+NComp, 0. );
+	else if( Tk >= 273.15 && Tk < 1e4 && Pbar >= 1e-6 && Pbar < 1e5 )
 	{
 		CGActivCoefPT( aX, EoSparam, FugCoefs, NComp, Pbar, Tk, roro );  // changed, 21.06.2008 (TW)
 		if (roro <= 0. )
@@ -1081,7 +1084,7 @@ long int TCGFcalc::ExcessProp( double *Zex )
 {
 	double roro; // changed, 21.06.2008 (TW)
 
-	if( Tk >= 273.15 && Tk < 1e4 && Pbar >= 1e-6 && Pbar < 1e5 )
+	if( Tk >= 273.15 && Tk < 1e4 && Pbar >= 1e-6 && Pbar < 1e5 && std::accumulate( aX, aX+NComp, 0. ) > 0. )
 	{
 		if( densityT == Tk && densityP == Pbar && (long int)densityAt.size() == NComp && std::equal( densityAt.begin(), densityAt.end(), aX ) )
 			roro = density;
@@ -1097,7 +1100,7 @@ long int TCGFcalc::ExcessProp( double *Zex )
 
 	}
 
-	else  // setting residual functions to 0 outside TP interval
+	else  // setting residual functions to 0 outside TP interval, and for an absent fluid
 	{
 		Grs = 0.;
 		Srs = 0.;
@@ -1206,83 +1209,377 @@ long int TCGFcalc::CGFugacityPT( double *EoSparam2, double *EoSparPT, double &Fu
 
 
 
+/// Free energy F(composition, density) of the fluid mixture at one temperature, with its exact derivatives.
+/// F is the residual Helmholtz energy divided by RT. The terms are: the reference fluid (WCA), dipole-dipole and induced interactions.
+struct TCGFcalc::Mixture
+{
+	/// A number with its derivatives in b = 1/T and r = density (reduced units). The second derivative in b is not needed.
+	struct Jet
+	{
+		double v, b, r, br, rr;
+		Jet operator+( const Jet& o ) const { return { v+o.v, b+o.b, r+o.r, br+o.br, rr+o.rr }; }
+		Jet operator-( const Jet& o ) const { return { v-o.v, b-o.b, r-o.r, br-o.br, rr-o.rr }; }
+		Jet operator*( double c ) const { return { v*c, b*c, r*c, br*c, rr*c }; }
+		Jet operator+( double c ) const { return { v+c, b, r, br, rr }; }
+		Jet operator*( const Jet& o ) const
+		{
+			return { v*o.v, b*o.v+v*o.b, r*o.v+v*o.r, br*o.v+b*o.r+r*o.b+v*o.br, rr*o.v+2.*r*o.r+v*o.rr };
+		}
+		/// Function f of this number; f1 and f2 are its first and second derivatives
+		Jet of( double f, double f1, double f2 ) const { return { f, f1*b, f1*r, f2*b*r+f1*br, f2*r*r+f1*rr }; }
+		Jet inverse() const { const double i = 1./v; return of( i, -i*i, 2.*i*i*i ); }
+		/// Polynomial c[0] + c[1]*x + ... of this number
+		template<int n> Jet poly( const double (&c)[n] ) const
+		{
+			double p = c[n-1], p1 = 0., p2 = 0.;
+			for( int k=n-2; k>=0; k-- )
+			{
+				p2 = p2*v + p1;
+				p1 = p1*v + p;
+				p = p*v + c[k];
+			}
+			return of( p, p1, 2.*p2 );
+		}
+	};
+
+	/// The part of the reference fluid that depends on the temperature only
+	struct Reference
+	{
+		double beta, dB, dBb, db, dbb;   // dB and dB*delta of the hard-sphere diameter, with their derivatives in beta
+	};
+
+	/// Two species; the pair is left out if it has no polar term
+	struct Pair
+	{
+		long int i, j;
+		double w;            // 1, or 2 for different species
+		double s3, c1, c2;   // size, and the factors of J in the induced and in the dipole term
+		double t;            // ln(T) in reduced units
+		Reference ref;
+		double J, Jr;        // integral J6 and r dJ/dr
+		double B, L;         // third-order integral and r dln(B)/dr
+	};
+
+	const TCGFcalc& m;
+	EOSPARAM& p;
+	const double T;
+	const long int N;
+	std::vector<Pair> pairs;
+	std::vector<double> B, Q, y;     // B and Q: N*N
+	Reference mixRef;
+	// results at the last density
+	double F = 0., Z = 1., rot = 0.;
+	double A0b = 0., A0r = 0., A2 = 0., A3 = 0.;
+
+	Mixture( const TCGFcalc& model, EOSPARAM& par, double Tk ):
+		m( model ), p( par ), T( Tk ), N( par.NCmp() ), B( N*N, 0. ), Q( N*N, 0. ), y( N )
+	{
+		for( long int i=0; i<N; i++ )
+			y[i] = p.X(i)*p.M2R(i);
+		for( long int i=0; i<N; i++ )
+			for( long int j=i; j<N; j++ )
+			{
+				Pair a;
+				a.i = i; a.j = j;
+				a.w = i==j ? 1. : 2.;
+				a.s3 = p.MIXS3(i,j);
+				a.c1 = p.A(i)*p.M2R(j) + p.A(j)*p.M2R(i);
+				a.c2 = p.M2R(i)*p.M2R(j);
+				if( !( p.X(i) > 0. && p.X(j) > 0. ) || ( a.c1 == 0. && a.c2 == 0. ) )
+					continue;
+				const double Tr = T*a.s3/p.MIXES3(i,j);
+				a.t = log( Tr );
+				a.ref = reference( 1./Tr );
+				pairs.push_back( a );
+			}
+		mixRef = reference( p.EMIX()/T );
+	}
+
+	Reference reference( double beta ) const
+	{
+		const double s = sqrt( beta ), t112 = exp( log( beta )/12. ), t712 = t112*s;
+		const double n = m.P1*t112 + m.PP2*t712 + ( m.P3+(m.P4+m.P5*beta)*beta )*beta;
+		const double nb = ( m.P1*t112 + 7.*m.PP2*t712 )/( 12.*beta ) + m.P3 + ( 2.*m.P4+3.*m.P5*beta )*beta;
+		const double b1 = 1. + beta, d3 = 1./( b1*b1*b1 );
+		const double q = 1. + ( m.P8+(m.P9+m.P10*s)*s )*s;
+		const double qb = ( m.P8+(2.*m.P9+3.*m.P10*s)*s )/( 2.*s );
+		const double delta = ( m.P6+m.P7*s )/q;
+		const double deltab = ( m.P7/( 2.*s ) - delta*qb )/q;
+		Reference f;
+		f.beta = beta;
+		f.dB = n*d3;
+		f.dBb = nb*d3 - 3.*f.dB/b1;
+		f.db = f.dB*delta;
+		f.dbb = f.dBb*delta + f.dB*deltab;
+		return f;
+	}
+
+	/// Diameter of the hard spheres: root of a polynomial with coefficients that depend on beta and density
+	Jet diameter( const Reference& f, double ro ) const
+	{
+		const double u = m.PISIX*ro, u2 = u*u, u3 = u2*u, u4 = u2*u2;
+		const double c0 = f.dB+f.db, c3 = -1.5*f.dB-3.75*f.db, c6 = ( 2.*f.dB+f.db )*0.25, c9 = -2.89325*f.db, c12 = -0.755*f.db;
+		double d = f.dB, d2, d3;
+		for( int it=0; it<50; it++ )
+		{
+			d2 = d*d; d3 = d2*d;
+			const double g = c0 - d + d3*( c3*u + 1.5*u*d + d3*( c6*u2 - 0.5*u2*d + d3*( c9*u3 + c12*u4*d3 ) ) );
+			const double g1 = -1. + d2*( 3.*c3*u + 6.*u*d + d3*( 6.*c6*u2 - 3.5*u2*d + d3*( 9.*c9*u3 + 12.*c12*u4*d3 ) ) );
+			const double step = g/g1;
+			d -= step;
+			if( fabs( step ) < 1e-9 )   // quadratic convergence: the next step is below the rounding
+				break;
+		}
+		d2 = d*d; d3 = d2*d;
+		const double d5 = d3*d2, d6 = d3*d3, d8 = d6*d2, d9 = d6*d3, d11 = d9*d2, d12 = d6*d6, d4 = d2*d2, d7 = d6*d;
+		// derivatives of the polynomial in d, density and beta; the implicit function gives those of the diameter
+		const double c0b = f.dBb+f.dbb, c3b = -1.5*f.dBb-3.75*f.dbb, c6b = ( 2.*f.dBb+f.dbb )*0.25, c9b = -2.89325*f.dbb, c12b = -0.755*f.dbb;
+		const double gd = -1. + 3.*c3*u*d2 + 6.*u*d3 + 6.*c6*u2*d5 - 3.5*u2*d6 + 9.*c9*u3*d8 + 12.*c12*u4*d11;
+		const double gdd = 6.*c3*u*d + 18.*u*d2 + 30.*c6*u2*d4 - 21.*u2*d5 + 72.*c9*u3*d7 + 132.*c12*u4*d9*d;
+		const double gu = c3*d3 + 1.5*d4 + 2.*c6*u*d6 - u*d7 + 3.*c9*u2*d9 + 4.*c12*u3*d12;
+		const double guu = 2.*c6*d6 - d7 + 6.*c9*u*d9 + 12.*c12*u2*d12;
+		const double gdu = 3.*c3*d2 + 6.*d3 + 12.*c6*u*d5 - 7.*u*d6 + 27.*c9*u2*d8 + 48.*c12*u3*d11;
+		const double gb = c0b + c3b*u*d3 + c6b*u2*d6 + c9b*u3*d9 + c12b*u4*d12;
+		const double gdb = 3.*c3b*u*d2 + 6.*c6b*u2*d5 + 9.*c9b*u3*d8 + 12.*c12b*u4*d11;
+		const double gub = c3b*d3 + 2.*c6b*u*d6 + 3.*c9b*u2*d9 + 4.*c12b*u3*d12;
+		const double du = -gu/gd, db = -gb/gd;
+		const double duu = -( guu + 2.*gdu*du + gdd*du*du )/gd;
+		const double dub = -( gub + gdu*db + gdb*du + gdd*du*db )/gd;
+		return { d, db, du*m.PISIX, dub*m.PISIX, duu*m.PISIX*m.PISIX };
+	}
+
+	/// Free energy of the reference fluid
+	Jet wca( const Reference& f, double ro ) const
+	{
+		const Jet b = { f.beta, 1., 0., 0., 0. }, r = { ro, 0., 1., 0., 0. };
+		const Jet d = diameter( f, ro );
+		const Jet nu = d*d*d*r*m.PISIX;
+		const double n1 = 1./( 1.-nu.v );
+		const Jet F0 = nu.of( (4.-3.*nu.v)*nu.v*n1*n1, (4.-2.*nu.v)*n1*n1*n1, (10.-4.*nu.v)*n1*n1*n1*n1 );   // hard spheres
+		const Jet nuw = nu*( nu*( -1./16. ) + 1. );
+		const double e = 1. - nu.v/16., c = cbrt( e );
+		const Jet dW = d*nu.of( c, -c/( 48.*e ), -c/( 1152.*e*e ) );
+
+		const double w1 = 1./( 1.-nuw.v ), w2 = w1*w1;
+		const Jet i1 = nuw.of( w1, w2, 2.*w2*w1 );   // 1/(1-nuw)
+		const Jet i2 = i1*i1;
+		const double k0[] = { m.A00, m.A01 }, k1[] = { m.A10, m.A11, m.A12 }, k2[] = { 0., m.A21, m.A22, m.A23 }, k3[] = { 0., m.A31, m.A32, m.A33, m.A34 };
+		const Jet a0 = nuw.poly( k0 )*i2, a1 = nuw.poly( k1 )*( i2*i1 ), a2 = nuw.poly( k2 )*( i2*i2 ), a3 = nuw.poly( k3 )*( i2*i2*i1 );
+		const double n6[] = { 1., m.A4, m.A5, m.A6 }, q6[] = { 1., m.AA1, m.AA2, m.AA3 }, n12[] = { 1., m.B4, m.B5, m.B6 }, q12[] = { 1., m.BB1, m.BB2, m.BB3 };
+		const Jet I6 = nuw.poly( n6 )*nuw.poly( q6 ).inverse()*( 1./3. );
+		const Jet I12 = nuw.poly( n12 )*nuw.poly( q12 ).inverse()*( 1./9. );
+
+		const Jet q = dW.inverse(), q2 = q*q, q3 = q2*q, dW6 = q3*q3, dW12 = dW6*dW6;
+		const double rm = m.TWOPOW1SIX, rm2 = rm*rm;
+		const Jet I2 = ( a0*(1./4.) + a1*(1./12.) + a2*(1./24.) + a3*(1./24.) )*dW6
+			- ( a0*(1./10.) + a1*(1./90.) + a2*(1./720.) + a3*(1./5040.) )*dW12
+			+ ( a0 - a1*(1./3.) + a2*(1./12.) - a3*(1./60.) )*(1./8.)
+			- ( ( a0 - a1 + a2*0.5 - a3*(1./6.) )*(9./40.*rm2)
+			  + ( ( a1 - a2 + a3*0.5 )*(2./9.*rm2*rm) )*q
+			  + ( ( a2 - a3 )*(9./64.*rm2*rm2) + a3*q*(3./35.*rm2*rm2*rm) )*q2 )*q2;
+		const Jet F1 = nuw*( I12*dW12 - I6*dW6 + I2 )*b*48.;
+
+		static const double fi1[] = { 0., 1.20110, 0.064890, -76.860, 562.686, -2280.090, 6266.840, -11753.40, 14053.8, -9491.490, 2731.030 };
+		static const double fi2[] = { 0., 0., 0.588890, -7.455360, 40.57590, -104.8970, 60.25470, 390.6310, -1193.080, 1576.350, -1045.910, 283.7580 };
+		const Jet FA = ( nuw.poly( fi1 )*( -12./m.PI_1 ) + nuw.poly( fi2 )*b*( 192./m.PI_1 ) )*b*b;
+		return F0 + F1 + FA;
+	}
+
+	/// Free energy and compressibility factor at the density ro (mol/cm3)
+	void at( double ro )
+	{
+		static const double k[6] = { -1.050534, 1.747476, 1.749366, -1.999227, -0.661046, -3.028720 };
+		rot = m.NA*ro;
+		const double r0 = p.S3MIX()*rot;
+		const Jet A0 = wca( mixRef, r0 );
+		A0b = A0.b; A0r = A0.r;
+		F = A0.v;
+		double rFr = r0*A0.r;
+
+		double S1 = 0., S1r = 0., S2 = 0., S2r = 0.;
+		for( Pair& a : pairs )
+		{
+			const double r = a.s3*rot, b = a.ref.beta;
+			const Jet f = wca( a.ref, r );
+			const double c = 1./( 16.*m.PI_1*r*b );
+			a.J = ( r*f.r - 4.*b*f.b )*c;
+			a.Jr = ( r*( f.r + r*f.rr - 4.*b*f.br ) )*c - a.J;
+			const double xx = a.w*p.X(a.i)*p.X(a.j)/a.s3;
+			S1 += a.c1*xx*a.J;  S1r += a.c1*xx*a.Jr;
+			S2 += a.c2*xx*a.J;  S2r += a.c2*xx*a.Jr;
+			a.B = 0.; a.L = 0.;
+			if( a.c2 != 0. )
+			{
+				a.B = exp( ( ( k[0]*r*r + k[2]*r + k[4] )*a.t + ( k[1]*r + k[3] )*r + k[5] )/3. )/cbrt( a.s3 );
+				a.L = r*( ( 2.*k[0]*r + k[2] )*a.t + 2.*k[1]*r + k[3] )/3.;
+			}
+			B[a.i*N+a.j] = B[a.j*N+a.i] = a.B;
+		}
+		const double k1 = -m.TWOPI*rot/T, k2 = -m.TWOPI*rot/( 3.*T*T );
+		F += k1*S1;
+		rFr += k1*( S1+S1r );
+		A2 = k2*S2;
+		A3 = 0.;
+		if( noZero( A2 ) )
+		{
+			double S3 = 0., S3r = 0.;
+			for( const Pair& a : pairs )
+			{
+				if( a.c2 == 0. )
+					continue;
+				double q = 0.;
+				for( long int n=0; n<N; n++ )
+					q += y[n]*B[a.i*N+n]*B[a.j*N+n];
+				Q[a.i*N+a.j] = Q[a.j*N+a.i] = q;
+				const double g = a.w*y[a.i]*y[a.j]*a.B*q;
+				S3 += g;
+				S3r += 3.*g*a.L;
+			}
+			const double k3 = dipole3();
+			A3 = k3*S3;
+			const double AP = A2*A2/( A2-A3 ), A2r = k2*( S2+S2r ), A3r = 2.*A3 + k3*S3r;
+			F += AP;
+			rFr += AP*( 2.*A2r/A2 - ( A2r-A3r )/( A2-A3 ) );
+		}
+		Z = 1. + rFr;
+	}
+
+	double dipole3() const
+	{
+		return 32.*sqrt( 14.*m.PI_1/5. )*rot*rot*m.PI_1*m.PI_1*m.PI_1/( 135.*T*T*T );
+	}
+
+	/// d(n F)/dn of each species at constant molar density, at the density of the last call of at()
+	void species( double *Fx ) const
+	{
+		std::vector<double> d1( N, 0. ), d2( N, 0. );
+		for( const Pair& a : pairs )
+		{
+			const double c = 2.*a.J/a.s3;
+			d1[a.i] += c*a.c1*p.X(a.j);  d2[a.i] += c*a.c2*p.X(a.j);
+			if( a.i != a.j )
+			{
+				d1[a.j] += c*a.c1*p.X(a.i);  d2[a.j] += c*a.c2*p.X(a.i);
+			}
+		}
+		const double k1 = -m.TWOPI*rot/T, k2 = -m.TWOPI*rot/( 3.*T*T ), k3 = dipole3();
+		const double e = p.EMIX(), s = p.S3MIX();
+		const bool polar = noZero( A2 );
+		double mean = 0.;
+		for( long int i=0; i<N; i++ )
+		{
+			Fx[i] = 0.;
+			if( !( p.X(i) > 0. ) )
+				continue;
+			double ds = 0., des = 0.;
+			for( long int j=0; j<N; j++ )
+			{
+				ds += 2.*p.X(j)*p.MIXS3(i,j);
+				des += 2.*p.X(j)*p.MIXES3(i,j);
+			}
+			double g = A0b*( des-e*ds )/( s*T ) + A0r*rot*ds + k1*d1[i];
+			if( polar )
+			{
+				double q = 0.;
+				for( long int j=0; j<N; j++ )
+					q += y[j]*B[i*N+j]*Q[i*N+j];
+				const double dA2 = k2*d2[i], dA3 = 3.*k3*p.M2R(i)*q;
+				g += A2*A2/( A2-A3 )*( 2.*dA2/A2 - ( dA2-dA3 )/( A2-A3 ) );
+			}
+			Fx[i] = g;
+			mean += p.X(i)*g;
+		}
+		for( long int i=0; i<N; i++ )
+			Fx[i] += F - mean;
+	}
+
+	/// Density at the pressure P (MPa), or -1. The state of at() is that of the density found.
+	double density( double P )
+	{
+		// Look for the first interval, from low density upwards, in which the pressure goes through P
+		const double unit = 1./( p.S3MIX()*m.NA );   // reduced density -> mol/cm3
+		const double RT = m.R*T;
+		auto pressure = [&]( double ro ) { at( ro ); return Z*RT*ro; };
+		double x0 = 0., f0 = -P, x1 = 0., f1 = -P;
+		for( int i=0; i<25 && f1 <= 0.; i++ )
+		{
+			x0 = x1; f0 = f1;
+			const double reduced = i == 0 ? 0.01 : i == 1 ? 0.02 : i < 15 ? 0.01 + i*0.89/14. : 0.01 + ( i-10 )*2.99/14.;
+			x1 = reduced*unit;
+			f1 = pressure( x1 ) - P;
+		}
+		if( !( f1 > 0. ) )
+			return -1.;
+		// Secant steps, kept inside the interval
+		double lo = x0, hi = x1, x = x1, f = f1, xo = x0, fo = f0;
+		for( int it=0; it<100; it++ )
+		{
+			double next = x - f*( x-xo )/( f-fo );
+			if( fabs( next-x ) <= 1e-13*x || f == 0. )
+				break;
+			if( !( next > lo && next < hi ) )
+				next = 0.5*( lo+hi );
+			if( next <= lo || next >= hi )
+				break;
+			xo = x; fo = f;
+			x = next;
+			f = pressure( x ) - P;
+			( f > 0. ? hi : lo ) = x;
+		}
+		return x;
+	}
+};
+
+
+
+/// Density at P (MPa) and T, mol/cm3
+double TCGFcalc::ROTOTALMIX( double P, double TT, EOSPARAM* param )
+{
+	Mixture mix( *this, *param, TT );
+	const double ro = mix.density( P );
+	if( ro < 0. )
+		solmod_logger->error("CG fluid: no solution found - the pressure is too high for this model. Try: lower the pressure or use another fluid model.");
+	return ro;
+}
+
+
+
+/// Residual Helmholtz energy of the mixture, divided by RT
+double TCGFcalc::FTOTALMIX( double T_Real, double ro_Real, EOSPARAM* param )
+{
+	Mixture mix( *this, *param, T_Real );
+	mix.at( ro_Real );
+	return mix.F;
+}
+
+
+
 long int TCGFcalc::CGActivCoefPT( double *X,double *param, double *act,
            unsigned long int NN,   double Pbar1, double T, double &roro )
 {
-    double *xtmp,*Fx;
-    double P = Pbar1/10.;
-    // std::shared_ptr<double> xtmp_mem = std::make_shared<double>(NN); // new double [NN];
-    // std::shared_ptr<double> Fx_mem = std::make_shared<double>(NN); // new double [NN];
-
-    // xtmp = xtmp_mem.get();
-    // Fx = Fx_mem.get();
-
-    xtmp = new double [NN];
-    Fx = new double [NN];
+	const double P = Pbar1/10.;
 
 	if(!paar)
 		paar = new  EOSPARAM(X, param, NN);
 	else
 		paar->init( X, param, NN );
-
-	double F0,Z,F1,fideal;
-	double ro,delta = DELTA,ax,dx /*,tmp*/;
-	long int i;
-
 	norm(paar->XX0,paar->NCmp());
-	copy(paar->XX0,xtmp,paar->NCmp());
+	paar->ParamMix(paar->XX0);
 
-	paar->ParamMix(xtmp);
-
-	ro = ROTOTALMIX(P,T,paar);
-
-    if( ro < 0.0 ) {  // Too low pressure, no corrections will be done
-        delete[]xtmp;
-        delete[]Fx;
-        return ( -1 );
-    }
-
-	Z = P/(R*T*ro);
-	F0 = FTOTALMIX(T,ro,paar);
-
-	// fideal=log(R*T*ro/BARMPA);
-	fideal = log(R*T*ro/0.1);
-	ax = Z - 1.+fideal;
-
-	for ( i=0;i<paar->NCmp();i++)
+	Mixture mix( *this, *paar, T );
+	const double ro = mix.density( P );
+	if( ro < 0.0 )
 	{
-		if ( xtmp[i]>0. )
-		{
-			copy(paar->XX0,xtmp,paar->NCmp());
-			dx = xtmp[i]*delta;
-			xtmp[i] += dx;
-			norm(xtmp,paar->NCmp());
-			paar->ParamMix(xtmp);
-			F1 = FTOTALMIX(T,ro,paar)*(1.+dx);
-			Fx[i] = (F1-F0)/(dx);
-		}
-		else Fx[i] = 0.;
-	};
+		solmod_logger->error("CG fluid: no solution found - the pressure is too high for this model. Try: lower the pressure or use another fluid model.");
+		roro = ro;
+		return ( -1 );
+	}
 
-	// GMix=0.;
-	for ( i=0;i<paar->NCmp();i++)
-	{
-		if ( xtmp[i]>0. && Fx[i]< 100. )
-		{
-			// tmp=log(paar.XX0[i]);
-			// GMix+=tmp*paar.XX0[i];
-			act[i] = exp(ax+Fx[i]);
-		}
-		else
-		{
-			act[i] = 0.;
-		}
-	};
-
-	// GMix+=F0 + ax;
-	// MLPutRealList(stdlink,act,paar.NCmp());
-    delete[]xtmp;
-    delete[]Fx;
+	const double ax = P/(R*T*ro) - 1. + log(R*T*ro/0.1);
+	std::vector<double> Fx( NN );
+	mix.species( Fx.data() );
+	for( long int i=0; i<paar->NCmp(); i++ )
+		act[i] = paar->X(i) > 0. && Fx[i] < 100. ? exp( ax+Fx[i] ) : 0.;
 	roro = ro;  // added, 21.06.2008 (TW)
 
 	return 0;  // changed, 21.06.2008 (TW)
@@ -1295,7 +1592,7 @@ long int TCGFcalc::CGActivCoefPT( double *X,double *param, double *act,
 long int TCGFcalc::CGResidualFunct( double *X, const double *coef, long int nPerSpecies, unsigned long int NN,
 		double ro, double P, double T )
 {
-	const double h = 2e-3;   // relative step in T and ro; with a smaller one, the noise of F spoils Cp
+	const double h = 3e-4;   // relative step in T and ro
 	double F[3][3];          // F[T step][ro step]; the middle one is the state itself
 	std::vector<double> param( NN*4 ), xtmp( NN );
 
@@ -1333,77 +1630,6 @@ long int TCGFcalc::CGResidualFunct( double *X, const double *coef, long int nPer
 	Vrs = Z*R_CONST*T/P;
 	return 0;
 }
-
-
-
-// void ACTDENS(double *data,long nn, double *act )
-long int TCGFcalc::CGActivCoefRhoT( double *X, double *param, double *act,
-		unsigned long int NN, double ro, double T )
-{
-	double   F0,Z,F1,GMix,fideal;
-	double delta = DELTA,ax,dx,tmp;
-	long int i;
-	double *Fx,*xtmp;
-	xtmp = new double [NN];
-	Fx = new double [NN];
-
-	if(!paar)
-		paar = new EOSPARAM(X, param, NN);
-		else
-			paar->init( X, param, NN );
-
-	norm(paar->XX0,paar->NCmp());
-	copy(paar->XX0,xtmp,paar->NCmp());
-	paar->ParamMix(xtmp);
-	Z = ZTOTALMIX(T,ro,paar);
-	F0 = FTOTALMIX(T,ro,paar);
-	fideal = log(R*T*ro/0.1);
-	ax = Z - 1.+fideal;
-
-	for ( i=0;i<paar->NCmp();i++)
-	{
-		if ( xtmp[i]>0. )
-		{
-			copy(paar->XX0,xtmp,NN);
-			if ( xtmp[i]>DELTAMOLLIM )
-			{
-				dx = xtmp[i]*delta;
-			}
-			else
-			{
-				dx = DELTAMOLLIM*delta;
-			}
-
-			xtmp[i] += dx;
-			norm(xtmp,paar->NCmp());
-			paar->ParamMix(xtmp);
-			F1 = FTOTALMIX(T,ro,paar)*(1.+dx);
-			Fx[i] = (F1-F0)/(dx);
-
-		}
-		else Fx[i] = 0.;
-	};
-
-	GMix = 0.;
-	for ( i=0;i<paar->NCmp();i++)
-	{
-		if ( xtmp[i]>0. )
-		{
-			tmp = log(paar->XX0[i]);
-			GMix += tmp*paar->XX0[i];
-			act[i] = exp(ax+Fx[i]);
-		}
-		else
-		{
-			act[i] = 0.;
-		}
-	};
-
-	delete[]xtmp;
-	delete[]Fx;
-	return 0;
-    // MLPutRealList(stdlink,act,paar.NCmp());
-   }
 
 
 
@@ -1561,32 +1787,6 @@ double TCGFcalc::KIntegral( double T, double ro,unsigned long int IType )
 
 
 
-double TCGFcalc::K23_13( double T, double ro )
-{
-	static double TOld,roOld,KOLD;
-	static double a,b,c,d,e;
-	static double dtmp[]=
-	{ -1.050534, 1.747476,  1.749366,  -1.999227, -0.661046, -3.028720};
-
-    if ( !essentiallyEqual(T,TOld) || !essentiallyEqual(ro,roOld) )
-	{
-		TOld = T;
-		roOld = ro;
-		a = ro*ro*log(T);
-		b = ro*ro;
-		c = ro*log(T);
-		d = ro;
-		e = log(T);
-	}
-	else return KOLD;
-
-	KOLD = dtmp[0]*a + dtmp[1]*b + dtmp[2]*c + dtmp[3]*d + dtmp[4]*e + dtmp[5];
-	KOLD = exp(KOLD/3.);
-	return KOLD;
-}
-
-
-
 double TCGFcalc::DENSITY( double *X, double *param, unsigned long NN, double Pbar1, double T )
 {
     double P = Pbar1 * 0.1;
@@ -1608,27 +1808,6 @@ double TCGFcalc::DENSITY( double *X, double *param, unsigned long NN, double Pba
 	if( ro < 0. )
 		Error( "","CG fluid: Error - density cannot be found at this T,P" );
 	return ro;
-}
-
-
-
-double TCGFcalc::PRESSURE( double *X,double *param,
-		unsigned long int NN,double ro, double T )
-{
-	double *xtmp;
-	xtmp = new double [NN];
-
-	if( !paar1 )
-		paar1 = new EOSPARAM(X,param,NN);
-	else
-		paar1->init( X, param, NN );
-
-	norm(paar1->XX0,paar1->NCmp());
-	copy(paar1->XX0,xtmp,paar1->NCmp());
-	paar1->ParamMix(xtmp);
-	double P = PTOTALMIX(T,ro,paar1);
-	delete [] xtmp;
-	return P*10.;
 }
 
 
@@ -1659,591 +1838,6 @@ void TCGFcalc::norm( double *X,unsigned long int mNum )
 	}
 }
 
-
-
-double TCGFcalc::RPA( double beta,double nuw )
-{
-	double fi1,fi2;
-	fi1 = (1.20110+(0.064890+(-76.860+(562.686+(-2280.090+(6266.840+(-11753.40+(14053.8
-			+(-9491.490 +2731.030*nuw)*nuw)*nuw)*nuw)*nuw)*nuw)*nuw)*nuw)*nuw)*nuw;
-	fi2 = (0.588890+(-7.455360+(40.57590+(-104.8970+(60.25470+(390.6310+(-1193.080
-			+(1576.350+(-1045.910+283.7580*nuw)*nuw)*nuw)*nuw)*nuw)*nuw)*nuw)*nuw)*nuw)*nuw*nuw;
-	return  (-12.*fi1 + 192.*fi2*beta)*beta*beta/PI_1;
-}
-
-
-
-double TCGFcalc::dHS( double beta,double ro )
-{
-	// service constants
-	double DV112 = 1./12.;
-	double DV712 = 7./12.;
-	// local variables
-	double T12, T112, T712, B13, dB, delta, d;
-	double a0, a1, a6, a3, a4, a7, a9, a12;
-	double p0, p2, p6, p3, p5, p8, p11;
-	double dbdl, ri6ro, ri6ro2, d3, d2, dnew, F0, F1;
-	unsigned long int i;
-
-	T12 = sqrt(beta);
-	T112 = exp(DV112*log(beta));
-	T712 = exp(DV712*log(beta));
-	B13 = (1+beta);
-	B13 = B13*B13*B13;
-
-	dB = (P1*T112+PP2*T712+(P3+(P4+P5*beta)*beta)*beta)/B13;
-	delta = (P6+P7*T12)/(1.+(P8+(P9+P10*T12)*T12)*T12);
-
-	dbdl = dB*delta;
-	ri6ro = PISIX*ro;
-	ri6ro2 = ri6ro*ri6ro;
-
-	a0 = dB+dbdl;
-	a1 = -1.;
-	a3 = (-1.5*dB -3.75*dbdl)*ri6ro;
-	a4 = (1.5*ri6ro);
-	a6 = (2.*dB + dbdl)*0.25*ri6ro2;
-	a7 = -0.5*ri6ro2;
-	a9 = -2.89325*ri6ro2*ri6ro*dbdl;
-	a12 = -0.755*ri6ro2*ri6ro2*dbdl;
-
-	p0 = -1.;
-	p2 = a3*3.;
-	p3 = a4*4.;
-	p5 = a6*6.;
-	p6 = a7*7.;
-	p8 = a9*9.;
-	p11 = a12*12.;
-
-	d = dB;
-	i = 0;
-
-	while ( i++<21 )
-	{
-		d2 = d*d;
-		d3 = d*d*d;
-		F0 = a0+(a1+(a3+(a4+(a6+(a7+(a9+a12*d3)*d2)*d)*d2)*d)*d2)*d;
-		F1 = p0+(p2+(p3+(p5+(p6+(p8+p11*d3)*d2)*d)*d2)*d)*d2;
-		dnew = d-F0/F1;
-		if ( fabs(dnew-d)<1.E-7 )
-		{
-			return dnew;
-		}
-		d = dnew;
-	}
-
-	if ( i>=20 )
-	{
-		return dB;
-	}
-	return dnew;
-}
-
-
-
-double TCGFcalc::FWCA( double T,double ro )
-{
-	static double TOld,roOld,F;
-	double d,beta,nu,nuw;
-	double nu1w1,nu1w2,nu1w3,nu1w4,nu1w5;
-	double a0,a1,a2,a3;
-	double I2;
-	double I1_6,I1_12;
-	double dW,dW12,dW6;
-	double tmp1,tmp2,tmp3,tmp4,tmp5,tmp6,tmp7;
-	double F0,F1,FA;
-	double rm,rmdw1,rmdw2,rmdw3,rmdw4,rmdw5;
-
-    if( essentiallyEqual(T,TOld) && essentiallyEqual(ro,roOld))
-	{
-		return F;
-	}
-	else
-	{
-		TOld = T;
-		roOld = ro;
-	}
-
-	rm = TWOPOW1SIX;
-	beta = 1./T;
-	d = dHS( beta, ro );
-	tmp2 = PISIX*d*d*d;
-	nu = tmp2*ro;
-	tmp1 = (1. - nu/16.);
-	nuw = nu*tmp1;
-	dW = d*exp(1./3.*log(tmp1));
-
-	nu1w1 = (1.-nuw);
-	nu1w2 = nu1w1*nu1w1;
-	nu1w3 = nu1w2*nu1w1;
-	nu1w4 = nu1w2*nu1w2;
-	nu1w5 = nu1w2*nu1w3;
-
-	tmp1 = (1-nu);
-	tmp1 = tmp1*tmp1;
-	F0 = ((4.-3.*nu)*nu)/tmp1;
-
-	a0 = fa0( nuw , nu1w2);
-	a1 = fa1( nuw , nu1w3);
-	a2 = fa2( nuw , nu1w4);
-	a3 = fa3( nuw , nu1w5);
-
-	I1_6 = fI1_6( nuw );
-	I1_12 = fI1_12( nuw );
-
-	rmdw1 = rm/dW;
-	rmdw2 = rmdw1*rmdw1;
-	rmdw3 = rmdw1*rmdw2;
-	rmdw4 = rmdw2*rmdw2;
-	rmdw5 = rmdw3*rmdw2;
-
-	dW6 = dW*dW*dW;
-	dW6 = 1./(dW6*dW6);
-	dW12 = dW6*dW6;
-
-	tmp1 = (a0/4.+ a1/12. + a2/24. + a3/24.)*dW6;
-	tmp2 = (a0/10.+ a1/90. + a2/720. + a3/5040.)*(-dW12);
-	tmp3 = (a0 - a1/3. + a2/12 - a3/60)/8.;
-	tmp4 = (a0 - a1 + a2/2. - a3/6.)*rmdw2*(-9.)/40.;
-	tmp5 = (a1 - a2 + a3/2)*rmdw3*(-2.)/9.;
-	tmp6 = (a2 - a3)*rmdw4*(-9.)/64.;
-	tmp7 = a3*(-3.)/35.*rmdw5;
-
-	I2 = tmp1+tmp2+tmp3+tmp4+tmp5+tmp6+tmp7;
-
-	F1 = 48.*nuw*(I1_12*dW12-I1_6*dW6 + I2)*beta;
-	FA = RPA(beta,nuw);
-
-	F = F0+F1+FA;
-
-	return F;
-}
-
-
-
-double TCGFcalc::ZWCANum( double T,double ro )
-{
-	double delta = DELTA;
-	double a0,a1;
-	a1 = FWCA(T,ro*(1.+delta));
-	a0 = FWCA(T,ro);
-	return 1.+(a1-a0)/delta;
-}
-
-
-
-double TCGFcalc::UWCANum( double T,double ro )
-{
-	double delta = DELTA;
-	double a0,a1,beta0,beta1;
-	beta0 = 1./T;
-	beta1 = beta0*(1.+delta);
-	a1 = FWCA(1./beta1,ro);
-	a0 = FWCA(T,ro);
-	return (a1-a0)/(beta1-beta0);
-}
-
-
-
-double TCGFcalc::FDipPair( double T,double ro,double m2 )
-{
-	double kappa,Z,U,beta,F;
-	kappa = m2*m2/(24.*T);
-	beta = 1./T;
-	Z = ZWCANum(T,ro);
-	U = UWCANum(T,ro);
-	F = kappa*(4.*beta*U-Z+1.);
-	return F;
-}
-
-
-
-double TCGFcalc::J6LJ( double T,double ro )
-{
-	double kappa,Z,U,beta,F;
-	beta = 1./T;
-	Z = ZWCANum(T,ro);
-	kappa = -16.*PI_1*ro*beta;
-	U = UWCANum(T,ro);
-	F = (4.*beta*U-Z+1.)/kappa;
-	return F;
-}
-
-
-
-double TCGFcalc::FTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param )
-{
-	double FF,A0,A2,A3,AP,A1;
-	// unsigned iall,inopol;
-	double emix,s3mix,rotmp,T2R;
-	double Jind,Jdp;
-    long int /*itmp,jtmp,ktmp,*/ i,j,k;
-    double s3tmp,mtmp,IK /*,atmp*/;
-    double imtmp,jmtmp,iatmp,jatmp;
-    double m2i,m2j,m2k;
-    double s3tmpij,s3tmpik,s3tmpjk;
-    double IKtmpij,IKtmpik,IKtmpjk;
-
-    // iall=param.inonzero();
-    // inopol=param.inonpolar();
-    emix = param->EMIX();
-    s3mix = param->S3MIX();
-
-      rotmp = NA*ro_Real;
-      T2R = T_Real*T_Real;
-
-      A0 = FWCA(T_Real/emix,s3mix*rotmp);
-     // if ( inopol< iall )
-      {
-        // dipole part
-        A2 = 0.;
-        for ( i=0; i<param->NCmp()-1; i++ )
-        {
-          for ( j=i+1; j<param->NCmp(); j++ )
-          {
-            s3tmp = param->MIXS3(i,j);
-            Jdp = J6LJ(T_Real*s3tmp/param->MIXES3(i,j) , s3tmp*rotmp);
-            A2 += param->M2R(i)*param->M2R(j)*Jdp*
-                           param->X(i)*param->X(j)/s3tmp;
-          }
-        }
-          A2 *= 2.;
-          for ( i=0; i<param->NCmp(); i++ )
-          {
-            // itmp=param->ind(i);
-            mtmp = param->M2R(i);
-            s3tmp = param->SIG3(i);
-            Jdp = J6LJ(T_Real/param->EPS(i),s3tmp*rotmp);
-            A2 += mtmp*mtmp*Jdp*param->X(i)*param->X(i)/s3tmp;
-          }
-
-         A2 = -A2*TWOPI*rotmp/(3.*T2R);
-         // A2 done
-
-         if( noZero( A2 ) )
-         {
-
-          A3 = 0.;
-          for ( i=0; i<param->NCmp(); i++ )
-          {
-            // itmp=param->ind(i);
-            m2i = param->M2R(i);
-
-            for ( j=0; j<param->NCmp(); j++  )
-            {
-             // jtmp=param->ind(j);
-              m2j = param->M2R(j);
-
-              s3tmpij = param->MIXS3(i,j);
-              IKtmpij = K23_13(T_Real*s3tmpij/param->MIXES3(i,j),
-                                                    s3tmpij*rotmp);
-              for ( k=0; k<param->NCmp(); k++  )
-              {
-               // ktmp=param->ind(k);
-               m2k = param->M2R(k);
-
-               s3tmpik = param->MIXS3(i,k);
-               s3tmpjk = param->MIXS3(j,k);
-
-               IKtmpik = K23_13(T_Real*s3tmpik/param->MIXES3(i,k),
-                                                    s3tmpik*rotmp);
-               IKtmpjk = K23_13(T_Real*s3tmpjk/param->MIXES3(j,k),
-                                                    s3tmpjk*rotmp);
-
-               IK = IKtmpij*IKtmpik*IKtmpjk;
-               A3 += m2i*m2j*m2k*IK*pow(s3tmpij*s3tmpik*s3tmpjk,-1./3.)*
-               param->X(i)*param->X(j)*param->X(k);
-              }
-            }
-          }
-            A3 = A3*32.*sqrt(14.*PI_1/5.)*
-                  rotmp*rotmp*PI_1*PI_1*PI_1/(135.*T_Real*T2R);
-            AP = A2/(1. - A3/A2);
-         }
-         else AP = 0.;
-
-        // induced interaction
-        A1 = 0.;
-        for ( i=0; i<param->NCmp(); i++ )
-        {
-         // itmp=param->ind(i);
-          iatmp = param->A(i);
-          imtmp = param->M2R(i);
-          for ( j=0; j<param->NCmp(); j++ )
-          {
-            // jtmp=param->ind(j);
-            jatmp = param->A(j);
-            jmtmp = param->M2R(j);
-
-            s3tmp = param->MIXS3(i,j);
-            Jind = J6LJ(T_Real*s3tmp/param->MIXES3(i,j),s3tmp*rotmp);
-
-           A1 += (iatmp*jmtmp + jatmp*imtmp)
-                  *Jind*param->X(i)*param->X(j)/s3tmp;
-          }
-        }
-        A1 = -A1*TWOPI*rotmp/T_Real;
-// A1=-A1*FOURPI*rotmp/T_Real;
-// A1=0.;
-
-      }  // end of polar contribution
-
-     FF = A0 + A1 + AP;
-     //printf("%g %g %g %g %g",A0,A1,A2,A3,AP);
-     //exit(1) ;
-
-    return FF;
-  }
-
-
-
-double TCGFcalc::UTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param )
-{
-  double T /*,ro,s3 */;
-  double delta = DELTA;
-  double a0,a1,beta0,beta1,eps;
-  eps = param->EMIX();
-  T = T_Real/eps;
-
-  beta0 = 1./T;
-  beta1 = beta0*(1.+delta);
-  a1 = FTOTALMIX((1./beta1)*eps,ro_Real,param);
-  a0 = FTOTALMIX(T_Real,ro_Real,param);
-  return (a1-a0)/(beta1-beta0);
- }
-
-
-
-double TCGFcalc::ZTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param )
- {
-  double delta = DELTA;
-  double a0,a1;
-  a1 = FTOTALMIX(T_Real,ro_Real*(1.+delta),param);
-  a0 = FTOTALMIX(T_Real,ro_Real,param);
-
-  return 1.+(a1-a0)/delta;
- }
-
-
-
-double TCGFcalc::PTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param )
- {
-  double Z;
-    Z = ZTOTALMIX(T_Real,ro_Real,param);
-    return Z*R*T_Real*ro_Real;
- }
-
-
-
-/// melting density
-double TCGFcalc::Melt( double T )
- {
-
-    return T*0.+.9;
-
- }
-
-
-
-double TCGFcalc::Melt2(double T)
- {
-    return T*0.+3.;
- }
-
-
- #define FIRSTSEED (15)
- #define ROMIN (1.E-2)
- #define NPOINT (5)
-
-
-
-void  TCGFcalc::choose( double *pres, double P,unsigned long int &x1,unsigned long int &x2 )
- {
-  unsigned long int i;
-  double deltam = -10000000.,tmp;
-  double deltap = 10000000.;
-
-  for ( i=0; i<NPOINT; i++ )
-  {
-    tmp = P-pres[i];
-
-    if ( tmp>0. )
-    {
-       if ( tmp<deltap )
-       {
-        deltap=tmp;
-        x1 = i;
-       }
-    }
-    else
-    {
-       if ( tmp>deltam )
-       {
-        deltam=tmp;
-        x2 = i;
-       }
-    }
-  }
-     return ;
- }
-
-
-
-double TCGFcalc::ROTOTALMIX( double P,double TT,EOSPARAM* param )
- {
-     unsigned long int i;
-     double T /*,ro*/;
-     double fact, fact0, romax, dro, roarr[FIRSTSEED];
-     double Ptmp[FIRSTSEED], ro0, ro1, rotest, PP0, PP1 /* ,Ptest */;
-     double a,b;
-     double inttofloat;
-     double f[4],xx[4],ff,dens[5],pres[5];
-     unsigned long int x1=0L,x2=0L;
-// double ptmp;
-
-     T = TT/param->EMIX();
-     fact0 = 1./(param->S3MIX()*NA);
-     fact = R*TT*fact0;
-
-     romax = Melt(T);
-     inttofloat = FIRSTSEED-1;
-     dro = (romax-ROMIN)/inttofloat;
-     roarr[0] = ROMIN;
-     roarr[1] = 2.*ROMIN;
-
-     for ( i=2; i<FIRSTSEED; i++)
-     {
-       inttofloat = i;
-       roarr[i] = ROMIN+inttofloat*dro;
-     }
-
-     for ( i=0; i<FIRSTSEED; i++)
-     {
-      Ptmp[i] = ZTOTALMIX(TT,roarr[i]*fact0,param);
-      Ptmp[i] *= roarr[i] * fact;
-      if ( Ptmp[i] > P )
-      {
-        break;
-      }
-     }
-
-     if ( i==0 )  // Uses aproximation of ideal gas
-     {
-            return P/(R*TT);
-     }
-
-     // additional high pressure inteval
-     if ( i==FIRSTSEED )
-     {
-
-     // roarr[0]=romax-0.0001;
-     roarr[0] = roarr[FIRSTSEED-1];
-     Ptmp[0] = Ptmp[FIRSTSEED-1];
-
-     romax = Melt2(T);
-     inttofloat = FIRSTSEED-1;
-     dro = (romax-ROMIN)/inttofloat;
-     for ( i=1; i<FIRSTSEED; i++)
-     {
-       inttofloat = i;
-       roarr[i] = ROMIN+inttofloat*dro;
-     }
-
-     for ( i=1; i<FIRSTSEED; i++)
-     {
-      Ptmp[i] = ZTOTALMIX(TT,roarr[i]*fact0,param)*roarr[i]*fact;
-      if ( Ptmp[i]>P )
-      {
-        break;
-      }
-     }
-
-     if ( i==FIRSTSEED || i==0 )
-     {
-         solmod_logger->error("CG fluid: no solution found - the pressure is too high for this model. Try: lower the pressure or use another fluid model.");
-         // exit(1);
-         return (-1.0);
-     }
-     }
-
-     ro0 = roarr[i-1];
-     ro1 = roarr[i];
-     PP0 = Ptmp[i-1];
-     PP1 = Ptmp[i];
-     i = 0;
-
-   while ( i++<20 )
-   {
-     // Start interp
-     ff = ro0;
-     dens[0] = ro0;
-     dens[1] = ro1;
-     pres[0] = PP0;
-     pres[1] = PP1;
-
-     // first order
-     xx[0] = P-pres[0];
-     f[0] = (dens[1]-dens[0])/(pres[1]-pres[0]);
-     ff += f[0]*xx[0];
-
-     // second order
-     dens[2] = ff;
-     pres[2] = ZTOTALMIX(TT,ff*fact0,param)*ff*fact;
-
-     if ( fabs(pres[2]-P)<1E-5 )
-     {
-       return ff*fact0;
-     }
-
-     xx[1] = xx[0]*(P-pres[1]);
-     f[1] = (dens[2]-dens[1])/(pres[2]-pres[1]);
-
-     f[0] = (f[1]-f[0])/(pres[2]-pres[0]);
-     ff += f[0]*xx[1];
-
-     // third order
-     dens[3] = ff;
-     pres[3] = ZTOTALMIX(TT,ff*fact0,param)*ff*fact;
-     if ( fabs(pres[3]-P)<1E-6 )
-     {
-      return ff*fact0;
-     }
-     xx[2] = xx[1]*(P-pres[2]);
-     f[2] = (dens[3]-dens[2])/(pres[3]-pres[2]);
-     f[1] = (f[2]-f[1])/(pres[3]-pres[1]);
-     f[0] = (f[1]-f[0])/(pres[3]-pres[0]);
-     ff += f[0]*xx[2];
-     dens[4] = ff;
-     pres[4] = ZTOTALMIX(TT,ff*fact0,param)*ff*fact;
-     if ( fabs(pres[4]-P)<1e-6 )
-     {
-      return ff*fact0;
-     }
-
-     choose(pres,P,x1,x2);
-
-     ro0 = dens[x1];
-     ro1 = dens[x2];
-     PP0 = pres[x1];
-     PP1 = pres[x2];
-
-      if ( fabs((ro1-ro0))<0.001 )
-      {
-          a = (PP1-PP0)/(ro1-ro0);
-          b = PP1-a*ro1;
-          rotest = (P-b)/a;
-          return rotest*(fact0);
-      }
-   }
-        //return 10.;
-         /// bad result
-
-          a = (PP1-PP0)/(ro1-ro0);
-          b = PP1-a*ro1;
-          rotest = (P-b)/a;
-          return rotest*(fact0);
-
- }
 
 
 /// calculates properties of pure fluids when called from DCthermo
