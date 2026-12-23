@@ -87,6 +87,8 @@ The GEMS3K IPM solver runs in AIA and SIA. It also runs as the first part of HOP
 7. **Optima finish.** This step needs a build with Optima (`pa_NativeOptimaFinish`).
    - A solid can be left out of the result but still tend to form. Then Optima finishes the result.
      GEMS3K keeps the new result only if it is better.
+   - The solver can remove a dissolved species, for example O2, that still tends to form. Then the redox level is
+     wrong and the solids can change. Optima also finishes this result.
    - The descent can stop at its iteration limit. It can also stop when it cannot solve its equations.
      Then Optima finishes the result from that point.
    - The amount of a dissolved species can disagree with its activity. Then Optima also finishes the result.
