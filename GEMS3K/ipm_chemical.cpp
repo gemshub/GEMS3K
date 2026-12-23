@@ -845,7 +845,7 @@ double TMultiBase::GXofXLastScale()
 
 /// G(X) of the amounts pm.X with the phase totals pm.XF and pm.XFA, using the solver's rules for which phases and species
 /// count. Trial = true: the trial energies pm.G[], and pm.logXw / pm.logYFk are set as the solver expects. Trial = false: the
-/// converged energies G0 + fDQF + F0 (the same on every solver path), and no member is written.
+/// converged energies G0 + fDQF + activity term (the same on every solver path), and no member is written.
 template<bool Trial>
 double TMultiBase::GibbsSumOfX()
 {
@@ -856,6 +856,11 @@ double TMultiBase::GibbsSumOfX()
     j = 0;
     for( k=0; k<pm.FI; k++ )
     { // loop for phases
+        // F0 is damped by the smoothing and can lag behind: the energy of the answer takes the activity coefficients themselves.
+        // For sorption phases F0 also holds the surface terms.
+        const char ph = pm.PHC[k];
+        const bool fromGamma = !Trial && k < pm.FIs && ( ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_FLUID || ph == PH_PLASMA
+                               || ph == PH_LIQUID || ph == PH_SIMELT || ph == PH_HCARBL || ph == PH_SINCOND || ph == PH_SINDIS );
         i = j + pm.L1[k];
         logXw = -101.;
         XFw = 0.0;  // mole amount of the solvent/sorbent
@@ -886,7 +891,7 @@ double TMultiBase::GibbsSumOfX()
             x = pm.X[j];
             if( x < pm.DcMinM )
                 continue;
-            Gj = Trial ? pm.G[j] : pm.G0[j] + pm.fDQF[j] + pm.F0[j];
+            Gj = Trial ? pm.G[j] : pm.G0[j] + pm.fDQF[j] + ( fromGamma ? pm.lnGmM[j] + pm.lnGam[j] : pm.F0[j] );
             switch( pm.DCCW[j] )
             {
             case DC_ASYM_SPECIES:
@@ -915,6 +920,11 @@ NEXT_PHASE:
     return FX;
 }
 
+double TMultiBase::AnswerGibbsEnergy()
+{
+    return GibbsSumOfX<false>();
+}
+
 /// G(X) of the current amounts pm.X, with the phase totals pm.XF and pm.XFA already up to date.
 double TMultiBase::GXofX()
 {
@@ -926,7 +936,7 @@ double TMultiBase::GXofX()
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 /// Total Gibbs energy G(X) of the converged system, in RT units, on a basis identical for every
 /// solver path. Does not use pm.G[]: native's GEM_IPM() resets pm.G[i] = pm.G0[i] on exit, while the
-/// Optima path leaves G0 + fDQF + F0 there; G0 + fDQF + F0 is current on both. Post-solve only: it
+/// Optima path leaves the energies with activity terms there. Post-solve only: it
 /// copies Y into X and refreshes pm.XF/pm.XFA.
 double TMultiBase::TotalGibbsEnergy()
 {

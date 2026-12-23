@@ -1546,6 +1546,8 @@ public:
     /// G0[]+fDQF[]+F0[].
     /// In plain words: the total energy of the answer, the main measure of whether it is right.
     double TotalGibbsEnergy();
+    /// Total Gibbs energy of the amounts pm.X with the activity coefficients of the answer, in RT units. Changes nothing.
+    double AnswerGibbsEnergy();
 
     // ------------------------------------------------------------------------------------
     // Report-only certificate instruments, printed on the CERT trace record. None of them

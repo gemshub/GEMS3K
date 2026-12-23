@@ -4548,6 +4548,11 @@ FORCED_AIA:
            determinacyPhases_ = present;
        }
        StrandedElementCheck();
+       // The energy of the last descent step can belong to earlier activity coefficients: report that of the answer
+       const double gLast = pm.FX;
+       pm.FX = AnswerGibbsEnergy();
+       if( fabs( pm.FX - gLast ) > 1e-9 * std::max( 1., fabs( gLast ) ) )
+           native_trace_decide( "answerenergy last=%.10f answer=%.10f", gLast, pm.FX );
    }
 
    if( pm.MK || pm.PZ ) // no good solution
