@@ -937,14 +937,14 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         }
         case SM_CEF:  // Non-ideal (multi-site) model (CALPHAD)
         {
-                TCEFmod* myPT = new TCEFmod( &sd, pm.G0+jb );
+                TCEFmod* myPT = new TCEFmod( &sd, pm.G0+jb, pm.S0 ? pm.S0+jb : nullptr, pm.Cp0 ? pm.Cp0+jb : nullptr );
                 mySM = myPT;
                 break;
         }
 
         case SM_MBW:
         {
-                TMBWmod* myPT = new TMBWmod( &sd, pm.G0+jb );
+                TMBWmod* myPT = new TMBWmod( &sd, pm.G0+jb, pm.S0 ? pm.S0+jb : nullptr, pm.Cp0 ? pm.Cp0+jb : nullptr );
                 mySM = myPT;
                 break;
         }

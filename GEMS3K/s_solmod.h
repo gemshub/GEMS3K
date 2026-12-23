@@ -1453,6 +1453,8 @@ class TCEFmod: public TSolMod
                 double *Grc;  ///< standard molar reciprocal energies (constant)
                 double *oGf;   ///< molar Gibbs energies of end-member compounds
                 double *G0f;   ///< standard molar Gibbs energies of end members (constant)
+                double *S0f;   ///< entropies of the end members, J/K/mol (can be nullptr)
+                double *Cp0f;  ///< heat capacities of the end members, J/K/mol (can be nullptr)
                 double *pyp;  ///< Products of site fractions for end members (CEF mod.) [NComp]
 //            double *pyn;  // Products of site fractions for sites not in the end member [NComp]
                 void alloc_internal();
@@ -1476,13 +1478,13 @@ class TCEFmod: public TSolMod
                 long int IdealMixing(); // NSergii: added by Nichenko to rewrite the ideal part contribution
                 long int CalcSiteFractions(); // NSergii:
                 long int SLatt(const long int m);
-                double Hmix(); // NSergii:
+                double Hmix( const double* W );  ///< Sum of the interactions with the values W, one per parameter
                 double Gref();
                 double idealSmix();
         public:
 
                 /// Constructor
-                TCEFmod( SolutionData *sd, double *G0 );
+                TCEFmod( SolutionData *sd, double *G0, double *S0 = nullptr, double *Cp0 = nullptr );
 
                 /// Destructor
                 ~TCEFmod();
@@ -1524,6 +1526,8 @@ class TMBWmod: public TSolMod
                 double *Grc;  ///< standard molar reciprocal energies (constant)
                 double *oGf;   ///< molar Gibbs energies of end-member compounds
                 double *G0f;   ///< standard molar Gibbs energies of end members (constant)
+                double *S0f;   ///< entropies of the end members, J/K/mol (can be nullptr)
+                double *Cp0f;  ///< heat capacities of the end members, J/K/mol (can be nullptr)
                 double *pyp;  ///< Products of site fractions for end members (CEF mod.) [NComp]
 //            double *pyn;  // Products of site fractions for sites not in the end member [NComp]
                 void alloc_internal();
@@ -1549,14 +1553,14 @@ class TMBWmod: public TSolMod
                 long int SLatt(const long int m);
                 double Gmix(); // NSergii:
                 //double calcGex();
-                double Hmix();
+                double Hmix( const double* W );  ///< Sum of the interactions with the values W, one per parameter
                 double Gref();
                 //double Gidmix();
                 double idealSmix();
         public:
 
                 /// Constructor
-                TMBWmod( SolutionData *sd, double *G0 );
+                TMBWmod( SolutionData *sd, double *G0, double *S0 = nullptr, double *Cp0 = nullptr );
 
                 /// Destructor
                 ~TMBWmod();

@@ -2597,11 +2597,13 @@ long int TBerman::ExcessPart()
 //=============================================================================================
 
 // Generic constructor for the TCEFmod class
-TCEFmod::TCEFmod( SolutionData *sd, double *G0 ):
+TCEFmod::TCEFmod( SolutionData *sd, double *G0, double *S0, double *Cp0 ):
                 TSolMod( sd )
 {
     alloc_internal();
     G0f = G0;
+    S0f = S0;
+    Cp0f = Cp0;
 }
 
 TCEFmod::~TCEFmod()
@@ -2704,7 +2706,7 @@ long int TCEFmod::PTparam( )
         Wu[ip] = aIPc[NPcoef*ip];
         Ws[ip] = aIPc[NPcoef*ip+1];
         Wc[ip] = aIPc[NPcoef*ip+2];
-        Wv[ip] = aIPc[NPcoef*ip+3];
+        Wv[ip] = NPcoef > 3 ? aIPc[NPcoef*ip+3] : 0.;   // the pressure coefficient is optional
         Wpt[ip] = Wu[ip] + Ws[ip]*Tk + Wc[ip]*Tk*log(Tk) + Wv[ip]*Pbar;
         // Lucas 2007 eq 5.66, Wv and Wc terms added for consistency with petrology
         aIP[ip] = Wpt[ip];
@@ -2828,23 +2830,33 @@ long int TCEFmod::IdealMixing() {
     return 0;
 }
 
+/// Bulk excess properties per mole of phase, without the ideal part (IdealProp() gives it): the interactions with
+/// W = Wu + Ws*T + Wc*T*ln(T) + Wv*P and, if it is used, the reciprocal part.
 long int TCEFmod::ExcessProp( double *Zex ) {
-    // check and add calculation of excess properties here
-//    long int ip, s1, s2, d, e, f;
-    double v, u;  // , g, s;
-
-    if ( NPcoef < 3 || NPar < 1 || NComp < 2 || MaxOrd < 2 || !x || !lnGamma )
+    if ( NPcoef < 3 || NPar < 1 || NComp < 2 || MaxOrd < 4 || !x || !lnGamma )
             return 1;
+    CalcSiteFractions();
 
-    // calculate bulk phase excess properties
-    v = 0.0; u = 0.0;
+    Gex  = Hmix( Wpt );
+    CPex = -Hmix( Wc );
+    Sex  = -Hmix( Ws ) + CPex*( 1. + log( Tk ) );
+    Vex  = Hmix( Wv );
 
-    Gex  = Hmix() + idealSmix() * Tk * R_CONST;//g;
-    Sex  = - R_CONST * idealSmix();// - ideal_conf_entropy();
-    CPex = 0.0;
-    Vex  = v;
-    Uex  = u;
-    Hex  = Hmix();//Uex + Vex*Pbar;
+    // Reciprocal part: the end members in the proportions of the site fractions, less the end members as they are
+    if( MixCode == MR_B_RCPT_ && NSub > 0 && NSub <= 6 )
+        for( long int j=0; j<NComp; j++ )
+        {
+            const double w = PYproduct( j ) - x[j];
+            Gex += w*oGf[j]*R_CONST*Tk;
+            if( S0f )
+                Sex += w*S0f[j];
+            if( Cp0f )
+                CPex += w*Cp0f[j];
+            if( aVol )
+                Vex += w*aVol[j]/10.;   // cm3/mol to J/bar/mol
+        }
+
+    Hex  = Gex + Tk*Sex;
     Aex  = Gex - Vex*Pbar;
     Uex  = Hex - Vex*Pbar;
 
@@ -3020,7 +3032,7 @@ long int TCEFmod::ExcessPart() {
     }
 
     // calculating activity coefficients
-    H_mix = Hmix();
+    H_mix = Hmix( Wpt );
 
     for( j=0; j<NComp; j++) {
         lnGamEx[j] = 0.;
@@ -3132,7 +3144,7 @@ long int TCEFmod::em_howmany( long int s, long int m )
     return jc;
 }
 
-double TCEFmod::Hmix(){
+double TCEFmod::Hmix( const double* W ){
     long int sk, k, pm, ip;
     double G_exc, PY;
 
@@ -3153,7 +3165,7 @@ double TCEFmod::Hmix(){
             }
         }
 
-        G_exc += PY * Wpt[ip];
+        G_exc += PY * W[ip];
     }  // ip
     return G_exc;
 }
@@ -3166,11 +3178,13 @@ double TCEFmod::Hmix(){
 //=============================================================================================
 
 // Generic constructor for the TMBWmod class
-TMBWmod::TMBWmod( SolutionData *sd, double *G0 ):
+TMBWmod::TMBWmod( SolutionData *sd, double *G0, double *S0, double *Cp0 ):
                 TSolMod( sd )
 {
     alloc_internal();
     G0f = G0;
+    S0f = S0;
+    Cp0f = Cp0;
 }
 
 TMBWmod::~TMBWmod()
@@ -3273,7 +3287,7 @@ long int TMBWmod::PTparam( )
         Wu[ip] = aIPc[NPcoef*ip];
         Ws[ip] = aIPc[NPcoef*ip+1];
         Wc[ip] = aIPc[NPcoef*ip+2];
-        Wv[ip] = aIPc[NPcoef*ip+3];
+        Wv[ip] = NPcoef > 3 ? aIPc[NPcoef*ip+3] : 0.;   // the pressure coefficient is optional
         Wpt[ip] = Wu[ip] + Ws[ip]*Tk + Wc[ip]*Tk*log(Tk) + Wv[ip]*Pbar;
         // Lucas 2007 eq 5.66, Wv and Wc terms added for consistency with petrology
         aIP[ip] = Wpt[ip];
@@ -3400,33 +3414,19 @@ long int TMBWmod::IdealMixing() {
     return 0;
 }
 
+/// Bulk excess properties per mole of phase, without the ideal part (IdealProp() gives it): the interactions with
+/// W = Wu + Ws*T + Wc*T*ln(T) + Wv*P and no reciprocal part.
 long int TMBWmod::ExcessProp( double *Zex ) {
-    // check and add calculation of excess properties here
-    //long int ip, s1, s2, d, e, f;
-    double  v, u;
-
-    if ( NPcoef < 3 || NPar < 1 || NComp < 2 || MaxOrd < 2 || !x || !lnGamma )
+    if ( NPcoef < 3 || NPar < 1 || NComp < 2 || MaxOrd < 4 || !x || !lnGamma )
             return 1;
+    CalcSiteFractions();
 
-    // calculate bulk phase excess properties
-    v = 0.0; u = 0.0;
+    Gex  = Hmix( Wpt );
+    CPex = -Hmix( Wc );
+    Sex  = -Hmix( Ws ) + CPex*( 1. + log( Tk ) );
+    Vex  = Hmix( Wv );
 
-    /*for (ip=0; ip<NPar; ip++)
-    {
-        s1 = aIPx[MaxOrd*ip];   //
-        s2 = 1 - s1;
-
-        d = aIPx[MaxOrd*ip+1];
-        e = aIPx[MaxOrd*ip+2];
-        f = aIPx[MaxOrd*ip+3];
-    }*/
-
-    Gex  = Hmix() + idealSmix() * Tk * R_CONST;//g;
-    Sex  = - R_CONST * idealSmix();// - ideal_conf_entropy();
-    CPex = 0.0;
-    Vex  = v;
-    Uex  = u;
-    Hex  = Hmix();//Uex + Vex*Pbar;
+    Hex  = Gex + Tk*Sex;
     Aex  = Gex - Vex*Pbar;
     Uex  = Hex - Vex*Pbar;
 
@@ -3556,7 +3556,7 @@ long int TMBWmod::ExcessPart() {
 
 
     // NSergii: Calculation of the excess activity term for each end member
-    H_mix = Hmix();
+    H_mix = Hmix( Wpt );
 
     for( j=0; j<NComp; j++) {
         lnGamEx[j] = 0.;
@@ -3704,7 +3704,7 @@ bool TMBWmod::KronDelta( const long int j, const long int s, const long int m ) 
     return false;
 }
 
-double TMBWmod::Hmix() {
+double TMBWmod::Hmix( const double* W ) {
     int s1, s2,  k, sk, pm, ip, m1, m2, variant;
     double H_mix, PY, PS, Wip;
 
@@ -3716,7 +3716,7 @@ double TMBWmod::Hmix() {
             InCf[pm] = aIPx[ MaxOrd * ip + pm ];
         }
 
-        Wip = Wpt[ip];
+        Wip = W[ip];
         variant = InCf[MaxOrd-1];
 
         switch (variant) {

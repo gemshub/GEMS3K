@@ -760,7 +760,7 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
         }
         case SM_CEF:  // Non-ideal (multi-site) model (CALPHAD)
         {
-                TCEFmod* myPT = new TCEFmod( &sd, act.G0+jb );
+                TCEFmod* myPT = new TCEFmod( &sd, act.G0+jb, act.S0 ? act.S0+jb : nullptr, act.Cp0 ? act.Cp0+jb : nullptr );
                 mySM = (TSolMod*)myPT;
                 break;
         }
