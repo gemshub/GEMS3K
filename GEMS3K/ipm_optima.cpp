@@ -9435,6 +9435,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
             granted( outer >= 0 ? std::min( n, outer + spare ) : n ), trialWas( g_optimaInTrial )
         { g_optimaIterBudget = granted; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
         ~Budget() { const long int used = std::max( 0L, granted - g_optimaIterBudget );
+                    if( outer >= 0 && used > outer ) g_optimaQuickSpare = std::max( 0L, g_optimaQuickSpare - ( used - outer ) );   // charged to the call
                     g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
                     g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
     } budget( 300, fluid ? g_optimaQuickSpare : 0 );

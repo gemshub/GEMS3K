@@ -1799,7 +1799,8 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
         g_optimaIterBudget = budget0 < 0 ? fastCap : std::min( fastCap, budget0 );
         g_optimaQuickDropped = 0;
         const long int budgetSet = g_optimaIterBudget;
-        g_optimaQuickSpare = budget0 < 0 ? 1000000 : budget0 - budgetSet;
+        const long int spareSet = budget0 < 0 ? 1000000 : budget0 - budgetSet;
+        g_optimaQuickSpare = spareSet;
         auto noSpare = onScopeExit( []() { g_optimaQuickSpare = 0; } );   // also on a throw
         const long int allowance0 = g_optimaCapAllowance;   // the repair allowance is not for this attempt
         g_optimaCapAllowance = 0;
@@ -1807,6 +1808,7 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
         g_errorsHandledByCaller++;   // a failed quick try is followed by the full solve
         const long int fast = GEM_run_single( uPrimalSol );
         g_errorsHandledByCaller--;
+        const long int borrowed = spareSet - g_optimaQuickSpare;   // iterations beyond the limit of the quick try
         g_optimaQuickSpare = 0;
         g_optimaFixAccept = false;
         g_optimaCapAllowance = allowance0;
@@ -1863,7 +1865,7 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
             fastAqAbsent = g_aqueousAbsent;
         }
         fastF = pmm->ITF; fastG = pmm->ITG; fastSec = CalcTime; fastFailed = true;
-        g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - used );
+        g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - used - borrowed );
         RestoreNodeData( fastBefore );
         fastBefore.reset();
         g_hydDissolveDone = false;   // the full solve may try the hydrate step on the restored input
