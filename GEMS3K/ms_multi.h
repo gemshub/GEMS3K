@@ -374,6 +374,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// the element totals.
     long int OptimaAcceptRepair = 0;
     /// pa_NativeOptimaFinish: after a native solve (AIA/SIA) where a trace solid phase still tends to grow,
+    /// or a removed dissolved species still tends to form,
     /// finish with Optima from native's answer and keep the result only if it is better; also when native
     /// stops at its iteration limit or its linear system breaks down. The value is the most Optima
     /// iterations allowed. 0 = off, default 500. The finish polish (pa_OptimaFinishPolish) can add up to
@@ -2215,8 +2216,8 @@ protected:
     /// In plain words: flags a fragile system definition, where a phase exists only to host
     /// one element.
     void StrandedElementCheck();
-    /// Warns when a solid phase is present only in a trace amount but still tends to grow:
-    /// the answer may stop short of equilibrium. Read-only.
+    /// Warns when a solid phase is present only in a trace amount but still tends to grow, or when a removed
+    /// dissolved species still tends to form: the answer may stop short of equilibrium. Read-only.
     void TraceGrowthCheck();
     /// After a native solve: a dissolved species whose molality times activity coefficient differs from its
     /// activity by more than 0.01 in log10 asks for the Optima finish (or a warning), as TraceGrowthCheck() does.

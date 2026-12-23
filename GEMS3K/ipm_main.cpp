@@ -4124,13 +4124,42 @@ void TMultiBase::TraceGrowthCheck()
         if( nFound++ < 8 ) listed += ( listed.empty() ? "" : ", " ) + name;
         if( gain > worst ) { worst = gain; kWorst = k; }
     }
-    if( nFound == 0 ) return;
+    // A dissolved species at exactly zero whose potentials ask for a very large amount: it was removed and cannot
+    // come back by itself. For O2 or H2 the redox level then runs away and can shift the solids.
+    long int nZeroed = 0, jZeroed = -1; double worstZeroed = 10.;   // ln of the mole fraction; above any activity term
+    if( pm.PHC[0] == PH_AQUEL && pm.XF[0] > traceAmount )   // not for a trace of water
+        for( long int j = 0; j < pm.L1[0] && j < L; j++ )
+        {
+            if( pm.X[j] > 0. || ( pm.DUL && pm.DUL[j] <= 0. ) || pm.DCC[j] == DC_AQ_ELECTRON ) continue;
+            double s = pm.G0[j] + ( pm.fDQF ? pm.fDQF[j] : 0. );
+            bool canForm = true;                  // all its elements are in the system
+            for( long int i = 0; i < N; i++ )
+            {
+                const double a = pm.A[i + j*N];
+                s -= pm.U[i] * a;
+                if( a > 0. && ( !pm.ICC || ( pm.ICC[i] != IC_CHARGE && pm.ICC[i] != IC_VOLUME ) ) && !( pm.B[i] > 0. ) ) canForm = false;
+            }
+            if( !canForm || !( -s > 10. ) ) continue;
+            nZeroed++;
+            if( -s > worstZeroed ) { worstZeroed = -s; jZeroed = j; }
+        }
+    if( nFound == 0 && nZeroed == 0 ) return;
     trace_growth_stuck = true;
-    trace_growth_note = fmt::format( "{} is absent or only in a trace amount but still tends to form, so the result may stop short of "
-                       "equilibrium{}. Try HOP or AOP for this system.",
-                       trace_safe_name( char_array_to_string( pm.SF[kWorst] + MAXSYMB, MAXPHNAME ) ),
-                       nFound > 1 ? fmt::format( " ({} such phases: {})", nFound, listed ) : std::string() );
-    native_trace_decide( "tracegrowth phases=%ld worstgain=%.3e tol=%.1e list=%s", (long)nFound, worst, tol, listed.c_str() );
+    if( nZeroed > 0 )
+        native_trace_decide( "zeroedgrowth species=%ld worst=%s lnx=%.3e", (long)nZeroed,
+                             trace_safe_name( char_array_to_string( pm.SM[jZeroed], MAXDCNAME ) ).c_str(), worstZeroed );
+    if( nFound == 0 )
+        trace_growth_note = fmt::format( "The dissolved species {} was removed but still tends to form, so the result may stop short of "
+                           "equilibrium. Try HOP or AOP for this system.",
+                           trace_safe_name( char_array_to_string( pm.SM[jZeroed], MAXDCNAME ) ) );
+    else
+    {
+        trace_growth_note = fmt::format( "{} is absent or only in a trace amount but still tends to form, so the result may stop short of "
+                           "equilibrium{}. Try HOP or AOP for this system.",
+                           trace_safe_name( char_array_to_string( pm.SF[kWorst] + MAXSYMB, MAXPHNAME ) ),
+                           nFound > 1 ? fmt::format( " ({} such phases: {})", nFound, listed ) : std::string() );
+        native_trace_decide( "tracegrowth phases=%ld worstgain=%.3e tol=%.1e list=%s", (long)nFound, worst, tol, listed.c_str() );
+    }
 #ifdef USE_OPTIMA_SOLVER
     // The Optima finish reports instead; it does not run when a pH or Eh target is set.
     if( base_param()->NativeOptimaFinish > 0 && ( optima_control_conditions.empty() || native_finish_ignores_target( base_param() ) ) ) return;
