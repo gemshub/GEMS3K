@@ -425,6 +425,7 @@ TMultiBase::CalculateActivityCoefficients( long int LinkMode  )
             jrcpc += (pm.LsMdc2[k*3+1]*pm.L1[k]);
 
         } // k
+        modelParamsChanged_ = false;   // all models now use the present parameters
     }
         ipm_logger->trace("CalculateActivityCoefficients - LINK_TP_MODE");
         break;
@@ -688,7 +689,7 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
 //    sd.NrcPpDC = pm.LsMdc2[k*3+1];
 
     if( phSolMod[k])
-        if(  phSolMod[k]->testSizes( &sd ) )
+        if(  !modelParamsChanged_ && phSolMod[k]->testSizes( &sd ) )
     	{
                 phSolMod[k]->UpdatePT( pm.Tc, pm.P );
                 // the settings can change between calculations: set them again on the reused model

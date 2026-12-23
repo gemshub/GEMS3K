@@ -1281,7 +1281,10 @@ public:
     /// These methods can only be used for the current work node (direct access to GEM IPM data)
     /// \param xPMC is the index of the interaction parameter
     inline void Set_PMc( const double PMc_val, const long int xPMc)
-    { pmm->PMc[xPMc] = PMc_val; load_thermodynamic_data = false; }
+    {
+        if( pmm->PMc[xPMc] != PMc_val ) multi_ptr()->MarkModelParamsChanged();
+        pmm->PMc[xPMc] = PMc_val; load_thermodynamic_data = false;
+    }
 
     /// Gets the value of the interaction parameter.
     inline void Get_PMc( double &PMc_val, const long int xPMc)
@@ -1295,7 +1298,10 @@ public:
     /// These methods can only be used for the current work node (direct access to GEM IPM data)
     /// \param xDMC is the index of the interaction parameter
     inline void Set_DMc( const double DMc_val, const long int xDMc)
-    { pmm->DMc[xDMc] = DMc_val; load_thermodynamic_data = false; }
+    {
+        if( pmm->DMc[xDMc] != DMc_val ) multi_ptr()->MarkModelParamsChanged();
+        pmm->DMc[xDMc] = DMc_val; load_thermodynamic_data = false;
+    }
 
     /// Gets the value of the interaction parameter.
     inline void Get_DMc( double &DMc_val, const long int xDMc)

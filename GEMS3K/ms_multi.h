@@ -2368,6 +2368,11 @@ private:
     long int lastSystemIter = 0;     // IPM iteration at which it was built
     // New members come last and exist in every build: programs built with an older version then still find the members above.
     double hessianFloorTrial_ = -1.; // >= 0: used in place of pa_PhaseHessianFloor (second attempt of OptimaTpdReseed)
+    bool modelParamsChanged_ = false; // a model parameter was changed: the next calculation builds the solution models again
+public:
+    /// Tells the solver that a parameter of a solution model (PMc, DMc) was changed after the models were made.
+    /// Some models keep copies of their parameters, so the next calculation builds the models again, once.
+    void MarkModelParamsChanged() { modelParamsChanged_ = true; }
 };
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

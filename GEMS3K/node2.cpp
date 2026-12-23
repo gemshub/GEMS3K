@@ -1161,6 +1161,7 @@ void TNode::Set_aIPc ( const std::vector<double> aIPc, const long int &ipaIPc, c
     }
     for ( rc=0;rc<(NPar*NPcoef);rc++ )
     {
+        if( pmm->PMc[ ipaIPc + rc ] != aIPc[ rc ] ) multi_ptr()->MarkModelParamsChanged();
         (pmm->PMc[ ipaIPc + rc ]) = aIPc[ rc ];		// pointer to list of indices of interaction param coeffs, NPar * MaxOrd
     }
 }
@@ -1222,6 +1223,7 @@ void TNode::Set_aDCc( const std::vector<double> aDCc, const long int &ipaDCc, co
     }
     for ( rc=0;rc<(NComp*NP_DC);rc++ )
     {
+        if( pmm->DMc[ ipaDCc + rc ] != aDCc[ rc ] ) multi_ptr()->MarkModelParamsChanged();
         (pmm->DMc[ ipaDCc + rc ]) = aDCc[ rc ];		// end-member param coeffs, NComp * NP_DC
     }
 }
