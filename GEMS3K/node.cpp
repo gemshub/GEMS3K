@@ -360,6 +360,66 @@ std::string TNode::BulkAmountError() const
                         "or remove the element and its species from the system.", list, minB );
 }
 
+// pa_FixedAmountCheck: with a pH and an Eh target, the activities of H+ and of the electron give the pressures of H2 and O2 over
+// water. Above the total pressure the gas would form without end and use up the water, so no solve can reach the target.
+// A limit is used only if the gas can form: a species without an upper limit, in an ideal gas phase or at up to 10 bar.
+std::string TNode::EhTargetError() const
+{
+#ifdef USE_OPTIMA_SOLVER
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) || !modeUsesTargets( CNode->NodeStatusCH ) || CNode->dt > 0. )
+        return "";
+    double pH = NAN, Eh = NAN;
+    for( const auto& c : multi_ptr()->GetControlConditions() )
+    {
+        if( c.name == "pH" ) pH = c.target;
+        else if( c.name == "Eh" ) Eh = c.target;
+    }
+    const double TK = CNode->TK, Pbar = CNode->P / bar_to_Pa;
+    if( !std::isfinite( pH ) || !std::isfinite( Eh ) || CSD->ccPH[0] != PH_AQUEL || !( TK > 0. ) || !( Pbar > 1e-5 ) )
+        return "";
+    const long int N = CSD->nIC, iH = IC_name_to_xCH( "H" ), iO = IC_name_to_xCH( "O" ), jH = DC_name_to_xCH( "H+" ), jW = pmm->LO;
+    if( iH < 0 || iO < 0 || jH < 0 || jW < 0 || jW >= CSD->nDCinPH[0] )
+        return "";
+    // the gas species with two atoms of the element and nothing else
+    auto gasOf = [&]( long int iEl ) -> long int {
+        for( long int k = 0, j0 = 0; k < CSD->nPS; j0 += CSD->nDCinPH[k], k++ )
+        {
+            if( CSD->ccPH[k] != PH_GASMIX && CSD->ccPH[k] != PH_FLUID ) continue;
+            if( pmm->sMod[k][SPHAS_TYP] != SM_IDEAL && Pbar > 10. ) continue;
+            for( long int j = j0; j < j0 + CSD->nDCinPH[k]; j++ )
+            {
+                bool only = CSD->A[ iEl + j*N ] == 2.;
+                for( long int i = 0; i < N && only; i++ ) only = i == iEl || CSD->A[ i + j*N ] == 0.;
+                if( !only ) continue;
+                const long int jDB = DC_xCH_to_xDB( j );
+                if( ( jDB >= 0 ? CNode->dul[jDB] : pmm->DUL[j] ) >= 1e6 ) return j;
+            }
+        }
+        return -1; };
+    const long int jH2 = gasOf( iH ), jO2 = gasOf( iO );
+    if( jH2 < 0 && jO2 < 0 )
+        return "";
+    // potentials in RT units; the electron potential is Eh over volt (the scale of the Eh target)
+    const double volt = 0.000086 * TK, muH = InputG0RT( jH ) - pH * std::log( 10. ), muW = InputG0RT( jW ), lnP = std::log( Pbar );
+    const double low = jH2 < 0 ? NAN : volt * ( muH - 0.5 * ( InputG0RT( jH2 ) + lnP ) );
+    const double high = jO2 < 0 ? NAN : volt * ( muH + 0.25 * ( InputG0RT( jO2 ) + lnP ) - 0.5 * muW );
+    // The lower limit does not depend on the water activity. The upper one does: O2 can use up water until a brine is left, so
+    // a target above it can still be reached. It is refused only where the water activity would be below 0.001.
+    const bool tooLow = Eh < low - 2e-4, tooHigh = Eh > high - 0.5 * volt * std::log( 1e-3 );
+    if( !tooLow && !tooHigh )
+        return "";
+    native_trace_decide( "ehwindow pH=%g Eh=%g low=%.5f high=%.5f", pH, Eh, low, high );
+    std::string range;
+    if( std::isfinite( low ) ) range += fmt::format( "from {:.3f} V", low );
+    if( std::isfinite( high ) ) range += fmt::format( "{}to {:.3f} V", range.empty() ? "" : " ", high );
+    return fmt::format( "The Eh target {:g} V cannot be reached at pH {:g}: water is not stable there. {} would form at more than the "
+                        "total pressure of {:.3g} bar and use up the water. At this pH, temperature ({:.1f} C) and pressure, Eh can be {}. "
+                        "Choose a target in this range.", Eh, pH, tooLow ? "H2 gas" : "O2 gas", Pbar, TK - C_to_K, range );
+#else
+    return "";
+#endif
+}
+
 // pa_FixedAmountCheck: the lower limits of the species must not need more of an element than the bulk holds
 std::string TNode::FixedAmountError() const
 {
@@ -458,6 +518,8 @@ const FailureCodeInfo kFailureCodes[] = {
       "Check the limits of the species named in the message." },
     { "E18IPM", "The activity coefficients could not be computed in the warm start.",
       "Use a cold start (AIA or AOP)." },
+    { "E21IPM", "The Eh target is outside the stability range of water at the pH target.",
+      "Choose an Eh inside the range that the message gives, or change the pH target." },
     { "E20IPM", "The amount of an element is zero, negative or too small.",
       "Set a small positive amount, for example 1e-9 mol, or remove the element and its species." },
     { "W21IPM", "The Optima answer failed the checks of GEMS3K (mass balance, optimality or phase stability).",
@@ -572,7 +634,7 @@ void TNode::ReportFailure( long int requested, long int st )
         }
     }
     // an input error is not helped by another mode
-    const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E93IPM";
+    const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E21IPM" || code == "E93IPM";
     if( !inputError && !modesShown && !otherModes.empty() )
         r += "Also try: " + otherModes + ".\n";
     // elements below the Optima floor amount: their dual is not fixed, which can make a finish or rescue by Optima fail
@@ -846,11 +908,15 @@ long int TNode::GEM_run( bool uPrimalSol )
         if( e[0] != requested )
             continue;
         ipmlog_error.clear();   // the message of an earlier call is not reported for this one
-        const std::string bad = BulkAmountError();
+        std::string bad = BulkAmountError();
+        const bool badBulk = !bad.empty();
+        if( !badBulk )
+            bad = EhTargetError();
         if( bad.empty() )
             break;
-        ipmlog_error = "E20IPM: Input: " + bad;
-        native_trace_decide( "badbulk" );
+        ipmlog_error = ( badBulk ? "E20IPM: Input: " : "E21IPM: Input: " ) + bad;
+        if( badBulk )
+            native_trace_decide( "badbulk" );
         CNode->NodeStatusCH = e[1];
         // no solve ran: the counters of this call are zero
         CNode->IterDone = 0;

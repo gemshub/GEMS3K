@@ -646,6 +646,27 @@ bool TNode::load_ThermoEngine(const std::string &thermo_file_or_string)
 }
 
 
+double TNode::InputG0RT( long int xCH ) const
+{
+    const double TK = CNode->TK, P = CNode->P;
+#ifndef NO_THERMOFUN
+    if( thermo_engine.get() )
+    {
+        static thread_local double funP;   // ThermoFun keeps a reference to P, see load_all_thermodynamic_from_thermo()
+        funP = P;
+        try
+        {
+            const std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[xCH], pmm->DCC[xCH] );
+            return thermo_engine->thermoPropertiesSubstance( TK, funP, symbol ).gibbs_energy.val / ( R_CONSTANT * TK );
+        }
+        catch( const std::exception& ) { return std::numeric_limits<double>::quiet_NaN(); }
+    }
+#endif
+    if( !check_TP( TK, P ) )
+        return std::numeric_limits<double>::quiet_NaN();
+    return DC_G0( xCH, P, TK, true );
+}
+
 bool TNode::load_all_thermodynamic_from_thermo( double TK, double PPa )
 {
 #ifndef NO_THERMOFUN

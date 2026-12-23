@@ -4127,7 +4127,8 @@ void TMultiBase::TraceGrowthCheck()
     // A dissolved species at exactly zero whose potentials ask for a very large amount: it was removed and cannot
     // come back by itself. For O2 or H2 the redox level then runs away and can shift the solids.
     long int nZeroed = 0, jZeroed = -1; double worstZeroed = 10.;   // ln of the mole fraction; above any activity term
-    if( pm.PHC[0] == PH_AQUEL && pm.XF[0] > traceAmount )   // not for a trace of water
+    // The phase cleanup has met such a species in this call, or the scan is not needed. Not for a trace of water.
+    if( zeroedAsksMore_ && pm.PHC[0] == PH_AQUEL && pm.XF[0] > traceAmount )
         for( long int j = 0; j < pm.L1[0] && j < L; j++ )
         {
             if( pm.X[j] > 0. || ( pm.DUL && pm.DUL[j] <= 0. ) || pm.DCC[j] == DC_AQ_ELECTRON ) continue;

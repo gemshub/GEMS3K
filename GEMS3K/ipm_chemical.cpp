@@ -1897,6 +1897,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                   {   if( !( pm.EMU[j] <= 1. ) )
                       {   native_trace_decide( "cleanupraise skipped species=%s emu=%.6e",
                                                char_array_to_string( pm.SM[j], MAXDCNAME ).c_str(), pm.EMU[j] );
+                          if( pm.PHC[k] == PH_AQUEL ) zeroedAsksMore_ = true;   // TraceGrowthCheck() looks at the answer
                           YjCleaned = 0.; }
                       else
                       {   double cap = -1.;

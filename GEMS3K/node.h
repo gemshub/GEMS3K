@@ -1492,6 +1492,11 @@ protected:
     void WarnIfSystemTooLarge();
     /// Message that names each element with an amount below pa_DB (zero or negative included), or empty.
     std::string BulkAmountError() const;
+    /// pa_FixedAmountCheck: why the Eh target cannot be reached together with the pH target, or an empty text: the target
+    /// would need more H2 or O2 pressure than the total pressure, so water would be used up. The text gives the Eh range.
+    std::string EhTargetError() const;
+    /// G0/RT of a species at the T and P of the node, from ThermoFun or the DATACH table; NaN if there is none.
+    double InputG0RT( long int xCH ) const;
     std::string FixedAmountError() const;
     /// Build the failure report of a call, log it within the report limit, and write a dump within the dump limit.
     void ReportFailure( long int requested, long int st );

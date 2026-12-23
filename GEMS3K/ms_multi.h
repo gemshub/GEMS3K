@@ -657,7 +657,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int OptimaPolishGiveUp = 10;
     /// pa_IpmWarmMbrOptima: GEMS3K IPM solver, warm start: when the mass balance refinement fails after a phase change, Optima continues from that state before a cold start is tried. 0 = off.
     long int IpmWarmMbrOptima = 1;
-    /// pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error. 0 = off.
+    /// pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error;
+    /// also a call with an Eh target where water is not stable at the pH target. 0 = off.
     long int FixedAmountCheck = 1;
     /// pa_NativeRescueCap: GEMS3K IPM solver: the first Optima attempt after a stop without progress gets this step limit (at least pa_NativeOptimaFinish). 0 = pa_NativeOptimaFinish.
     long int NativeRescueCap = 2000;
@@ -2376,6 +2377,9 @@ public:
     /// Tells the solver that a parameter of a solution model (PMc, DMc) was changed after the models were made.
     /// Some models keep copies of their parameters, so the next calculation builds the models again, once.
     void MarkModelParamsChanged() { modelParamsChanged_ = true; }
+private:
+    bool zeroedAsksMore_ = false;     // the phase cleanup met a zeroed dissolved species that asks for more than all of its phase
+public:
 };
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
