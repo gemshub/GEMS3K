@@ -1515,8 +1515,8 @@ class TCEFmod: public TSolMod
 
 // -------------------------------------------------------------------------------------
 // TEST MODEL
-// Modified Bragg-Williams model, [Vinograd et al. 2018]
-// Emulation of short-range ordering within the frame of the Bragg-Williams model: Application to the solid solution of calcite and magnesite"
+// Modified Bragg-Williams model: Liu, Vinograd, Nichenko, Kulik, Lu, Winkler (2019), Emulation of short-range ordering within the
+// Compound Energy Formalism: Application to the calcite-magnesite solid solution. Calphad 64, 115-125, doi:10.1016/j.calphad.2018.11.012
 
 class TMBWmod: public TSolMod
 {

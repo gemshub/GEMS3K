@@ -3174,7 +3174,8 @@ double TCEFmod::Hmix( const double* W ){
 //=============================================================================================
 // TEST MODEL
 // Modified Bragg Williams model (MBW) for multi-component sublattice solid solutions
-// Emulation of short-range ordering within the frame of the Bragg-Williams model: Application to the solid solution of calcite and magnesite"
+// Reference: Liu, Vinograd, Nichenko, Kulik, Lu, Winkler (2019), Emulation of short-range ordering within the Compound Energy
+// Formalism: Application to the calcite-magnesite solid solution. Calphad 64, 115-125, doi:10.1016/j.calphad.2018.11.012
 //=============================================================================================
 
 // Generic constructor for the TMBWmod class
@@ -3415,7 +3416,7 @@ long int TMBWmod::IdealMixing() {
 }
 
 /// Bulk excess properties per mole of phase, without the ideal part (IdealProp() gives it): the interactions with
-/// W = Wu + Ws*T + Wc*T*ln(T) + Wv*P and no reciprocal part.
+/// W = Wu + Ws*T + Wc*T*ln(T) + Wv*P and, if it is used, the reciprocal part.
 long int TMBWmod::ExcessProp( double *Zex ) {
     if ( NPcoef < 3 || NPar < 1 || NComp < 2 || MaxOrd < 4 || !x || !lnGamma )
             return 1;
@@ -3425,6 +3426,20 @@ long int TMBWmod::ExcessProp( double *Zex ) {
     CPex = -Hmix( Wc );
     Sex  = -Hmix( Ws ) + CPex*( 1. + log( Tk ) );
     Vex  = Hmix( Wv );
+
+    // Reciprocal part: the end members in the proportions of the site fractions, less the end members as they are
+    if( MixCode == MR_B_RCPT_ && NSub > 0 && NSub <= 6 )
+        for( long int j=0; j<NComp; j++ )
+        {
+            const double w = PYproduct( j ) - x[j];
+            Gex += w*oGf[j]*R_CONST*Tk;
+            if( S0f )
+                Sex += w*S0f[j];
+            if( Cp0f )
+                CPex += w*Cp0f[j];
+            if( aVol )
+                Vex += w*aVol[j]/10.;   // cm3/mol to J/bar/mol
+        }
 
     Hex  = Gex + Tk*Sex;
     Aex  = Gex - Vex*Pbar;
@@ -3480,32 +3495,21 @@ double TMBWmod::PYproduct( const long int j ) {
     return pyp_j;
 }
 
+// The partial derivative of the reference part G_ref = sum over j of oGf[j] * (product of the site fractions of end member j):
+// G_ref + sum over s of (dG_ref/dy of the moiety of end member i on s - sum over m of y*dG_ref/dy). One moiety per site in an end member.
 double TMBWmod::RefFrameTerm( const long int i, const double G_ref ) {
-    long int j, s, m;
-    double sum_s, dgm_dysis, dgm_dyjs, reftj; //NSergii
-
-    sum_s = 0.0;
-    dgm_dysis = 0.0; dgm_dyjs = 0.0;
-
-    for( s = 0; s < NSub; s++ ) { // Looking through moieties
-
-        dgm_dysis += dGm_dysi(i, s);
-
-        for ( j = 0; j < NComp; j++) {
-            if (j != i) {
-                for( m=0; m < NMoi; m++ ) { // Looking through moieties
-                    if ( KronDelta(j, s, m) ) { // If the moiety is a part of compound j
-                        dgm_dyjs  += y[s][m] * oGf[i];
-                    }
-                }
-            }
-        }
-
-        sum_s = dgm_dysis - dgm_dyjs;
+    double sum_s = 0.0;
+    for( long int m=0; m < NMoi; m++ ) { // Looking through moieties
+        const long int s = Sub[m];
+        if( y[s][m] <= 1.0e-24 )
+            continue;
+        double dG_dy = 0.0;
+        for( long int j=0; j < NComp; j++ )
+            if( KronDelta( j, s, m ) )
+                dG_dy += pyp[j] / y[s][m] * oGf[j];
+        sum_s += ( ( KronDelta( i, s, m ) ? 1. : 0. ) - y[s][m] ) * dG_dy;
     }
-
-    reftj = G_ref + sum_s;
-    return reftj;
+    return G_ref + sum_s;
 }
 
 long int TMBWmod::em_howmany( long int s, long int m ) {
