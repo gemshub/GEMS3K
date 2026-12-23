@@ -225,6 +225,10 @@ public:
     /// report_bad: 1 reports BAD results too, 0 reports only failures without a result, -1 leaves it unchanged.
     static void set_failure_report( bool on, long report_max = -1, long dump_max = -1, int report_bad = -1 );
 
+    /// Warning about a solution phase that would lower the energy at another composition, section "warnings" of the settings
+    /// file, key "phase-split" (default true). Shown once per process.
+    static bool phase_split_warning;
+
     /// Add default logger directory if only the file name
     static std::string with_directory(const std::string& logfile_name);
     /// "~" generally refers to the user's home directory

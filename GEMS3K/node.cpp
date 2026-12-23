@@ -1641,6 +1641,21 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
     if( accept )
         node_logger->debug( "Optima: the answer was not at the minimum ({} {}); solved again without the low-rank step, G lower by {:.3g}",
                             present ? "another composition lowers G for" : "supersaturated absent phase", phase, G1 - G2 );
+    // The kept answer still has a present phase that is unstable against another composition: usually it should be two phases
+    if( accept && !multi_ptr()->AnswerNotAtMinimum( k, drive, present ) )
+        present = false;
+    if( present && !CalculationCancelled() )
+    {
+        const std::string name = trace_safe_name( char_array_to_string( pmm->SF[k] + MAXSYMB, MAXPHNAME ) );
+        static std::atomic<bool> shown{ false };
+        const bool warn = GemsSettings::phase_split_warning && !shown.exchange( true );
+        native_trace_decide( "phasesplit phase=%s tpd=%.3e warned=%d", name.c_str(), drive, warn ? 1 : 0 );
+        if( warn )
+            node_logger->warn( "Phase {} is not stable at its composition: a part of it with another composition would lower the energy. "
+                               "The result may not be the true equilibrium. Such a phase often splits into two. Try: add a second copy of "
+                               "this phase to the project, or check its interaction parameters. (Shown once. To switch this warning off, "
+                               "set \"phase-split\": false in the section \"warnings\" of gems3k-config.json.)", name );
+    }
     return st;
 #endif
 }
