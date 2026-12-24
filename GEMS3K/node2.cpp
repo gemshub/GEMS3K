@@ -360,6 +360,9 @@ double TNode::DC_G0(const long int xCH, const double P, const double TK,  bool n
     long int xTP, jj;
     double G0;
 
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return norm ? sp.G0/(R_CONSTANT * (TK)) : sp.G0;
     if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
@@ -386,6 +389,9 @@ double TNode::DC_V0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double V0;
 
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.V0;
     if( check_TP_table( TK, P ) == false )
         return 0.;
 
@@ -409,6 +415,9 @@ double TNode::DC_H0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double H0;
 
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.H0;
     if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
@@ -431,6 +440,9 @@ double TNode::DC_S0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double s0;
 
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.S0;
     if( check_TP_table( TK, P ) == false )
         return 0.;
 
@@ -453,6 +465,9 @@ double TNode::DC_Cp0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double cp0;
 
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.Cp0;
     if( check_TP_table( TK, P ) == false )
         return 0.;
 
@@ -475,6 +490,9 @@ double TNode::DC_A0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double a0;
 
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.A0;
     if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
@@ -497,6 +515,9 @@ double TNode::DC_U0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double u0;
 
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.U0;
     if( check_TP_table( TK, P ) == false )
         return 7777777.;
 

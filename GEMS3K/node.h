@@ -948,6 +948,7 @@ public:
     /// \param P pressure, Pa
     /// \param TK temperature, Kelvin
     /// \param norm defines in wnich units the value is returned: false - in J/mol; true (default) - in mol/mol
+    /// With ThermoFun data, this and the other standard properties come from ThermoFun, at each T and P (not from the table).
     /// \return G0(P,TK) or 7777777., if TK or P  go beyond the valid lookup array intervals or tolerances.
     double DC_G0(const long int xCH, const double P, const double TK,  bool norm=true) const;
 
@@ -1507,6 +1508,10 @@ protected:
     std::string ImpossibleInputError() const;
     /// G0/RT of a species at the T and P of the node, from ThermoFun or the DATACH table; NaN if there is none.
     double InputG0RT( long int xCH ) const;
+    /// Standard properties of a species, in the units of DC_G0(), DC_V0(), DC_H0(), DC_S0(), DC_Cp0(), DC_A0(), DC_U0().
+    struct StandardProps { double G0 = 0., V0 = 0., H0 = 0., S0 = 0., Cp0 = 0., A0 = 0., U0 = 0.; };
+    /// Calculates them with ThermoFun, the same data as the solver uses; false if there are no ThermoFun data for the species.
+    bool StandardPropsFromThermoFun( long int xCH, double P, double TK, StandardProps& sp ) const;
     std::string FixedAmountError() const;
     /// Build the failure report of a call, log it within the report limit, and write a dump within the dump limit.
     void ReportFailure( long int requested, long int st );

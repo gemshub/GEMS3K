@@ -647,6 +647,33 @@ bool TNode::load_ThermoEngine(const std::string &thermo_file_or_string)
 }
 
 
+bool TNode::StandardPropsFromThermoFun( long int xCH, double P, double TK, StandardProps& sp ) const
+{
+#ifndef NO_THERMOFUN
+    if( !thermo_engine )
+        return false;
+    static thread_local double funP;   // ThermoFun keeps a reference to P, see load_all_thermodynamic_from_thermo()
+    funP = P;
+    try
+    {
+        const std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[xCH], pmm->DCC[xCH] );
+        const auto p = thermo_engine->thermoPropertiesSubstance( TK, funP, symbol );
+        sp.G0 = p.gibbs_energy.val;
+        sp.V0 = p.volume.val * thermofun_settings::volume_to_cm3 * 1e-6;   // cm3/mol to J/Pa
+        sp.H0 = p.enthalpy.val;
+        sp.S0 = p.entropy.val;
+        sp.Cp0 = p.heat_capacity_cp.val;
+        sp.A0 = p.helmholtz_energy.val;
+        sp.U0 = p.internal_energy.val;
+        return true;
+    }
+    catch( const std::exception& ) { return false; }   // the exported table is used
+#else
+    (void)xCH; (void)P; (void)TK; (void)sp;
+    return false;
+#endif
+}
+
 double TNode::InputG0RT( long int xCH ) const
 {
     const double TK = CNode->TK, P = CNode->P;
