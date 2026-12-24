@@ -223,9 +223,26 @@ std::string TNode::system_id() const
     return char_array_to_string(multi_ptr()->GetPM()->stkey, EQ_RKLEN);
 }
 
+// True if the thermodynamic data can be calculated at TK and P. ThermoFun data have no table limits:
+// outside the exported table an info message is written once.
+bool  TNode::check_TP( double TK, double P ) const
+{
+#ifndef NO_THERMOFUN
+    if( thermo_engine )
+    {
+        static std::atomic<bool> told{ false };
+        if( !told && !dbr_dch_api::check_TP(CSD, TK, P).empty() && !told.exchange( true ) )
+            node_logger->info( "T = {} K, P = {} Pa is outside the exported table (T {} to {} K). ThermoFun calculates the properties. "
+                               "Check that its models are valid there. (Shown once.)", TK, P, CSD->TKval[0], CSD->TKval[CSD->nTp-1] );
+        return true;
+    }
+#endif
+    return check_TP_table( TK, P );
+}
+
 // Checks if given temperature TK and pressure P fit within the interpolation
 // intervals of the DATACH lookup arrays (returns true) or not (returns false)
-bool  TNode::check_TP( double TK, double P ) const
+bool  TNode::check_TP_table( double TK, double P ) const
 {
     auto error_mesg = dbr_dch_api::check_TP(CSD, TK, P);
     if( !error_mesg.empty() ) {

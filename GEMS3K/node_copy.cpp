@@ -663,7 +663,7 @@ double TNode::InputG0RT( long int xCH ) const
         catch( const std::exception& ) { return std::numeric_limits<double>::quiet_NaN(); }
     }
 #endif
-    if( !check_TP( TK, P ) )
+    if( !check_TP_table( TK, P ) )
         return std::numeric_limits<double>::quiet_NaN();
     return DC_G0( xCH, P, TK, true );
 }

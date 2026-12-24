@@ -320,7 +320,7 @@ double TNode::Set_DC_G0(const long int xCH, const double P, const double TK, con
 {
     long int xTP, jj;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -360,7 +360,7 @@ double TNode::DC_G0(const long int xCH, const double P, const double TK,  bool n
     long int xTP, jj;
     double G0;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -386,7 +386,7 @@ double TNode::DC_V0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double V0;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -409,7 +409,7 @@ double TNode::DC_H0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double H0;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -431,7 +431,7 @@ double TNode::DC_S0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double s0;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -453,7 +453,7 @@ double TNode::DC_Cp0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double cp0;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -475,7 +475,7 @@ double TNode::DC_A0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double a0;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -497,7 +497,7 @@ double TNode::DC_U0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double u0;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -519,7 +519,7 @@ void TNode::EpsArrayH2Ow( const double P, const double TK, std::vector<double>& 
     EpsAW.resize(5);
     long int nTP = CSD->nTp;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return;
 
     xTP = check_grid_TP( TK, P );
@@ -557,7 +557,7 @@ void TNode::DensArrayH2Ow( const double P, const double TK, std::vector<double>&
     DensAW.resize(5);
     long int nTP = CSD->nTp;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         if( P > 1e-5 )
             return;
 
@@ -599,7 +599,7 @@ double TNode::EpsH2Ow(const double P, const double TK)
     long int xTP, jj;
     double epsW;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -620,7 +620,7 @@ double TNode::DenH2Ow(const double P, const double TK)
     long int xTP, jj;
     double denW;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -641,7 +641,7 @@ double TNode::EpsH2Og(const double P, const double TK)
     long int xTP, jj;
     double epsWg;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -662,7 +662,7 @@ double TNode::DenH2Og(const double P, const double TK)
     long int xTP, jj;
     double denWg;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );

@@ -875,9 +875,12 @@ public:
     void unpackDataBr( bool uPrimalSol ); ///<  unpacks work DATABR content into GEMIPM data structure
 
     // Access to interpolated thermodynamic data from DCH structure
+    /// Checks if the thermodynamic data can be calculated at temperature T (K) and pressure P (Pa): always true if the
+    /// system has ThermoFun data (outside the exported table an info message is written once), otherwise check_TP_table().
+    bool  check_TP( double T, double P ) const;
     /// Checks if given temperature T (K) and pressure P (Pa) fit within the interpolation
     /// intervals of the DATACH lookup arrays (returns true) or not (returns false)
-    bool  check_TP( double T, double P ) const;
+    bool  check_TP_table( double T, double P ) const;
 
     /// Tests TK as a grid point for the interpolation of thermodynamic data.
     /// \return index in the lookup grid array or -1  if it is not a grid point
