@@ -1342,9 +1342,33 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
     DbrCopy D0 = snap();   // the call's inputs
     const long int ITau0 = pmm->ITau, pKMM0 = pmm->pKMM;   // kinetic state before the first attempt
     g_finishProvedHigher = false;
-    long int st = GEM_run_capped( uPrimalSol );
+    // The surface models have cut-offs (coverage, potential), so with a trace of sites or with two models of one surface
+    // Optima can move between them without end. It gets pa_OptimaSurfaceCap steps; then the GEMS3K IPM solver takes over.
+    const long int kSurfaceCap = bp->OptimaSurfaceCap;
+    bool surfaceCap = kSurfaceCap > 0 && ( requested == NEED_GEM_AOP || requested == NEED_GEM_SOP ) && D0->dt <= 0. && bp->OptimaCallCap == 0
+                      && multi_ptr()->GetControlConditions().empty();
+    if( surfaceCap )
+    {
+        surfaceCap = false;
+        for( long int k = 0, j0 = 0; k < CSD->nPS && !surfaceCap; j0 += CSD->nDCinPH[k], k++ )
+            if( CSD->ccPH[k] == PH_SORPTION )
+                for( long int j = j0; j < j0 + CSD->nDCinPH[k] && !surfaceCap; j++ )
+                {
+                    const long int jb = DC_xCH_to_xDB( j );
+                    surfaceCap = ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0.;
+                }
+    }
+    struct BudgetOff { bool on; ~BudgetOff() { if( on ) { g_optimaIterBudget = -1; g_optimaCapAllowance = 0; } } };
+    long int st;
+    bool surfaceStop = false;
+    {
+        BudgetOff budgetOff{ surfaceCap };
+        if( surfaceCap ) { g_optimaIterBudget = kSurfaceCap; g_optimaCapAllowance = 0; }
+        st = GEM_run_capped( uPrimalSol );
+        surfaceStop = surfaceCap && g_optimaIterBudget == 0;
+    }
     // the same solver stops at the same point from a start nearby, so steps 1 to 3 are left out
-    const bool stopsHigher = g_finishProvedHigher && isBad( st );
+    bool stopsHigher = g_finishProvedHigher && isBad( st );
     // a warm call may report its outcome under the cold code of its solver, so any bad or error code counts
     const bool isErr = st == ERR_GEM_AIA || st == ERR_GEM_SIA || st == ERR_GEM_AOP || st == ERR_GEM_SOP
                     || st == ERR_GEM_HOP || st == ERR_GEM_SHP;
@@ -1362,7 +1386,8 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
                                               : std::vector<double>( CNode->bIC, CNode->bIC + nIC );
     const bool kinetics = D0->dt > 0.;
     const double dt0 = D0->dt;
-    const long int warmMode = ( requested == NEED_GEM_AIA || requested == NEED_GEM_SIA ) ? NEED_GEM_SIA
+    long int stepMode = requested;   // the mode of step 4
+    long int warmMode = ( requested == NEED_GEM_AIA || requested == NEED_GEM_SIA ) ? NEED_GEM_SIA
                             : ( requested == NEED_GEM_AOP || requested == NEED_GEM_SOP ) ? NEED_GEM_SOP : NEED_GEM_SHP;
     DbrCopy failed = snap();
     const std::string failedError = ipmlog_error;
@@ -1441,11 +1466,36 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
         }
         return budgetUsed; };
 
+    // Optima used its steps in a system with a surface phase: the GEMS3K IPM solver; if it fails too, Optima without the limit
+    if( surfaceStop )
+    {
+        RestoreNodeData( D0 );
+        g_finishProvedHigher = false;
+        stepMode = requested == NEED_GEM_AOP ? NEED_GEM_AIA : NEED_GEM_SIA;
+        const long int s = run( stepMode, uPrimalSol, false );
+        addToPool( s, 5 );
+        if( isOk( s ) ) { passed = true; rescueStep = 5; }
+        else if( g_finishProvedHigher && isBad( s ) )
+        {   // it stopped above the minimum: step 4 with this solver
+            stopsHigher = true;
+            warmMode = NEED_GEM_SIA;
+        }
+        else if( !CalculationCancelled() )
+        {
+            RestoreNodeData( D0 );
+            const long int s2 = run( requested, uPrimalSol, false );
+            addToPool( s2, 1 );
+            if( isOk( s2 ) ) { passed = true; rescueStep = 1; }
+            stepMode = requested;
+        }
+        native_trace_decide( "surfacecap cap=%ld ipm=%ld passed=%d it=%ld", kSurfaceCap, s, passed ? 1 : 0, itTotal );
+    }
+
     // (1) a cold call with a previous answer in its inputs is solved warm from it, as a transport code would
     double xPrev = 0.;
     for( long int jj = 0; jj < CSD->nDCb; jj++ ) xPrev += D0->xDC[jj];
     const bool coldReq = requested == NEED_GEM_AIA || requested == NEED_GEM_AOP || requested == NEED_GEM_HOP;
-    if( coldReq && xPrev > 0. && !stopsHigher && !overBudget() )
+    if( coldReq && xPrev > 0. && !passed && !stopsHigher && !overBudget() )
     {
         RestoreNodeData( D0 );
         const long int s = run( warmMode, true, false );
@@ -1548,7 +1598,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
         bp4->OptimaTol = 1e-6;
         bp4->OptimaDcFloor = 1e-12;
         bp4->LogBarrierTau = 1e-12;
-        const long int s = run( requested, uPrimalSol, false );
+        const long int s = run( stepMode, uPrimalSol, false );
         *bp4 = saved;
         long int f = -1;
         if( isOk( s ) || isBad( s ) )
@@ -1556,8 +1606,11 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
             addToPool( s, 4 );   // kept as a candidate in case its finish gives no result
             // the solve confirms the lower energy that the first attempt ended with: this is the answer, and the
             // finish with the normal settings would stop above it again
-            if( stopsHigher && isOk( s ) && pool.back().balances && pool.size() > 1
-                && pool.back().G <= pool.front().G + 1e-8 * fabs( pool.front().G ) )
+            double gBefore = HUGE_VAL;
+            for( size_t e = 0; e + 1 < pool.size(); e++ )
+                if( pool[e].balances ) gBefore = std::min( gBefore, pool[e].G );
+            if( stopsHigher && isOk( s ) && pool.back().balances && gBefore < HUGE_VAL
+                && pool.back().G <= gBefore + 1e-8 * fabs( gBefore ) )
                 passed = true;
             else
                 passed = finish( 4 );

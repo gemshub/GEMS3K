@@ -325,7 +325,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaKeepMassCheck", 0 , 0, 0, "# pa_OptimaKeepMassCheck: an Optima answer replaces the GEMS3K IPM answer (finish, HOP/SHP leg) only if it keeps the mass balance; 0 = off { 1 }" },
     { "pa_OptimaWarmFloorPinSteady", 0 , 0, 0, "# pa_OptimaWarmFloorPinSteady: Optima: on a warm call, a species that did not fall since the last warm call starts at the floor only up to this many times the floor { 3 }" },
     { "pa_OptimaRescaleRepair", 0 , 0, 0, "# pa_OptimaRescaleRepair: Optima: when the return to external units alone breaks an element balance, the amounts are projected back; 0 = off { 1 }" },
-    { "pa_OptimaReuse", 0 , 0, 0, "# pa_OptimaReuse: Optima keeps the results of the first update when a second update is at the same point; 0 = off { 1 }" }
+    { "pa_OptimaReuse", 0 , 0, 0, "# pa_OptimaReuse: Optima keeps the results of the first update when a second update is at the same point; 0 = off { 1 }" },
+    { "pa_OptimaSurfaceCap", 0 , 0, 0, "# pa_OptimaSurfaceCap: AOP and SOP with a surface phase: Optima steps before the GEMS3K IPM solver takes over; 0 = off { 500 }" }
 };
 
 
@@ -344,7 +345,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 239, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 240, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -831,6 +832,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaRescaleRepair, pa_p->OptimaRescaleRepair, _comment, false  );
     if( pa_p->OptimaReuse != pa_p_.OptimaReuse )
         prar.writeField(f_pa_OptimaReuse, pa_p->OptimaReuse, _comment, false  );
+    if( pa_p->OptimaSurfaceCap != pa_p_.OptimaSurfaceCap )
+        prar.writeField(f_pa_OptimaSurfaceCap, pa_p->OptimaSurfaceCap, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1243,7 +1246,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 239, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 240, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1978,6 +1981,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaRescaleRepair: rddar.readArray("pa_OptimaRescaleRepair" , &pa_p->OptimaRescaleRepair, 1);
             break;
         case f_pa_OptimaReuse: rddar.readArray("pa_OptimaReuse" , &pa_p->OptimaReuse, 1);
+            break;
+        case f_pa_OptimaSurfaceCap: rddar.readArray("pa_OptimaSurfaceCap" , &pa_p->OptimaSurfaceCap, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
