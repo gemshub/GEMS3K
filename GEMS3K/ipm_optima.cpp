@@ -9380,13 +9380,13 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
         if( !g_tpdTrialThrew && tpd < bestTpd ) { bestTpd = tpd; best = k; bestTo = to; bestY = yb; bestMap = map; }
     }
     g_tpdStrongSearch = strongWas;
-    // An absent non-ideal gas or fluid phase that should form (stability index above pa_DF, the index of the output) is put
-    // in at its best composition too: a solve that has removed it does not bring it back.
+    // An absent non-ideal gas or fluid phase that should form (index above the fluid limit) is put in at its best composition
+    // too: a solve that has removed it does not bring it back. A small index can belong to a large amount of fluid.
     bool fluid = false;
     if( best < 0 )
     {
         try { ReportAbsentPhaseIndexes(); } catch( ... ) { return 0.; }
-        double siMax = base_param()->DF;
+        double siMax = FluidIndexLimit();
         for( long int k = 0; k < pm.FIs; k++ )
         {
             const char ph = pm.PHC[k];

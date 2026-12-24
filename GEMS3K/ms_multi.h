@@ -1680,6 +1680,8 @@ public:
     /// that phase lower than the answer by more than pa_IpmTwinSplit (RT per mole). Then the copies should
     /// split, and the warm answer is a saddle. Read-only.
     bool WarmTwinSplitCheck();
+    /// Stability index above which an absent non-ideal gas or fluid should form (at most pa_DF)
+    double FluidIndexLimit() const { return std::min( base_param()->DF, 1e-4 ); }
     /// After a warm solve: the index of an absent solid solution that is supersaturated by its own exact
     /// stability index (ReportAbsentPhaseIndexes()), or -1 if there is none.
     /// The solve is then repeated from a cold start.
