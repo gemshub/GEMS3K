@@ -9386,7 +9386,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     if( best < 0 )
     {
         try { ReportAbsentPhaseIndexes(); } catch( ... ) { return 0.; }
-        double siMax = FluidIndexLimit();
+        double siMax = SolutionIndexLimit();
         for( long int k = 0; k < pm.FIs; k++ )
         {
             const char ph = pm.PHC[k];

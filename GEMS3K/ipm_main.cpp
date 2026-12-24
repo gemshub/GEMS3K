@@ -1984,6 +1984,8 @@ struct WarmRedox
 };
 
 
+extern thread_local bool g_inRescue;   // defined in node.cpp; a rescue step runs after a failed call
+
 long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
 {
     if( base_param()->IpmWarmAbsent <= 0 || !pm.Falp || !pm.XF || !pm.L1 )
@@ -2004,6 +2006,10 @@ long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
     double total = 0.;
     for( long int k = 0; k < pm.FI; k++ ) total += std::max( pm.XF[k], 0. );
     bool traceFluid = false;
+    // The same small limit for solids: a phase that should form can have a small index at the answer without it. Not in a rescue:
+    // there, a cold start has often failed already, and the warm answer is the way out.
+    if( absentBelow < 0. && !g_inRescue )
+        worst = std::min( worst, SolutionIndexLimit() );
     const double solidLimit = worst;
     double limitWorst = worst;   // the limit that the phase in kWorst has passed
     for( long int k = 0, p0 = 0; k < pm.FIs; p0 += pm.L1[k], k++ )
@@ -2016,8 +2022,8 @@ long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
         const bool fluid = absentBelow < 0. && ( ph == PH_GASMIX || ph == PH_PLASMA || ph == PH_FLUID )
                            && pm.sMod[k][SGM_MODE] != SM_IDEAL && pm.sMod[k][SPHAS_TYP] != SM_IDEAL;
         const bool trace = fluid && pm.XF[k] > pm.DSM && pm.XF[k] <= 1e-6 * total;
-        // a small index of a non-ideal fluid can belong to a large amount of it
-        const double own = fluid ? std::min( solidLimit, FluidIndexLimit() ) : solidLimit;
+        // a small index can belong to a large amount of the phase
+        const double own = fluid ? std::min( solidLimit, SolutionIndexLimit() ) : solidLimit;
         const double limit = kWorst < 0 ? own : std::max( own, worst );
         double index = pm.Falp[k];
         if( trace )

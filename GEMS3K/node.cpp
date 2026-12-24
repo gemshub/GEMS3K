@@ -1099,6 +1099,8 @@ const std::string& TNode::subFloorNote() const
     return multi_ptr()->subFloorNote;
 }
 
+thread_local bool g_inRescue = false;   // a rescue step runs after a failed call (GEM_run_rescue())
+
 static std::atomic<bool> g_phaseSplitShown{ false };   // the phase-split warning is shown once per process
 
 // Warns that the present phase k would lower the energy at another composition.
@@ -1540,6 +1542,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
         return st;
     }
 
+    struct InRescue { InRescue() { g_inRescue = true; } ~InRescue() { g_inRescue = false; } } inRescue;
     // An impossible input needs no retries
     if( isErr )
     {
