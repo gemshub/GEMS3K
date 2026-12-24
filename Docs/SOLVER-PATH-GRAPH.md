@@ -108,6 +108,7 @@ The GEMS3K IPM solver runs in AIA and SIA. It also runs as the first part of HOP
   - The result keeps a species of a present solution at 0 mol, but the species must form.
   - Two copies of one solid solution keep one composition, but they must split (`pa_IpmTwinSplit`).
   - A solid solution is absent, but its stability index shows that it must form (`pa_IpmWarmAbsent`).
+    The same applies to a non-ideal gas or fluid that is present only at a trace amount but must grow.
 - If a cold start fails because the numbers grow without limit, the solver starts again one more
   time. It uses a simpler phase check. Then it stops.
 
