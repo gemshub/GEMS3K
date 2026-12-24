@@ -8983,6 +8983,7 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     double dt = 0., Gopt = 0.;
     bool accept = false;
     std::string why;
+    bool provenHigher = false;   // the answer of Optima is not clean, but it shows that native's answer is not the minimum
     struct Budget {   // the Optima leg's iteration cap; always lifted again, also on a throw
         explicit Budget( long int n ) { g_optimaIterBudget = n; }
         ~Budget() { g_optimaIterBudget = -1; }
@@ -8995,7 +8996,14 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         optima_hop_leg = false;
         Gopt = pm.FX;
         mbOpt = MassBalanceRel( pm.X );
-        if( pm.MK || pm.PZ ) why = "notclean";
+        if( pm.MK || pm.PZ )
+        {
+            // A clearly lower G with the masses in balance: native stopped above the minimum, so its answer must not be OK.
+            // The point of Optima is kept and the call ends as a bad result, which the rescue steps can confirm (pa_FailRescue).
+            // pa_OptimaKeepMassCheck = 0 leaves the masses unchecked, so then nothing is proven.
+            provenHigher = base_param()->OptimaKeepMassCheck > 0 && Gopt < Gnat - 1e-7 * std::max( 1., std::fabs( Gnat ) ) && mbOpt <= 1.;
+            why = provenHigher ? "provenhigher" : "notclean";
+        }
         else if( !( Gopt < Gnat - 1e-8 ) ) why = "notlower";
         // pa_OptimaKeepMassCheck: a G can be lower only because the masses do not add up
         else if( base_param()->OptimaKeepMassCheck > 0 && mbOpt > 1. && mbOpt > mbNat ) why = "massbalance";
@@ -9006,7 +9014,14 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         optima_hop_leg = false;
         why = "failed";
     }
-    if( !accept )
+    if( provenHigher )
+    {
+        extern thread_local bool g_finishProvedHigher;   // node.cpp
+        g_finishProvedHigher = true;
+        pm.MK = 2; pm.PZ = 0;
+        setErrorMessage( 23, "W23IPM: GEMS3K IPM solver:", "the solver stopped above the minimum of the energy; Optima found a lower one, but its answer did not pass every check" );
+    }
+    else if( !accept )
     {
         for( long int j = 0; j < pm.L; j++ )
         {

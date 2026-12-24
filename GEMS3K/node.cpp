@@ -288,6 +288,7 @@ thread_local bool g_optimaCapCall = false;   // inside a capped Optima call (pa_
 thread_local long int g_optimaCapAllowance = 0;   // extra iterations for the repair step once the cap is used up; -1 = used
 thread_local bool g_optimaDryRedoCall = false;   // inside the dry-retry redo (pa_OptimaDryRetry)
 thread_local bool g_optimaDryFailed = false;     // the dry stop fired and the water-first retry failed
+thread_local bool g_finishProvedHigher = false;  // the Optima finish showed that the IPM answer of this call is not the minimum
 thread_local bool g_optimaDryOff = false;        // the dry stop and its retry are off for this call
 bool TNode::SyncMultiWithDataBr()
 {
@@ -635,6 +636,8 @@ const FailureCodeInfo kFailureCodes[] = {
       "Add the solid (its element and species) to the system, or remove the elements that the message names." },
     { "E20IPM", "The amount of an element is zero, negative or too small.",
       "Set a small positive amount, for example 1e-9 mol, or remove the element and its species." },
+    { "W23IPM", "The GEMS3K IPM solver stopped above the minimum of the energy.",
+      "Try the mode HOP or AOP." },
     { "W21IPM", "The Optima answer failed the checks of GEMS3K (mass balance, optimality or phase stability).",
       "Try the mode HOP or AIA." },
     { "E90IPM", "The Optima solver did not converge.",
@@ -1338,7 +1341,10 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
 
     DbrCopy D0 = snap();   // the call's inputs
     const long int ITau0 = pmm->ITau, pKMM0 = pmm->pKMM;   // kinetic state before the first attempt
+    g_finishProvedHigher = false;
     long int st = GEM_run_capped( uPrimalSol );
+    // the same solver stops at the same point from a start nearby, so steps 1 to 3 are left out
+    const bool stopsHigher = g_finishProvedHigher && isBad( st );
     // a warm call may report its outcome under the cold code of its solver, so any bad or error code counts
     const bool isErr = st == ERR_GEM_AIA || st == ERR_GEM_SIA || st == ERR_GEM_AOP || st == ERR_GEM_SOP
                     || st == ERR_GEM_HOP || st == ERR_GEM_SHP;
@@ -1439,7 +1445,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
     double xPrev = 0.;
     for( long int jj = 0; jj < CSD->nDCb; jj++ ) xPrev += D0->xDC[jj];
     const bool coldReq = requested == NEED_GEM_AIA || requested == NEED_GEM_AOP || requested == NEED_GEM_HOP;
-    if( coldReq && xPrev > 0. && !overBudget() )
+    if( coldReq && xPrev > 0. && !stopsHigher && !overBudget() )
     {
         RestoreNodeData( D0 );
         const long int s = run( warmMode, true, false );
@@ -1449,7 +1455,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
     }
 
     // (2) nudged compositions, as pa_ColdRetryNudges: bIC[i] x (1 + s_i k 1e-15), k = +1, -1, +2, -2, ...
-    for( long int n = 0; n < bp->ColdRetryNudges && !passed && !overBudget(); n++ )
+    for( long int n = 0; n < bp->ColdRetryNudges && !passed && !stopsHigher && !overBudget(); n++ )
     {
         const double k = ( n % 2 == 0 ? 1. : -1. ) * (double)( n / 2 + 1 );
         RestoreNodeData( D0 );
@@ -1470,7 +1476,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
     // (3) walk from the bulk the previous answer balances to the new one, in equal warm steps; a failed step
     // is halved, at most three times. A kinetic node walks inside the kinetic limits of the first attempt
     // that produced them, and skips the walk if none did.
-    if( !passed && !overBudget() && bp->RescueWalkSteps > 0 && CSD->nDCb == CSD->nDC && CSD->nICb == CSD->nIC )
+    if( !passed && !stopsHigher && !overBudget() && bp->RescueWalkSteps > 0 && CSD->nDCb == CSD->nDC && CSD->nICb == CSD->nIC )
     {
         std::vector<double> bPrev( (size_t)nIC, 0. );
         double xSum = 0.;
@@ -1548,7 +1554,13 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
         if( isOk( s ) || isBad( s ) )
         {
             addToPool( s, 4 );   // kept as a candidate in case its finish gives no result
-            passed = finish( 4 );
+            // the solve confirms the lower energy that the first attempt ended with: this is the answer, and the
+            // finish with the normal settings would stop above it again
+            if( stopsHigher && isOk( s ) && pool.back().balances && pool.size() > 1
+                && pool.back().G <= pool.front().G + 1e-8 * fabs( pool.front().G ) )
+                passed = true;
+            else
+                passed = finish( 4 );
             f = CNode->NodeStatusCH;
             if( passed ) rescueStep = 4;
         }
@@ -1568,7 +1580,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
             if( best < 0 || pool[e].G < pool[(size_t)best].G ) best = (long int)e;
         }
         return best; };
-    if( !passed && !noResultKinetic && !CalculationCancelled() )   // a cancelled call starts no other solver
+    if( !passed && !noResultKinetic && !stopsHigher && !CalculationCancelled() )   // a cancelled call starts no other solver
     {
         std::vector<long int> others;
         // native does not apply pH/Eh control conditions, so a controlled call never goes to it
