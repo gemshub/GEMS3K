@@ -7238,7 +7238,7 @@ long int TMultiBase::SolveIpmAugmented( long int N )
             native_trace_decide( "ipmqr-sortpivot La=%ld N=%ld itg=%ld", (long)La, (long)N, (long)pm.ITG );
         if( qr.rank() < N )
         {
-            ipm_logger->warn("SolveIpmAugmented (pa_IpmQrSortPivot): rank-deficient, rank {} of {}", (long)qr.rank(), N);
+            ipm_logger->debug("SolveIpmAugmented (pa_IpmQrSortPivot): rank-deficient, rank {} of {}", (long)qr.rank(), N);
             return 2;
         }
         su = qr.solve( sb );
@@ -7317,7 +7317,7 @@ long int TMultiBase::SolveIpmAugmented( long int N )
     for( long int k = 0; k < N; k++ )
         if( !( fabs( Rd[(size_t)k] ) > 1e-14 * rmax ) )
         {
-            ipm_logger->warn("SolveIpmAugmented (pa_IpmAugmentedKKT=2): rank-deficient R at {} of {}", k, N);
+            ipm_logger->debug("SolveIpmAugmented (pa_IpmAugmentedKKT=2): rank-deficient R at {} of {}", k, N);
             return 2;
         }
     for( long int k = N - 1; k >= 0; k-- )
