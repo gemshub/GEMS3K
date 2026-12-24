@@ -2208,6 +2208,9 @@ class TDavies: public TSolMod
         /// lnGamma of the solutes and ln a(H2O) from the molalities alone, for a number type R (double or gems3k::Dual8)
         template<class R> void lnGammaFromMolalitiesT( const R* mm, R* out ) const;
         long int flagGD = 1;   ///< 1: water term -0.3 A I^2 of the 0.3 I part (Gibbs-Duhem), 0: the term of versions before 5.4
+        long int flagMolal = 0;   ///< 1: the caller uses the molal convention: no ln x(H2O) in the activity coefficients of the solutes
+        /// True if ln x(H2O) is added to the activity coefficients
+        bool moleFractionScale() const { return flagMol == 0 && flagMolal == 0; }
 
 	public:
 
@@ -2222,6 +2225,8 @@ class TDavies: public TSolMod
 
         /// 1: water term -0.3 A I^2 (Gibbs-Duhem); 0: the term of versions before 5.4
         void setWaterActivity( long int flag ) { flagGD = flag; }
+        /// 1: activity coefficients on the molality scale, for a caller without the non-log term; 0: with ln x(H2O)
+        void setMolalScale( long int flag ) { flagMolal = flag > 0 ? 1 : 0; }
 
         /// Destructor
 		~TDavies();

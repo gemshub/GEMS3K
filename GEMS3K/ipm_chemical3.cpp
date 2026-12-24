@@ -182,14 +182,15 @@ TMultiBase::PhaseSpecificGamma( long int j, long int jb, long int je, long int k
     return PhaseSpecificGamma( j, k, DirFlag, PhaseGammaTermsOf( k ) );
 }
 
-/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, and SIT with pa_SitMolalScale,
-/// use the molal convention (no non-log term).
+/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, SIT with pa_SitMolalScale
+/// and Davies with pa_DaviesMolalScale use the molal convention (no non-log term).
 bool TMultiBase::AqNonLogTerm( long int k ) const
 {
     if( k >= pm.FIs )
         return true;
     const char m = pm.sMod[k][SPHAS_TYP];
-    return m != SM_AQPITZ && !( m == SM_AQSIT && base_param()->SitMolalScale > 0 );
+    return m != SM_AQPITZ && !( m == SM_AQSIT && base_param()->SitMolalScale > 0 )
+        && !( m == SM_AQDAV && base_param()->DaviesMolalScale > 0 );
 }
 
 /// pa_IpmMolalEnergy: true if the step-length search uses the Gibbs energy of the molality scale for the aqueous phase.
@@ -701,7 +702,10 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
                     sit->setNeutralSelf( base_param()->SitNeutralSelf );
                 }
                 if( auto* dav = dynamic_cast<TDavies*>( phSolMod[k] ) )
+                {
                     dav->setWaterActivity( base_param()->DaviesWaterActivity );
+                    dav->setMolalScale( base_param()->DaviesMolalScale );
+                }
                 return; // using old allocation and setup of the solution model
     	}
 
@@ -883,6 +887,7 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         {
                 TDavies* myPT = new TDavies( &sd, aM, aZ, pm.denW, pm.epsW );
                 myPT->setWaterActivity( base_param()->DaviesWaterActivity );   // pa_DaviesWaterActivity
+                myPT->setMolalScale( base_param()->DaviesMolalScale );   // pa_DaviesMolalScale
                 mySM = myPT;
         	break;
         }

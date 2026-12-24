@@ -45,14 +45,15 @@ const BASE_PARAM* TActivity::activitySettings() const
     return cno ? cno->solverSettings() : &defaults;
 }
 
-/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, and SIT with pa_SitMolalScale,
-/// use the molal convention (no non-log term). The solver uses the same rule (TMultiBase::AqNonLogTerm).
+/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, SIT with pa_SitMolalScale
+/// and Davies with pa_DaviesMolalScale use the molal convention (no non-log term). The solver uses the same rule (TMultiBase::AqNonLogTerm).
 bool TActivity::AqNonLogTerm( long int k ) const
 {
     if( k >= act.FIs )
         return true;
     const char m = act.sMod[k][SPHAS_TYP];
-    return m != SM_AQPITZ && !( m == SM_AQSIT && activitySettings()->SitMolalScale > 0 );
+    return m != SM_AQPITZ && !( m == SM_AQSIT && activitySettings()->SitMolalScale > 0 )
+        && !( m == SM_AQDAV && activitySettings()->DaviesMolalScale > 0 );
 }
 
 double
@@ -529,7 +530,10 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
                     sit->setNeutralSelf( bp->SitNeutralSelf );
                 }
                 if( auto* dav = dynamic_cast<TDavies*>( phSolMod[k] ) )
+                {
                     dav->setWaterActivity( bp->DaviesWaterActivity );
+                    dav->setMolalScale( bp->DaviesMolalScale );
+                }
                 return; // using old allocation and setup of the solution model
     	}
 
@@ -706,6 +710,7 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
         {
                 TDavies* myPT = new TDavies( &sd, aM, aZ, act.denW, act.epsW );
                 myPT->setWaterActivity( bp->DaviesWaterActivity );   // pa_DaviesWaterActivity
+                myPT->setMolalScale( bp->DaviesMolalScale );   // pa_DaviesMolalScale
                 mySM = (TSolMod*)myPT;
         	break;
         }
