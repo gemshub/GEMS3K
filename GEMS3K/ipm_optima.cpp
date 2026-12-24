@@ -9026,7 +9026,21 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         }
         else if( !( Gopt < Gnat - 1e-8 ) ) why = "notlower";
         // pa_OptimaKeepMassCheck: a G can be lower only because the masses do not add up
-        else if( base_param()->OptimaKeepMassCheck > 0 && mbOpt > 1. && mbOpt > mbNat ) why = "massbalance";
+        else if( base_param()->OptimaKeepMassCheck > 0 && mbOpt > 1. && mbOpt > mbNat )
+        {
+            // The missing or extra masses can change G by at most their amounts times the chemical potentials of the elements.
+            // A much lower G shows that native's answer is not the minimum.
+            double massG = 0.;
+            for( long int i = 0; i < pm.N; i++ )
+            {
+                double r = -pm.B[i];
+                for( long int j = 0; j < pm.L; j++ ) r += pm.A[i + j*pm.N] * pm.X[j];
+                massG += std::fabs( r ) * std::max( std::fabs( pm.U[i] ), std::fabs( Us[(size_t)i] ) );
+            }
+            provenHigher = std::isfinite( massG ) && Gopt + 100. * massG < Gnat - 1e-7 * std::max( 1., std::fabs( Gnat ) );
+            why = provenHigher ? "provenhigher" : "massbalance";
+            native_trace_decide( "nativefinishmass dg=%.3e massg=%.3e proven=%d", Gnat - Gopt, massG, provenHigher ? 1 : 0 );
+        }
         else accept = true;
     }
     catch( TError& )
