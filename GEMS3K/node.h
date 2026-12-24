@@ -1498,6 +1498,10 @@ protected:
     /// pa_FixedAmountCheck: finds the surface phases without a species of the solid that carries the surface. Gives their
     /// species in `off`, to be left out of this call, and an error text if an element then has no other species.
     std::string SurfacePhaseError( std::vector<long int>& off ) const;
+    /// pa_FixedAmountCheck: names each element whose species are all switched off or missing, or gives an empty text.
+    std::string NoSpeciesError() const;
+    /// pa_FixedAmountCheck, after a failed attempt: why no mix of the species can hold the element amounts, or an empty text.
+    std::string ImpossibleInputError() const;
     /// G0/RT of a species at the T and P of the node, from ThermoFun or the DATACH table; NaN if there is none.
     double InputG0RT( long int xCH ) const;
     std::string FixedAmountError() const;

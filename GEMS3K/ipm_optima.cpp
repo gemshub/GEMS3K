@@ -503,7 +503,7 @@ static double optima_default_box_moles( const MULTI& pm, double DG )
 bool TwoPhaseSimplexMinSum( long int nRows, long int nCols,
                              const std::function<double(long int,long int)>& a,
                              const double* b, std::vector<double>& xOut,
-                             const double* cost = nullptr, double* yOut = nullptr );
+                             const double* cost = nullptr, double* yOut = nullptr, double* noSolution = nullptr );
 
 void TMultiBase::SetControlCondition_pH( double pH_target, double tolerance )
 {

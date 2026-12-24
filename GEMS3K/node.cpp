@@ -424,6 +424,105 @@ std::string TNode::EhTargetError() const
 #endif
 }
 
+bool TwoPhaseSimplexMinSum( long int nRows, long int nCols, const std::function<double(long int,long int)>& a, const double* b,
+                            std::vector<double>& xOut, const double* cost, double* yOut, double* noSolution );   // ipm_level.cpp
+
+// pa_FixedAmountCheck: every element needs a species that is switched on.
+std::string TNode::NoSpeciesError() const
+{
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) || CNode->dt > 0. )
+        return "";
+    std::string list;
+    for( long int i = 0; i < CSD->nIC; i++ )
+    {
+        if( CSD->ccIC[i] == IC_CHARGE )
+            continue;
+        bool found = false;
+        for( long int j = 0; j < CSD->nDC && !found; j++ )
+            if( CSD->A[ j * CSD->nIC + i ] != 0. )
+            {
+                const long int jb = DC_xCH_to_xDB( j );
+                found = ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0.;
+            }
+        if( !found )
+            list += ( list.empty() ? "" : ", " ) + trace_safe_name( CSD->ICNL[i] );
+    }
+    if( list.empty() )
+        return "";
+    native_trace_decide( "nospecies elements=%s", list.c_str() );
+    return fmt::format( "Every species with {} is switched off (upper limit 0) or missing, so no phase can take this amount. "
+                        "Switch on a species with it, or remove the element.", list );
+}
+
+// pa_FixedAmountCheck, after a failed attempt: can any mix of the species that are switched on hold the element amounts?
+// A linear program answers this. Its "no" comes with a proof, a combination of the elements that no species has above zero
+// but the bulk has. The proof is checked here, so a rounding error cannot reject a system. Species limits above zero are not used.
+std::string TNode::ImpossibleInputError() const
+{
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) || CNode->dt > 0. || CSD->nICb != CSD->nIC
+        || !multi_ptr()->GetControlConditions().empty() )
+        return "";
+    long int freeO = -1;   // oxygen, if the solver may add an O2 target: then it can supply or take oxygen
+#ifdef USE_OPTIMA_SOLVER
+    if( !multi_ptr()->NoWaterO2Species().empty() )
+        for( long int i = 0; i < CSD->nIC && freeO < 0; i++ )
+            if( trace_safe_name( CSD->ICNL[i] ) == "O" )
+                freeO = i;
+#endif
+    std::vector<long int> on;
+    for( long int j = 0; j < CSD->nDC; j++ )
+    {
+        const long int jb = DC_xCH_to_xDB( j );
+        if( ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0. )
+            on.push_back( j );
+    }
+    const long int n = CSD->nIC;
+    std::vector<double> b( (size_t)n ), x, y( (size_t)n, 0. );
+    double total = 0.;
+    for( long int i = 0; i < n; i++ )
+    {
+        const long int ib = IC_xCH_to_xDB( i );
+        b[(size_t)i] = CSD->ccIC[i] == IC_CHARGE ? 0. : CNode->bIC[ib];
+        total += std::fabs( b[(size_t)i] );
+    }
+    const long int nOn = (long int)on.size(), nCol = nOn + ( freeO >= 0 ? 2 : 0 );
+    auto a = [&]( long int i, long int c ) {
+        return c < nOn ? CSD->A[ on[(size_t)c] * CSD->nIC + i ] : ( i != freeO ? 0. : c == nOn ? 1. : -1. ); };
+    if( TwoPhaseSimplexMinSum( n, nCol, a, b.data(), x, nullptr, nullptr, y.data() ) )
+        return "";
+    double yMax = 0., gain = 0., size = 0., slack = 0.;
+    for( double v : y ) yMax = std::max( yMax, std::fabs( v ) );
+    if( !( yMax > 0. ) )
+        return "";   // no proof: the linear program stopped for another reason
+    for( long int i = 0; i < n; i++ )
+    {
+        y[(size_t)i] /= yMax;
+        gain += y[(size_t)i] * b[(size_t)i];
+        size += std::fabs( y[(size_t)i] * b[(size_t)i] );
+    }
+    for( long int c = 0; c < nCol; c++ )
+    {
+        double s = 0.;
+        for( long int i = 0; i < n; i++ ) s += y[(size_t)i] * a( i, c );
+        slack = std::max( slack, s );
+    }
+    const bool proven = slack < 1e-7 && gain > 1e-6 * size + slack * total;
+    native_trace_decide( "impossibleinput proven=%d gain=%.3e slack=%.1e", proven ? 1 : 0, gain, slack );
+    if( !proven )
+        return "";
+    std::string much, little;
+    for( long int i = 0; i < n; i++ )
+    {
+        if( CSD->ccIC[i] == IC_CHARGE || std::fabs( y[(size_t)i] ) < 1e-6 )
+            continue;
+        std::string& l = y[(size_t)i] > 0. ? much : little;
+        l += ( l.empty() ? "" : ", " ) + trace_safe_name( CSD->ICNL[i] );
+    }
+    return fmt::format( "No mix of the species that are switched on can hold these element amounts: {:.3g} mol too much of {}{}{}. "
+                        "Check the amounts and the units of the recipe, or switch on a phase that can take the rest.",
+                        gain, much.empty() ? "the elements" : much, little.empty() ? "" : " for the available ", little );
+}
+
 // pa_FixedAmountCheck: a surface phase needs a species of the solid that carries the surface: it gives the mass and the area.
 // Without it the phase cannot form, and the solver would lose its sites or not end. Its species are left out of the call.
 // Several models of one surface (they share site elements that no other phase has) only get a warning.
@@ -634,6 +733,8 @@ const FailureCodeInfo kFailureCodes[] = {
       "Choose an Eh inside the range that the message gives, or change the pH target." },
     { "E22IPM", "A surface phase has no solid that carries the surface, and its elements have no other species.",
       "Add the solid (its element and species) to the system, or remove the elements that the message names." },
+    { "E24IPM", "The species that are switched on cannot hold the element amounts, so there is no equilibrium.",
+      "Check the amounts and the units of the recipe, and the species that are switched off." },
     { "E20IPM", "The amount of an element is zero, negative or too small.",
       "Set a small positive amount, for example 1e-9 mol, or remove the element and its species." },
     { "W23IPM", "The GEMS3K IPM solver stopped above the minimum of the energy.",
@@ -750,7 +851,7 @@ void TNode::ReportFailure( long int requested, long int st )
         }
     }
     // an input error is not helped by another mode
-    const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E21IPM" || code == "E22IPM" || code == "E93IPM";
+    const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E21IPM" || code == "E22IPM" || code == "E24IPM" || code == "E93IPM";
     if( !inputError && !modesShown && !otherModes.empty() )
         r += "Also try: " + otherModes + ".\n";
     // elements below the Optima floor amount: their dual is not fixed, which can make a finish or rescue by Optima fail
@@ -825,6 +926,7 @@ std::string TNode::WriteFailureDump( long int requested, long int st, const std:
 {
     std::string dir = GemsSettings::failure_dump_directory.empty() ? GemsSettings::data_logger_directory
                                                                    : GemsSettings::failure_dump_directory;
+    dir = GemsSettings::expand_home_dir( dir );   // "~/..." is the home directory, not a folder with the name "~"
     if( !dir.empty() && dir.back() != '/' && dir.back() != '\\' )
         dir += "/";
     // local date and time, for example 20261130_173012
@@ -1051,6 +1153,11 @@ long int TNode::GEM_run( bool uPrimalSol )
         {
             bad = EhTargetError();
             code = "E21IPM: Input: ";
+        }
+        if( bad.empty() )
+        {
+            bad = NoSpeciesError();
+            code = "E24IPM: Input: ";
         }
         if( bad.empty() )
         {
@@ -1376,6 +1483,20 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
     {
         D0.reset();
         return st;
+    }
+
+    // An impossible input needs no retries
+    if( isErr )
+    {
+        const std::string impossible = ImpossibleInputError();
+        if( !impossible.empty() )
+        {
+            RestoreNodeData( D0 );
+            ipmlog_error = "E24IPM: Input: " + impossible;
+            CNode->NodeStatusCH = st;
+            CNode->IterDone = pmm->ITF + pmm->ITG;   // the restored inputs hold the count of an earlier call
+            return st;
+        }
     }
 
     const long int nIC = CSD->nICb;
@@ -2072,6 +2193,18 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
             fastAqAbsent = g_aqueousAbsent;
         }
         fastF = pmm->ITF; fastG = pmm->ITG; fastSec = CalcTime; fastFailed = true;
+        if( callFailed( fast ) )
+        {
+            RestoreNodeData( fastBefore );
+            const std::string impossible = ImpossibleInputError();
+            if( !impossible.empty() )
+            {
+                ipmlog_error = "E24IPM: Input: " + impossible;
+                g_optimaIterBudget = budget0;
+                CNode->NodeStatusCH = ERR_GEM_AOP;
+                return ERR_GEM_AOP;
+            }
+        }
         g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - used - borrowed );
         RestoreNodeData( fastBefore );
         fastBefore.reset();

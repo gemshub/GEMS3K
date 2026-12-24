@@ -47,13 +47,14 @@ thread_local std::vector<double> g_cgDual;
 // Returns false without modifying xOut when the system is infeasible or the iteration
 // cap/numerics fail (not distinguished; the caller falls back to a simpler seed), and true
 // with xOut sized nCols on success.
+// `noSolution` (optional, nRows values, set to 0 by the caller) receives the proof when the system is infeasible.
 // `cost` (optional, null = all ones) is the objective; `yOut` (optional) receives the optimal
 // dual of the equality rows, i.e. y with c_j - sum_i y_i a_ij >= 0 for every column. With
 // cost = pm.G0 that dual is a first-order estimate of pm.U[] (used by OptimaReducedPreSolve()).
 bool TwoPhaseSimplexMinSum( long int nRows, long int nCols,
                              const std::function<double(long int,long int)>& a,
                              const double* b, std::vector<double>& xOut,
-                             const double* cost, double* yOut )
+                             const double* cost, double* yOut, double* noSolution = nullptr )
 {
     if( nRows <= 0 || nCols <= 0 )
         return false;
@@ -157,7 +158,12 @@ bool TwoPhaseSimplexMinSum( long int nRows, long int nCols,
     if( !runSimplex( nVar, maxIter, eps ) )
         return false;
     if( -row0[nVar] > feasTol ) // phase-1 optimum not ~0: genuinely infeasible
+    {
+        // the dual of phase 1: y with y.A_j <= 0 for every column and y.b > 0, a proof that no x >= 0 gives A x = b
+        if( noSolution )
+            for( long int i = 0; i < nCon; i++ ) noSolution[i] = rowSgn[(size_t)i] * ( 1. - row0[nCols + i] );
         return false;
+    }
 
     // Drive out any artificial still basic at (necessarily zero) level,
     // wherever a genuinely nonzero real-column pivot is available - a
