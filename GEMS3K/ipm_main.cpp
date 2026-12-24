@@ -6072,7 +6072,8 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
        LM = StepSizeEstimate( false );
        if( IT1 == 0 && MolalEnergyOn() )
        {
-           native_trace_decide( "ipmmolalenergy phase=%s stopfactor=0.1", char_array_to_string( pm.SF[0] + MAXSYMB, MAXPHNAME ).c_str() );
+           native_trace_decide( "ipmmolalenergy phase=%s stopfactor=%s", char_array_to_string( pm.SF[0] + MAXSYMB, MAXPHNAME ).c_str(),
+                                pm.sMod[0][SPHAS_TYP] != SM_AQDHH ? "0.1" : "1" );
            ipm_logger->debug( "IPM solver: the step-length search uses the Gibbs energy of the molality scale" );
        }
        // pa_IpmFullStep: near the solution the energies compared by the step-length search differ only by
@@ -6265,8 +6266,9 @@ STEP_POINT( "IPM Iteration" );
             fflush( ipf );
         }
 
-        // pa_IpmMolalEnergy: the steps are long, so the test is 10 times tighter; otherwise the end point depends on the last digits
-        if( pm.PCI <= pm.DXM * ( MolalEnergyOn() ? 0.1 : 1. ) )  // Dikin criterion satisfied - converged!
+        // pa_IpmMolalEnergy: the steps are long, so the test is 10 times tighter; otherwise the end point depends on the last digits.
+        // The published Helgeson model has the same answers with the normal test.
+        if( pm.PCI <= pm.DXM * ( MolalEnergyOn() && pm.sMod[0][SPHAS_TYP] != SM_AQDHH ? 0.1 : 1. ) )  // Dikin criterion satisfied - converged!
         {
             // pa_IpmTraceSolidStop: a present pure solid that still tends to grow must reach SI = 0 whatever its amount.
             // The amount-weighted test cannot see a trace solid, yet a trace solid can set a buffer (pH, Eh).
