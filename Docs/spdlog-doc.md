@@ -290,3 +290,28 @@ To switch it off, use the section "warnings" of *gems3k-config.json*:
 ```
 
 In source code: `GemsSettings::phase_split_warning = false`.
+
+### Warnings about surface phases
+
+A surface phase (class `x`) needs a species of the solid that carries the surface. This species gives the mass and the
+area of the surface. GEMS3K checks the surface phases at the start of each call, in all modes:
+
+- **A surface phase has no such species.** An example is an element of the solid that is not in the system. GEMS3K leaves
+  the phase out of the calculation and shows a warning. If an element of the phase has no other species, the call stops
+  with the error E22IPM. Add the solid to the system, or remove the elements.
+- **Two surface phases share an element that no other phase has.** Usually they are two models of one surface. The solver
+  then takes the model with the lower energy, can be slow or can fail. GEMS3K shows a warning and does not change the
+  calculation. Switch off all but one of the models.
+
+GEMS3K shows each warning once per process. To switch off both warnings, use the section "warnings" of *gems3k-config.json*:
+
+```json
+{
+    "warnings": {
+        "surface-phases": false
+    }
+}
+```
+
+In source code: `GemsSettings::surface_phase_warning = false`. This does not switch off the check. To switch off the
+check, set `pa_FixedAmountCheck` to 0.
