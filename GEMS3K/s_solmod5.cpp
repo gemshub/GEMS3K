@@ -123,7 +123,7 @@ long int TSIT::PTparam()
         i1 = aIPx[MaxOrd*ip];
         i2 = aIPx[MaxOrd*ip+1];
         p0 = aIPc[NPcoef*ip];
-        p1 = aIPc[NPcoef*ip+1];
+        p1 = NPcoef > 1 ? aIPc[NPcoef*ip+1] : 0.;  // a table with one coefficient has no log10(I) term
         E0[i1][i2] = p0;
         E1[i1][i2] = p1;
         E0[i2][i1] = p0;
