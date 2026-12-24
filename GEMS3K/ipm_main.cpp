@@ -2083,16 +2083,19 @@ bool TMultiBase::WarmTwinSplitCheck()
             if( !matched || dmax > 1e-3 )
                 continue;
             std::vector<double> ybest;
-            const double tpd = NativeTpdPhase( a, start[(size_t)a], ybest );
-            const bool split = tpd < -tol;
-            native_trace_decide( "twinsplit pair=%s|%s dfrac=%.3e tpd=%.3e tol=%.1e cold=%d",
+            // compared with the present composition: the small error left in a finished answer shifts both values
+            double own = 0.;
+            const double tpd = NativeTpdPhase( a, start[(size_t)a], ybest, &own );
+            const double gain = own - tpd;
+            const bool split = gain > tol;
+            native_trace_decide( "twinsplit pair=%s|%s dfrac=%.3e tpd=%.3e own=%.3e gain=%.3e tol=%.1e cold=%d",
                                  char_array_to_string( pm.SF[a] + MAXSYMB, MAXPHNAME ).c_str(),
-                                 char_array_to_string( pm.SF[b] + MAXSYMB, MAXPHNAME ).c_str(), dmax, tpd, tol, split ? 1 : 0 );
+                                 char_array_to_string( pm.SF[b] + MAXSYMB, MAXPHNAME ).c_str(), dmax, tpd, own, gain, tol, split ? 1 : 0 );
             if( split )
             {
                 ipm_logger->info( "Warm start: two copies of {} kept one composition where they should split "
                                   "(by {:.3g} RT per mole); solving again from a cold start",
-                                  char_array_to_string( pm.SF[a] + MAXSYMB, MAXPHNAME ), -tpd );
+                                  char_array_to_string( pm.SF[a] + MAXSYMB, MAXPHNAME ), gain );
                 return true;
             }
         }
@@ -2120,10 +2123,11 @@ void gems3k_clear_tpd_memo_outside_gem_run()
     if( g_gemRunDepth == 0 ) tpdMemo.clear();
 }
 
-double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest )
+double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest, double* tpdOwn )
 {
     gems3k_timing::Scope timing( gems3k_timing::Tpd );
     g_tpdTrialThrew = false;
+    if( tpdOwn ) *tpdOwn = 0.;
     const long int n = pm.L1[k], p1 = p0 + n, N = pm.N;
     ybest.assign( (size_t)n, 1.0 / std::max( 1L, n ) );
     if( n <= 1 || p1 > pm.L || !pm.X || !pm.U || !pm.A || !pm.lnGam )
@@ -2157,7 +2161,7 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     const bool memoOk = alone || ideal;
     const void* modelId = phSolMod ? (const void*)phSolMod[k] : nullptr;
     const long int basinsNow = base_param()->TpdStrongBasins;
-    if( memoOk )
+    if( memoOk && !tpdOwn )
         for( const TpdMemo& e : tpdMemo )
             if( e.model == modelId && e.k == k && e.n == n && e.T == pm.Tc && e.P == pm.Pc && e.strong == g_tpdStrongSearch
                 && e.basins == basinsNow && e.c0 == c0 )
@@ -2201,6 +2205,20 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     };
     try
     {
+        if( tpdOwn )
+        {
+            // the value at the present composition, for the caller only: the search below does not use it
+            std::vector<double> own( (size_t)n ), next;
+            double t = 0.;
+            for( long int a = 0; a < n; a++ ) { own[(size_t)a] = std::max( pm.X[p0+a], 0. ); t += own[(size_t)a]; }
+            if( t > 0. )
+            {
+                const std::vector<double> y0 = ybest;
+                for( double& x : own ) x /= t;
+                *tpdOwn = evalY( own, next );
+                tpdMin = 1e300; ybest = y0;
+            }
+        }
         std::vector<std::vector<double>> starts;
         for( long int a = 0; a < n; a++ )
         {
