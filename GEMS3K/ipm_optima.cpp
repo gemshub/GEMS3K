@@ -1054,7 +1054,7 @@ bool TMultiBase::AqueousExactColumns( const std::vector<long int>& cols, std::ve
     }
     if( phSolMod[0]->MolalityDirectionalDerivatives( D, nc, G ) != 0 || (long int)G.size() != n*nc )
         return false;
-    // Every aqueous model except Pitzer adds the non-log term 1 - x_w to the solute potentials and
+    // The models with AqNonLogTerm() add the non-log term 1 - x_w to the solute potentials and
     // t + 1 - 1/(1 - t) to the solvent's (PrimalChemicalPotentials())
     const bool asym = AqNonLogTerm( 0 );
     const double XFt = pm.XF[0], xw = pm.XFA[0] / XFt;

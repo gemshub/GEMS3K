@@ -46,14 +46,15 @@ const BASE_PARAM* TActivity::activitySettings() const
 }
 
 /// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, SIT with pa_SitMolalScale
-/// and Davies with pa_DaviesMolalScale use the molal convention (no non-log term). The solver uses the same rule (TMultiBase::AqNonLogTerm).
+/// and Davies with pa_DaviesMolalScale use the molal convention (no non-log term). The Helgeson model with pa_HelgesonPublished
+/// keeps its own scale term, ln x(H2O), and has no non-log term either. The solver uses the same rule (TMultiBase::AqNonLogTerm).
 bool TActivity::AqNonLogTerm( long int k ) const
 {
     if( k >= act.FIs )
         return true;
     const char m = act.sMod[k][SPHAS_TYP];
     return m != SM_AQPITZ && !( m == SM_AQSIT && activitySettings()->SitMolalScale > 0 )
-        && !( m == SM_AQDAV && activitySettings()->DaviesMolalScale > 0 );
+        && !( m == SM_AQDAV && activitySettings()->DaviesMolalScale > 0 ) && !( m == SM_AQDHH && activitySettings()->HelgesonPublished > 0 );
 }
 
 double

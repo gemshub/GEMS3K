@@ -791,6 +791,7 @@ double TMultiBase::DC_GibbsEnergyContribution(
 static thread_local bool s_molalOn = false;
 static thread_local bool s_molalLast = false;   // the scale of the last GX() step
 static thread_local double s_molalW = 0.;
+static thread_local bool s_moleScale = false;   // the model is on the mole fraction scale (pa_HelgesonPublished): s_molalW is ln x(H2O) at the start
 
 double TMultiBase::GX( double LM  )
 {
@@ -798,6 +799,7 @@ double TMultiBase::GX( double LM  )
     long int i;
     // pa_IpmMolalEnergy: on the molality scale, the slope of the energy along the step must equal the chemical potentials
     // that give the step. The solute terms use ln(n/n_w) - 1; the water term is linear, from the start point of the step.
+    // On the mole fraction scale, all terms use ln x; the ln x(H2O) in the activity coefficients is that of the start point.
     s_molalOn = false;
     if( MolalEnergyOn() )
     {
@@ -807,7 +809,8 @@ double TMultiBase::GX( double LM  )
             if( pm.DCCW[i] == DC_ASYM_CARRIER ) yw += pm.Y[i]; }
         if( yw >= pm.XwMinM && ya > yw )
         {   s_molalOn = true;
-            s_molalW = log( yw / ya ) + ( ya - yw ) / yw; }
+            s_moleScale = pm.sMod[0][SPHAS_TYP] == SM_AQDHH;
+            s_molalW = log( yw / ya ) + ( s_moleScale ? 0. : ( ya - yw ) / yw ); }
     }
 //    double const1= pm.lowPosNum*10.,
 //           const2 = pm.lowPosNum*1000.;
@@ -897,11 +900,11 @@ double TMultiBase::GibbsSumOfX()
             case DC_ASYM_SPECIES:
                 Gi = x * ( Gj + log(x) - logXw );
                 if( Trial && s_molalOn && k == 0 )
-                    Gi -= x;   // pa_IpmMolalEnergy
+                    Gi += s_moleScale ? x * ( logXw - logYFk - s_molalW ) : -x;   // pa_IpmMolalEnergy
                 break;
             case DC_ASYM_CARRIER:
             case DC_SYMMETRIC:
-                if( Trial && s_molalOn && k == 0 && pm.DCCW[j] == DC_ASYM_CARRIER )
+                if( Trial && s_molalOn && !s_moleScale && k == 0 && pm.DCCW[j] == DC_ASYM_CARRIER )
                     Gi = x * ( Gj + s_molalW );   // pa_IpmMolalEnergy
                 else
                     Gi = x * ( Gj + log(x) - logYFk );

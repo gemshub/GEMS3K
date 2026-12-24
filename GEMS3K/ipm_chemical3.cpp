@@ -183,14 +183,15 @@ TMultiBase::PhaseSpecificGamma( long int j, long int jb, long int je, long int k
 }
 
 /// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, SIT with pa_SitMolalScale
-/// and Davies with pa_DaviesMolalScale use the molal convention (no non-log term).
+/// and Davies with pa_DaviesMolalScale use the molal convention (no non-log term). The Helgeson model with pa_HelgesonPublished
+/// keeps its own scale term, ln x(H2O) (mole fractions), and has no non-log term either.
 bool TMultiBase::AqNonLogTerm( long int k ) const
 {
     if( k >= pm.FIs )
         return true;
     const char m = pm.sMod[k][SPHAS_TYP];
     return m != SM_AQPITZ && !( m == SM_AQSIT && base_param()->SitMolalScale > 0 )
-        && !( m == SM_AQDAV && base_param()->DaviesMolalScale > 0 );
+        && !( m == SM_AQDAV && base_param()->DaviesMolalScale > 0 ) && !( m == SM_AQDHH && base_param()->HelgesonPublished > 0 );
 }
 
 /// pa_IpmMolalEnergy: true if the step-length search uses the Gibbs energy of the molality scale for the aqueous phase.

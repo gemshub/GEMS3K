@@ -327,7 +327,8 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaRescaleRepair", 0 , 0, 0, "# pa_OptimaRescaleRepair: Optima: when the return to external units alone breaks an element balance, the amounts are projected back; 0 = off { 1 }" },
     { "pa_OptimaReuse", 0 , 0, 0, "# pa_OptimaReuse: Optima keeps the results of the first update when a second update is at the same point; 0 = off { 1 }" },
     { "pa_OptimaSurfaceCap", 0 , 0, 0, "# pa_OptimaSurfaceCap: AOP and SOP with a surface phase: Optima steps before the GEMS3K IPM solver takes over; 0 = off { 500 }" },
-    { "pa_DaviesMolalScale", 0 , 0, 0, "# pa_DaviesMolalScale: Davies aqueous model: 1 = molal convention of the Pitzer model (no non-log term), 0 = asymmetric convention { 1 }" }
+    { "pa_DaviesMolalScale", 0 , 0, 0, "# pa_DaviesMolalScale: Davies aqueous model: 1 = molal convention of the Pitzer model (no non-log term), 0 = asymmetric convention { 1 }" },
+    { "pa_HelgesonPublished", 0 , 0, 0, "# pa_HelgesonPublished: Helgeson aqueous model: 1 = published form (mole fraction scale), 0 = the solver adds the non-log term { 0 }" }
 };
 
 
@@ -346,7 +347,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 241, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 242, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -837,6 +838,8 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaSurfaceCap, pa_p->OptimaSurfaceCap, _comment, false  );
     if( pa_p->DaviesMolalScale != pa_p_.DaviesMolalScale )
         prar.writeField(f_pa_DaviesMolalScale, pa_p->DaviesMolalScale, _comment, false  );
+    if( pa_p->HelgesonPublished != pa_p_.HelgesonPublished )
+        prar.writeField(f_pa_HelgesonPublished, pa_p->HelgesonPublished, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1249,7 +1252,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 241, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 242, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1988,6 +1991,8 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaSurfaceCap: rddar.readArray("pa_OptimaSurfaceCap" , &pa_p->OptimaSurfaceCap, 1);
             break;
         case f_pa_DaviesMolalScale: rddar.readArray("pa_DaviesMolalScale" , &pa_p->DaviesMolalScale, 1);
+            break;
+        case f_pa_HelgesonPublished: rddar.readArray("pa_HelgesonPublished" , &pa_p->HelgesonPublished, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;
