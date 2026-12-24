@@ -85,6 +85,25 @@ extern thread_local long int g_optimaIterBudget;  // defined in node.cpp; -1 = n
 extern thread_local long int g_optimaQuickSpare;  // defined in node.cpp; iterations of the call beyond the limit of the quick first try
 extern thread_local long int g_optimaQuickDropped; // defined in node.cpp
 thread_local bool g_optimaInTrial = false;   // inside an optional post-solve trial (copy swap, reseed)
+
+// Stops the current solve before its iteration limit. The iterations that it did not make are noted, so they are not charged to the call.
+static void giveUpBudget()
+{
+    if( g_optimaIterBudget > 0 ) g_optimaQuickDropped += g_optimaIterBudget;
+    g_optimaIterBudget = 0;
+}
+
+// Ends the iteration limit of an optional trial. The enclosing limit goes down by the whole use, as the stop signal needs it;
+// the iterations that the trial gave up are noted as not made, and only the ones made beyond the enclosing limit use up the spare.
+static void endTrialBudget( long int outer, long int granted, long int dropped0 )
+{
+    if( outer < 0 ) { g_optimaIterBudget = -1; g_optimaQuickDropped = dropped0; return; }
+    const long int used = std::max( 0L, granted - g_optimaIterBudget );
+    const long int made = std::max( 0L, used - std::max( 0L, g_optimaQuickDropped - dropped0 ) );
+    if( made > outer ) g_optimaQuickSpare = std::max( 0L, g_optimaQuickSpare - ( made - outer ) );
+    g_optimaIterBudget = std::max( 0L, outer - used );
+    g_optimaQuickDropped = dropped0 + std::max( 0L, outer - g_optimaIterBudget - std::min( made, outer ) );
+}
 thread_local bool g_optimaCappedLeg = false;   // pa_HopLegCap: the Optima leg of HOP/SHP runs under its step cap
 thread_local double g_hopNativePH = std::numeric_limits<double>::quiet_NaN();   // HOP/SHP leg after a converged native leg: native's pH
 void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
@@ -4980,7 +4999,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             ipm_logger->info( "Optima: the quick first try stopped at step {}: energy grew to {:.3g} times its start",
                                                cw.cstep, std::fabs( fNow / cw.cf0 ) );
                             cw.cstep++;
-                            g_optimaIterBudget = 0; stallWatch->timedOut = true; return true;
+                            giveUpBudget(); stallWatch->timedOut = true; return true;
                         }
                         cw.cstep++;
                     }
@@ -5004,7 +5023,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             {
                                 native_trace_decide( "fastdiverge jump_at=%ld pre=%.3e post=%.3e", dv.jumpAt, dv.preMin, dv.postMin );
                                 dv.step++;
-                                g_optimaIterBudget = 0; stallWatch->timedOut = true; return true;
+                                giveUpBudget(); stallWatch->timedOut = true; return true;
                             }
                         }
                         dv.step++;
@@ -5029,7 +5048,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         if( fz.frozenRun >= ffFrozenN )
                         {
                             native_trace_decide( "fastfrozen steps=%d", fz.frozenRun );
-                            g_optimaIterBudget = 0; stallWatch->timedOut = true; return true;
+                            giveUpBudget(); stallWatch->timedOut = true; return true;
                         }
                     }
                     // pa_OptimaFastRises: the quick first try stops once its energy has gone up by more than 1 %
@@ -5045,7 +5064,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             native_trace_decide( "fastrises rises=%ld step=%ld", rs.rises, rs.riseSteps );
                             ipm_logger->info( "Optima: the quick first try stopped after its energy went up on {} steps (step {})",
                                                rs.rises, rs.riseSteps );
-                            g_optimaIterBudget = 0; stallWatch->timedOut = true; return true;
+                            giveUpBudget(); stallWatch->timedOut = true; return true;
                         }
                     }
                     if( g_optimaIterBudget > 0 ) --g_optimaIterBudget;
@@ -6452,7 +6471,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         g_optimaDryFailed = true;
                         if( g_optimaDryRedoCall )
                         {
-                            g_optimaIterBudget = 0;
+                            giveUpBudget();
                             stallWatch->timedOut = true;
                         }
                     }
@@ -7010,7 +7029,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             const bool inTrial = capped && budgetSaved >= 0;
             // its own allowance, also after a used-up budget; inside an optional trial or a capped leg only what is left
             if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = inTrial ? std::min( 100L, budgetSaved ) : 100;
-            const long int polishSet = g_optimaIterBudget;
+            const long int polishSet = g_optimaIterBudget, droppedSaved = g_optimaQuickDropped;
             stallWatch->polish = true;
             stallWatch->polishGiveUpN = pa_p->OptimaPolishGiveUp; stallWatch->polishSince = 0; stallWatch->polishRefEx = 0.;
             stallWatch->polishGiveUp = false;
@@ -7038,6 +7057,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             stallWatch->window = savedWindow;
             stallWatch->timedOut = false;
             g_optimaIterBudget = inTrial ? std::max( 0L, budgetSaved - std::max( 0L, polishSet - g_optimaIterBudget ) ) : budgetSaved;
+            if( !inTrial ) g_optimaQuickDropped = droppedSaved;   // the limit is back in full, so nothing was given up
             if( fpOk ) state = fpState;
             // the solve evaluated other points: put the kept answer back in either case
             for( long int j = 0; j < L; j++ ) { pm.X[j] = pm.Y[j] = state.x[j]; }
@@ -9133,11 +9153,11 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
     // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
     // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
     struct Budget {
-        long int outer, allowance; bool trialWas;
-        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ), trialWas( g_optimaInTrial )
-        { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
-        ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
-                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
+        long int outer, allowance, granted, dropped0; bool trialWas;
+        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ),
+            granted( outer >= 0 ? std::min( n, outer ) : n ), dropped0( g_optimaQuickDropped ), trialWas( g_optimaInTrial )
+        { g_optimaIterBudget = granted; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
+        ~Budget() { endTrialBudget( outer, granted, dropped0 );
                     g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
     } budget( 300 );
     pm.pNP = 1;
@@ -9431,14 +9451,12 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
     // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
     struct Budget {
-        long int outer, allowance, granted; bool trialWas;
+        long int outer, allowance, granted, dropped0; bool trialWas;
         // spare: the quick first try of a cold call leaves only a few iterations, but the call itself can have more
         Budget( long int n, long int spare ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ),
-            granted( outer >= 0 ? std::min( n, outer + spare ) : n ), trialWas( g_optimaInTrial )
+            granted( outer >= 0 ? std::min( n, outer + spare ) : n ), dropped0( g_optimaQuickDropped ), trialWas( g_optimaInTrial )
         { g_optimaIterBudget = granted; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
-        ~Budget() { const long int used = std::max( 0L, granted - g_optimaIterBudget );
-                    if( outer >= 0 && used > outer ) g_optimaQuickSpare = std::max( 0L, g_optimaQuickSpare - ( used - outer ) );   // charged to the call
-                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
+        ~Budget() { endTrialBudget( outer, granted, dropped0 );
                     g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
     } budget( 300, fluid ? g_optimaQuickSpare : 0 );
     auto restore = [&]()

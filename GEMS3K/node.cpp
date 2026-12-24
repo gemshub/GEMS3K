@@ -267,7 +267,7 @@ thread_local bool g_optimaCgSeedArmed = false;
 thread_local bool g_optimaTargetWarned = false;   // the unusual-target warning is shown once per GEM_run()
 thread_local long int g_optimaIterBudget = -1;     // Optima iterations left for this call; -1 = no limit
 thread_local long int g_optimaQuickSpare = 0;      // in the quick first try: iterations that the call has left beyond the limit of that try
-thread_local long int g_optimaQuickDropped = 0;    // quick-try allowance given up unused (pa_OptimaLevelFinish 2); not charged to the call
+thread_local long int g_optimaQuickDropped = 0;    // quick-try iterations given up unused (pa_OptimaLevelFinish 2, or a stop before the limit); not charged to the call
 thread_local bool g_optimaFixAccept = false;     // Optima takes the full step, clipped to the bounds
 // pa_OptimaHydDissolve: the hydrate step ran in this call
 thread_local bool g_hydDissolveDone = false;
