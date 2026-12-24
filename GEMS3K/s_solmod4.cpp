@@ -310,7 +310,6 @@ long int THelgeson::ExcessProp( double *Zex )
 					d2LnGdT2[j] = 0.;
 					dLnGdP[j] = 0.;
 				}
-				continue;
 			}
 
 			// water solvent
@@ -626,7 +625,7 @@ long int THelgeson::BgammaTP()
 	X1 = - eta*nc*( fabs(pow(zc,3.))/pow(rec,2.) - zc/pow((3.082+Gf),2.) )
 			- eta*na*( fabs(pow(za,3.))/pow(rea,2.) - za/pow((3.082+Gf),2.) );
 	X2 = 2.*eta*nc*( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) )
-			+ 2.*eta*nc * ( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) );
+			+ 2.*eta*na * ( fabs(pow(za,4.))/pow(rea,3.) - za/pow((3.082+Gf),3.) );
 	omgpt = eta*( nc*pow(zc,2.)/rec + na*pow(za,2.)/rea );
 	// omgpt = (1.66027e5)*(1./(0.94+rc+Gf)+1./(ra+Gf));
 	domdt = X1*dGfdT;
@@ -1807,7 +1806,6 @@ long int TDebyeHueckel::ExcessProp( double *Zex )
 					d2LnGdT2[j] = 0.;
 					dLnGdP[j] = 0.;
 				}
-				continue;
 			}
 
 			// water solvent
@@ -2281,7 +2279,6 @@ long int TKarpov::ExcessProp( double *Zex )
 					d2LnGdT2[j] = 0.;
 					dLnGdP[j] = 0.;
 				}
-				continue;
 			}
 
 			// water solvent
@@ -2532,7 +2529,7 @@ long int TKarpov::BgammaTP()
 	X1 = - eta*nc*( fabs(pow(zc,3.))/pow(rec,2.) - zc/pow((3.082+Gf),2.) )
 			- eta*na*( fabs(pow(za,3.))/pow(rea,2.) - za/pow((3.082+Gf),2.) );
 	X2 = 2.*eta*nc*( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) )
-			+ 2.*eta*nc * ( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) );
+			+ 2.*eta*na * ( fabs(pow(za,4.))/pow(rea,3.) - za/pow((3.082+Gf),3.) );
 	omgpt = eta*( nc*pow(zc,2.)/rec + na*pow(za,2.)/rea );
 	// omgpt = (1.66027e5)*(1./(0.94+rc+Gf)+1./(ra+Gf));
 	domdt = X1*dGfdT;
@@ -2942,7 +2939,7 @@ long int TShvarov::ExcessProp( double *Zex )
 			{
 				if ( flagNeut == 1 )
 				{
-					LnG[j] = ( dCdT*bj[j]*msum ) * lg_to_ln;
+					LnG[j] = ( C*bj[j]*msum ) * lg_to_ln;
 					dLnGdT[j] = ( dCdT*bj[j]*msum ) * lg_to_ln;
 					d2LnGdT2[j] = ( d2CdT2*bj[j]*msum ) * lg_to_ln;
 					dLnGdP[j] = ( dCdP*bj[j]*msum ) * lg_to_ln;
@@ -2955,7 +2952,6 @@ long int TShvarov::ExcessProp( double *Zex )
 					d2LnGdT2[j] = 0.;
 					dLnGdP[j] = 0.;
 				}
-				continue;
 			}
 
 			// water solvent
@@ -3168,7 +3164,7 @@ long int TShvarov::BgammaTP()
 	X1 = - eta*nc*( fabs(pow(zc,3.))/pow(rec,2.) - zc/pow((3.082+Gf),2.) )
 			- eta*na*( fabs(pow(za,3.))/pow(rea,2.) - za/pow((3.082+Gf),2.) );
 	X2 = 2.*eta*nc*( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) )
-			+ 2.*eta*nc * ( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) );
+			+ 2.*eta*na * ( fabs(pow(za,4.))/pow(rea,3.) - za/pow((3.082+Gf),3.) );
 	omgpt = eta*( nc*pow(zc,2.)/rec + na*pow(za,2.)/rea );
 	// omgpt = (1.66027e5)*(1./(0.94+rc+Gf)+1./(ra+Gf));
 	domdt = X1*dGfdT;
