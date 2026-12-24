@@ -3223,7 +3223,11 @@ void TNode::packDataBr()
     // An absent mixed phase gets a real saturation index in place of the cold-start placeholder.
     if( multi_ptr() )
     {
-        try { multi_ptr()->ReportAbsentPhaseIndexes(); }
+        try
+        {
+            multi_ptr()->ReportAbsentPhaseIndexes();
+            multi_ptr()->KeepColdAbsentIndexes( CNode->NodeStatusCH == NEED_GEM_AIA );   // set above: the answer of a cold start
+        }
         catch( ... ) {}
     }
     for( ii=0; ii<CSD->nPHb; ii++ )

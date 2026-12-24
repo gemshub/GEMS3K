@@ -1984,6 +1984,41 @@ struct WarmRedox
 };
 
 
+void TMultiBase::KeepColdAbsentIndexes( bool cold )
+{
+    if( (long int)coldAbsentIndex_.size() != pm.FIs )
+        coldAbsentIndex_.assign( (size_t)pm.FIs, 0. );
+    for( long int k = 0; k < pm.FIs; k++ )
+        if( pm.XF[k] > pm.DSM )
+            coldAbsentIndex_[(size_t)k] = 0.;
+        else if( cold && pm.L1[k] > 1 )
+            coldAbsentIndex_[(size_t)k] = pm.Falp[k];
+    if( cold )
+        coldAbsentB_ = ElementShares();
+}
+
+/// The element amounts as shares of their sum: the same for scaled and unscaled amounts (a solve works with scaled ones)
+std::vector<double> TMultiBase::ElementShares() const
+{
+    std::vector<double> share( pm.B, pm.B + pm.N );
+    double sum = 0.;
+    for( double b : share ) sum += std::fabs( b );
+    for( double& b : share ) b /= sum > 0. ? sum : 1.;
+    return share;
+}
+
+/// True if each element share is within 1 % of that at the last cold start (a change below 1e-6 does not count)
+bool TMultiBase::NearLastColdStart() const
+{
+    if( (long int)coldAbsentB_.size() != pm.N )
+        return false;
+    const std::vector<double> now = ElementShares();
+    for( size_t i = 0; i < now.size(); i++ )
+        if( std::fabs( now[i] - coldAbsentB_[i] ) > std::max( 0.01 * std::fabs( coldAbsentB_[i] ), 1e-6 ) )
+            return false;
+    return true;
+}
+
 extern thread_local bool g_inRescue;   // defined in node.cpp; a rescue step runs after a failed call
 
 long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
@@ -2008,6 +2043,7 @@ long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
     bool traceFluid = false;
     // The same small limit for solids: a phase that should form can have a small index at the answer without it. Not in a rescue:
     // there, a cold start has often failed already, and the warm answer is the way out.
+    const double oldLimit = worst;
     if( absentBelow < 0. && !g_inRescue )
         worst = std::min( worst, SolutionIndexLimit() );
     const double solidLimit = worst;
@@ -2037,6 +2073,14 @@ long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
         }
         else if( !( pm.XF[k] <= ( absentBelow < 0. ? pm.DSM : absentBelow ) && index > limit ) )
             continue;
+        // A small index: if a cold start with nearly the same input left the phase out, another cold start does not help
+        if( index <= oldLimit && (size_t)k < coldAbsentIndex_.size() && coldAbsentIndex_[(size_t)k] > 0.
+            && index <= 2. * coldAbsentIndex_[(size_t)k] && NearLastColdStart() )
+        {
+            native_trace_decide( "coldabsentkept phase=%s index=%.4g cold=%.4g",
+                                 trace_safe_name( char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) ).c_str(), index, coldAbsentIndex_[(size_t)k] );
+            continue;
+        }
         // a phase whose members are all held at their upper limits cannot form, whatever its index says
         bool canGrow = !pm.DUL;
         for( long int j = p0; j < p0 + pm.L1[k] && !canGrow; j++ )

@@ -1685,6 +1685,10 @@ public:
     /// that phase lower than the answer by more than pa_IpmTwinSplit (RT per mole). Then the copies should
     /// split, and the warm answer is a saddle. Read-only.
     bool WarmTwinSplitCheck();
+    /// Keeps the stability indexes of the absent solution phases after a call (cold: the answer comes from a cold IPM start)
+    void KeepColdAbsentIndexes( bool cold );
+    bool NearLastColdStart() const;
+    std::vector<double> ElementShares() const;
     /// Stability index above which an absent solution phase should form, for the checks of a finished answer (at most pa_DF)
     double SolutionIndexLimit() const { return std::min( base_param()->DF, 1e-4 ); }
     /// After a warm solve: the index of an absent solid solution that is supersaturated by its own exact
@@ -2267,6 +2271,10 @@ protected:
     /// reported zeros do not change how that solver starts. Taken over by warm_floor_seed at the start of
     /// each native solve.
     std::vector<double> zeroed_floor_amount;
+    /// Per solution phase: its stability index if the last cold start of the GEMS3K IPM solver left it out, 0 if it is present.
+    /// WarmAbsentSolutionCheck() does not start cold again for such a phase while the input is nearly the same.
+    std::vector<double> coldAbsentIndex_;
+    std::vector<double> coldAbsentB_;   ///< the element shares of that cold start
     std::vector<double> warm_floor_seed;
     /// pa_OptimaWarmFloorPinSteady: each species' last amount over the floor, at the last warm Optima start
     std::vector<double> warm_pin_ratio;
