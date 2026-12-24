@@ -271,13 +271,17 @@ A negative value keeps the current value.
 
 ### Warning about an unstable solution phase
 
-An Optima mode (AOP, SOP, HOP, SHP) can find that a solution phase is not stable at its composition. Then a part of the
+GEMS3K can find that a solution phase is not stable at its composition. Then a part of the
 phase with another composition lowers the energy, and the result may not be the true equilibrium. Usually the phase
 splits into two phases, but the project contains only one. Add a second copy of the phase to the project, or check its
 interaction parameters. GEMS3K shows this warning once per process.
 
-The warning uses the stability test of `pa_OptimaDenseRetry`. There is no warning if this test does not run: if
-`pa_OptimaDenseRetry` or `pa_OptimaLowRankSolve` is 0, with a pH or Eh target, or with a kinetic time step.
+In AIA and SIA, GEMS3K tests only the first good answer after a system is loaded, because the test can cost more than a
+warm calculation. If a phase becomes unstable later, for example in a temperature series, there is no warning. There is
+no test with a kinetic time step.
+
+In AOP, SOP, HOP and SHP, the warning uses the stability test of `pa_OptimaDenseRetry`. There is no warning if this test
+does not run: if `pa_OptimaDenseRetry` or `pa_OptimaLowRankSolve` is 0, with a pH or Eh target, or with a kinetic time step.
 
 To switch it off, use the section "warnings" of *gems3k-config.json*:
 
