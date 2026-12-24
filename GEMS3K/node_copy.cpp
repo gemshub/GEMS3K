@@ -223,6 +223,7 @@ void TNode::warn_copy_definitions_at_load()
 
 void TNode::init_into_gems3k()
 {
+    phaseSplitChecked_ = false;   // a new system
     //InitReadActivities( mult_in.c_str(),CSD ); // from DCH file in future?
     multi_ptr()->InitalizeGEM_IPM_Data();              // In future, initialize data in TActivity also
     this->InitCopyActivities( CSD, pmm, CNode );

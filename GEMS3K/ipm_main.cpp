@@ -2358,6 +2358,26 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     return tpdMin;
 }
 
+bool TMultiBase::PresentPhaseUnstable( long int& k, double& drive )
+{
+    k = -1; drive = 0.;
+    double tpdMin = -base_param()->DF * std::log( 10. );   // the same drive as the absent-phase test (log10 index pa_DF)
+    for( long int q = 0, jb = 0; q < pm.FIs; jb += pm.L1[q], q++ )
+    {
+        const char ph = pm.PHC[q];
+        if( pm.L1[q] < 2 || !( pm.XF[q] > pm.DSM ) || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_PLASMA || ph == PH_FLUID
+            || ph == PH_SORPTION || ph == PH_POLYEL || ph == PH_ADSORPT || ph == PH_IONEX || pm.sMod[q][SPHAS_TYP] == SM_IDEAL )
+            continue;
+        std::vector<double> yb;
+        double tpd = 0.;
+        try { tpd = NativeTpdPhase( q, jb, yb ); } catch( ... ) { continue; }
+        if( tpd < tpdMin ) { tpdMin = tpd; k = q; }
+    }
+    if( k < 0 ) return false;
+    drive = tpdMin;
+    return true;
+}
+
 void native_trace_run_result( const MULTI& pm, long int mode, long int status, TMultiBase* mb )
 {
     FILE* ntf = native_trace_file();

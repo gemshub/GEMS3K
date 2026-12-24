@@ -1645,6 +1645,9 @@ public:
     /// Prototype: composition search for one absent non-ideal phase; see ipm_main.cpp.
     /// tpdOwn, if given, receives the value at the present composition of the phase.
     double NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest, double* tpdOwn = nullptr );
+    /// True if a present non-ideal mixed phase (not aqueous, gas or surface) has another composition of clearly lower
+    /// energy; k is that phase, drive its stability test value (RT units).
+    bool PresentPhaseUnstable( long int& k, double& drive );
     /// Per phase: 1 if another phase has the same end-members (a miscibility gap needs two copies).
     std::vector<char> PhaseHessianTwins() const;
     /// Exact columns dF_r/dX_i of the chemical potentials inside the aqueous phase, from the

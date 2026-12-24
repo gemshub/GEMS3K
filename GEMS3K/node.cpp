@@ -162,6 +162,7 @@ TNode::TNode( const TNode& otherNode )
     dbrTarget_pH = otherNode.dbrTarget_pH;
     dbrTarget_Eh = otherNode.dbrTarget_Eh;
     dbrTargetWarned = otherNode.dbrTargetWarned;
+    phaseSplitChecked_ = otherNode.phaseSplitChecked_;   // the same system
 
     // copy intervals for minimizatiom
     pmm->Pai[0] = CSD->Pval[0]/bar_to_Pa;
@@ -1081,6 +1082,41 @@ const std::string& TNode::subFloorNote() const
     return multi_ptr()->subFloorNote;
 }
 
+static std::atomic<bool> g_phaseSplitShown{ false };   // the phase-split warning is shown once per process
+
+// Warns that the present phase k would lower the energy at another composition.
+void TNode::WarnPhaseSplit( long int k, double drive )
+{
+    const std::string name = trace_safe_name( char_array_to_string( pmm->SF[k] + MAXSYMB, MAXPHNAME ) );
+    const bool warn = GemsSettings::phase_split_warning && !g_phaseSplitShown.exchange( true );
+    native_trace_decide( "phasesplit phase=%s tpd=%.3e warned=%d", name.c_str(), drive, warn ? 1 : 0 );
+    if( warn )
+        node_logger->warn( "Phase {} is not stable at its composition: a part of it with another composition would lower the energy. "
+                           "The result may not be the true equilibrium. Such a phase often splits into two. Try: add a second copy of "
+                           "this phase to the project, or check its interaction parameters. (Shown once. To switch this warning off, "
+                           "set \"phase-split\": false in the section \"warnings\" of gems3k-config.json.)", name );
+}
+
+// AIA and SIA: the first OK answer after a system is loaded is tested for a phase that should split into two.
+// The test can cost more than a warm call, so it is made once for each loaded system.
+void TNode::CheckPhaseSplitOnce( long int requested )
+{
+    if( phaseSplitChecked_ || !( requested == NEED_GEM_AIA || requested == NEED_GEM_SIA ) || CNode->dt > 0.
+        || !GemsSettings::phase_split_warning || g_phaseSplitShown || CalculationCancelled() )
+        return;
+    phaseSplitChecked_ = true;
+    long int k = -1;
+    double drive = 0.;
+    try
+    {
+        const bool unstable = multi_ptr()->PresentPhaseUnstable( k, drive );
+        native_trace_decide( "phasesplitcheck unstable=%d", unstable ? 1 : 0 );
+        if( unstable )
+            WarnPhaseSplit( k, drive );
+    }
+    catch( ... ) {}   // a check only: the answer stays
+}
+
 long int TNode::GEM_run( bool uPrimalSol )
 {
     struct RunDepth { RunDepth() { g_gemRunDepth++; } ~RunDepth() { g_gemRunDepth--; } } runDepth;
@@ -1240,6 +1276,8 @@ long int TNode::GEM_run( bool uPrimalSol )
         ipmlog_error = ipmlog_error.empty() ? why : why + "; " + ipmlog_error;
         node_logger->warn( "GEM_run(): {}", why );
     }
+    if( callOk( st ) )
+        CheckPhaseSplitOnce( requested );
     try
     {
         // a call without a result gets a report; a BAD result only with "report-bad"
@@ -2043,15 +2081,7 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
         present = false;
     if( present && !CalculationCancelled() )
     {
-        const std::string name = trace_safe_name( char_array_to_string( pmm->SF[k] + MAXSYMB, MAXPHNAME ) );
-        static std::atomic<bool> shown{ false };
-        const bool warn = GemsSettings::phase_split_warning && !shown.exchange( true );
-        native_trace_decide( "phasesplit phase=%s tpd=%.3e warned=%d", name.c_str(), drive, warn ? 1 : 0 );
-        if( warn )
-            node_logger->warn( "Phase {} is not stable at its composition: a part of it with another composition would lower the energy. "
-                               "The result may not be the true equilibrium. Such a phase often splits into two. Try: add a second copy of "
-                               "this phase to the project, or check its interaction parameters. (Shown once. To switch this warning off, "
-                               "set \"phase-split\": false in the section \"warnings\" of gems3k-config.json.)", name );
+        WarnPhaseSplit( k, drive );
     }
     return st;
 #endif

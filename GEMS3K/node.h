@@ -1509,6 +1509,11 @@ protected:
     void ReportFailure( long int requested, long int st );
     /// Write the inputs of the failed call and its report into the dump directory; returns the file list path.
     std::string WriteFailureDump( long int requested, long int st, const std::string& report, long int number );
+    /// Show the phase-split warning for phase k (once per process); drive is its stability test value.
+    void WarnPhaseSplit( long int k, double drive );
+    /// AIA and SIA: test the first OK answer of a loaded system for a phase that should split into two.
+    void CheckPhaseSplitOnce( long int requested );
+    bool phaseSplitChecked_ = false;   ///< CheckPhaseSplitOnce() has run for the loaded system
     std::string lastFailureReport_, failureMessage_;
     long int GEM_run_rescue( bool uPrimalSol );     // pa_FailRescue
     long int GEM_run_capped( bool uPrimalSol );     // pa_OptimaCallCap

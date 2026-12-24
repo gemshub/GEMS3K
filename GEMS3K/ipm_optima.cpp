@@ -9286,21 +9286,8 @@ bool TMultiBase::AnswerNotAtMinimum( long int& k, double& drive, bool& present )
     for( long int q = 0, jb = 0; q < pm.FI; jb += pm.L1[q], q++ )
         if( pm.XF[q] <= pm.DSM && pm.Falp[q] > siW && canForm( q, jb ) ) { siW = pm.Falp[q]; k = q; }
     if( k >= 0 ) { drive = siW; return true; }
-    double tpdMin = -base_param()->DF * std::log( 10. );   // the same drive as the absent-phase test (log10 index pa_DF)
-    for( long int q = 0, jb = 0; q < pm.FIs; jb += pm.L1[q], q++ )
-    {
-        const char ph = pm.PHC[q];
-        if( pm.L1[q] < 2 || !( pm.XF[q] > pm.DSM ) || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_PLASMA || ph == PH_FLUID
-            || ph == PH_SORPTION || ph == PH_POLYEL || ph == PH_ADSORPT || ph == PH_IONEX || pm.sMod[q][SPHAS_TYP] == SM_IDEAL )
-            continue;
-        std::vector<double> yb;
-        double tpd = 0.;
-        try { tpd = NativeTpdPhase( q, jb, yb ); } catch( ... ) { continue; }
-        if( tpd < tpdMin ) { tpdMin = tpd; k = q; }
-    }
-    if( k < 0 ) return false;
-    drive = tpdMin; present = true;
-    return true;
+    present = PresentPhaseUnstable( k, drive );
+    return present;
 }
 
 // pa_OptimaTpdReseed: a solid solution that holds almost nothing can sit on the wrong side of its own miscibility gap, where it

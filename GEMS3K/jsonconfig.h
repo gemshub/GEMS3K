@@ -227,6 +227,7 @@ public:
 
     /// Warning about a solution phase that would lower the energy at another composition, section "warnings" of the settings
     /// file, key "phase-split" (default true). Shown once per process.
+    /// AIA and SIA make the test only for the first good answer of a loaded system.
     static bool phase_split_warning;
     /// Warning about surface phases that are set up wrongly (no solid that carries the surface, or several models of one
     /// surface), key "surface-phases" (default true). Each kind is shown once per process.
