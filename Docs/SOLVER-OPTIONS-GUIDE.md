@@ -46,7 +46,7 @@ Optima solves its Newton step with a low-rank method (`pa_OptimaLowRankSolve`). 
 In the Optima modes, the default tolerance is now 1e-6 (`pa_OptimaTol`).
 
 **Aqueous models.** The SIT model calculates the activity of water from its osmotic coefficient, as in the NEA TDB guidelines.
-The Davies model uses a water term that agrees with its activity coefficients. The aqueous models use the molar mass of water
+The Davies model uses a water term that agrees with its activity coefficients, and activities on the molality scale. The aqueous models use the molar mass of water
 from the system data, as the molalities do. Results of SIT and Davies projects can change a little.
 The settings in [Advanced settings](SOLVER-ADVANCED-SETTINGS.md) give the earlier behaviour.
 
