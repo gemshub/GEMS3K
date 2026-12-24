@@ -423,6 +423,114 @@ std::string TNode::EhTargetError() const
 #endif
 }
 
+// pa_FixedAmountCheck: a surface phase needs a species of the solid that carries the surface: it gives the mass and the area.
+// Without it the phase cannot form, and the solver would lose its sites or not end. Its species are left out of the call.
+// Several models of one surface (they share site elements that no other phase has) only get a warning.
+std::string TNode::SurfacePhaseError( std::vector<long int>& off ) const
+{
+    off.clear();
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) )
+        return "";
+    struct Surface { long int k, j0; };
+    std::vector<Surface> bare, whole;
+    for( long int k = 0, j0 = 0; k < CSD->nPH; j0 += CSD->nDCinPH[k], k++ )
+    {
+        if( CSD->ccPH[k] != PH_SORPTION )
+            continue;
+        const long int jEnd = j0 + CSD->nDCinPH[k];
+        bool carrier = false, sites = false, fixed = false;
+        for( long int j = j0; j < jEnd; j++ )
+        {
+            const long int jb = DC_xCH_to_xDB( j );
+            const char cls = CSD->ccDC[j];
+            const bool on = ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0.;
+            if( cls == DC_SUR_CARRIER || cls == DC_SUR_MINAL || cls == DC_PEL_CARRIER )
+                carrier = carrier || on;
+            else
+                sites = sites || on;
+            fixed = fixed || ( jb >= 0 ? CNode->dll[jb] : pmm->DLL[j] ) > 0.;
+        }
+        if( sites && carrier )
+            whole.push_back( { k, j0 } );
+        else if( sites && !fixed )
+            bare.push_back( { k, j0 } );
+    }
+    auto phaseName = [&]( long int k ) { return trace_safe_name( CSD->PHNL[k] ); };
+    // true if a species of the range holds element i
+    auto holds = [&]( const Surface& s, long int i ) {
+        for( long int j = s.j0; j < s.j0 + CSD->nDCinPH[s.k]; j++ )
+            if( CSD->A[ j * CSD->nIC + i ] != 0. )
+                return true;
+        return false;
+    };
+
+    static std::atomic<bool> modelsShown{ false };
+    if( whole.size() > 1 && GemsSettings::surface_phase_warning && !modelsShown )
+    {
+        std::vector<char> elsewhere( CSD->nIC, 0 );   // elements that a species outside the surface phases holds
+        for( long int k = 0, j0 = 0; k < CSD->nPH; j0 += CSD->nDCinPH[k], k++ )
+            if( CSD->ccPH[k] != PH_SORPTION )
+                for( long int i = 0; i < CSD->nIC; i++ )
+                    if( !elsewhere[i] && holds( { k, j0 }, i ) )
+                        elsewhere[i] = 1;
+        for( size_t a = 0; a < whole.size() && !modelsShown; a++ )
+            for( size_t b = a + 1; b < whole.size() && !modelsShown; b++ )
+                for( long int i = 0; i < CSD->nIC; i++ )
+                {
+                    if( elsewhere[i] || CSD->ccIC[i] == IC_CHARGE || !holds( whole[a], i ) || !holds( whole[b], i ) )
+                        continue;
+                    if( modelsShown.exchange( true ) )
+                        break;
+                    native_trace_decide( "surfacemodels phase=%s other=%s", phaseName( whole[a].k ).c_str(), phaseName( whole[b].k ).c_str() );
+                    node_logger->warn( "Surface phases {} and {} both hold {}, which no other phase has. If they are two models of the same surface, the solver "
+                                       "takes the one with the lower energy, can be slow or can fail. Try: switch off all but one of them. "
+                                       "(Shown once. To switch this warning off, set \"surface-phases\": false in the section \"warnings\" "
+                                       "of gems3k-config.json.)", phaseName( whole[a].k ), phaseName( whole[b].k ), trace_safe_name( CSD->ICNL[i] ) );
+                    break;
+                }
+    }
+
+    if( bare.empty() )
+        return "";
+    std::string phases;
+    std::vector<char> out( CSD->nDC, 0 );
+    for( const auto& s : bare )
+    {
+        phases += ( phases.empty() ? "" : ", " ) + phaseName( s.k );
+        for( long int j = s.j0; j < s.j0 + CSD->nDCinPH[s.k]; j++ )
+        {
+            out[j] = 1;
+            off.push_back( j );
+        }
+    }
+    // an element of these phases must have another species that is switched on
+    std::string lost;
+    for( long int i = 0; i < CSD->nIC; i++ )
+    {
+        if( CSD->ccIC[i] == IC_CHARGE || std::none_of( bare.begin(), bare.end(), [&]( const Surface& s ) { return holds( s, i ); } ) )
+            continue;
+        bool other = false;
+        for( long int j = 0; j < CSD->nDC && !other; j++ )
+        {
+            const long int jb = DC_xCH_to_xDB( j );
+            other = !out[j] && CSD->A[ j * CSD->nIC + i ] != 0. && ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0.;
+        }
+        if( !other )
+            lost += ( lost.empty() ? "" : ", " ) + trace_safe_name( CSD->ICNL[i] );
+    }
+    native_trace_decide( "surfacecarrier off=%s lost=%s", phases.c_str(), lost.empty() ? "none" : lost.c_str() );
+    if( !lost.empty() )
+        return fmt::format( "Surface phase without the solid that carries the surface: {}. No other phase can take {}. "
+                            "Add the solid (its element and species) to the system, or remove these elements.", phases, lost );
+    static std::atomic<bool> bareShown{ false };
+    if( GemsSettings::surface_phase_warning && !bareShown.exchange( true ) )
+        node_logger->warn( "Surface phase without the solid that carries the surface: {}. It has no mass and no area, so it is left out "
+                           "of the calculation. Try: add the solid (its element and species) to the system, or switch the phase off. "
+                           "(Shown once. To switch this warning off, set \"surface-phases\": false in the section \"warnings\" "
+                           "of gems3k-config.json.)", phases );
+    return "";
+}
+
 // pa_FixedAmountCheck: the lower limits of the species must not need more of an element than the bulk holds
 std::string TNode::FixedAmountError() const
 {
@@ -523,6 +631,8 @@ const FailureCodeInfo kFailureCodes[] = {
       "Use a cold start (AIA or AOP)." },
     { "E21IPM", "The Eh target is outside the stability range of water at the pH target.",
       "Choose an Eh inside the range that the message gives, or change the pH target." },
+    { "E22IPM", "A surface phase has no solid that carries the surface, and its elements have no other species.",
+      "Add the solid (its element and species) to the system, or remove the elements that the message names." },
     { "E20IPM", "The amount of an element is zero, negative or too small.",
       "Set a small positive amount, for example 1e-9 mol, or remove the element and its species." },
     { "W21IPM", "The Optima answer failed the checks of GEMS3K (mass balance, optimality or phase stability).",
@@ -637,7 +747,7 @@ void TNode::ReportFailure( long int requested, long int st )
         }
     }
     // an input error is not helped by another mode
-    const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E21IPM" || code == "E93IPM";
+    const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E21IPM" || code == "E22IPM" || code == "E93IPM";
     if( !inputError && !modesShown && !otherModes.empty() )
         r += "Also try: " + otherModes + ".\n";
     // elements below the Optima floor amount: their dual is not fixed, which can make a finish or rescue by Optima fail
@@ -906,6 +1016,26 @@ long int TNode::GEM_run( bool uPrimalSol )
 #ifdef USE_OPTIMA_SOLVER
     multi_ptr()->hop_split = TMultiBase::HopLegSplit();   // no split of an earlier call is reported for this one
 #endif
+    // Species left out of this call: their upper limits are zero during the call and come back on every exit.
+    struct SpeciesOff {
+        TNode* n; std::vector<std::pair<long int, double>> node, multi;
+        explicit SpeciesOff( TNode* tn ) : n( tn ) {}
+        void set( const std::vector<long int>& off )
+        {
+            for( long int j : off )
+            {
+                const long int jb = n->DC_xCH_to_xDB( j );
+                if( jb >= 0 ) { node.emplace_back( jb, n->CNode->dul[jb] ); n->CNode->dul[jb] = 0.; }
+                multi.emplace_back( j, n->pmm->DUL[j] );
+                n->pmm->DUL[j] = 0.;
+            }
+        }
+        ~SpeciesOff()
+        {
+            for( const auto& v : node ) n->CNode->dul[v.first] = v.second;
+            for( const auto& v : multi ) n->pmm->DUL[v.first] = v.second;
+        }
+    } speciesOff( this );
     for( const auto& e : errOf )
     {
         if( e[0] != requested )
@@ -913,11 +1043,23 @@ long int TNode::GEM_run( bool uPrimalSol )
         ipmlog_error.clear();   // the message of an earlier call is not reported for this one
         std::string bad = BulkAmountError();
         const bool badBulk = !bad.empty();
-        if( !badBulk )
+        std::string code = "E20IPM: Input: ";
+        if( bad.empty() )
+        {
             bad = EhTargetError();
+            code = "E21IPM: Input: ";
+        }
+        if( bad.empty() )
+        {
+            std::vector<long int> off;
+            bad = SurfacePhaseError( off );
+            code = "E22IPM: Input: ";
+            if( bad.empty() )
+                speciesOff.set( off );
+        }
         if( bad.empty() )
             break;
-        ipmlog_error = ( badBulk ? "E20IPM: Input: " : "E21IPM: Input: " ) + bad;
+        ipmlog_error = code + bad;
         if( badBulk )
             native_trace_decide( "badbulk" );
         CNode->NodeStatusCH = e[1];

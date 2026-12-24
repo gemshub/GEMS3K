@@ -228,6 +228,9 @@ public:
     /// Warning about a solution phase that would lower the energy at another composition, section "warnings" of the settings
     /// file, key "phase-split" (default true). Shown once per process.
     static bool phase_split_warning;
+    /// Warning about surface phases that are set up wrongly (no solid that carries the surface, or several models of one
+    /// surface), key "surface-phases" (default true). Each kind is shown once per process.
+    static bool surface_phase_warning;
 
     /// Add default logger directory if only the file name
     static std::string with_directory(const std::string& logfile_name);

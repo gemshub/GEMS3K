@@ -658,7 +658,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// pa_IpmWarmMbrOptima: GEMS3K IPM solver, warm start: when the mass balance refinement fails after a phase change, Optima continues from that state before a cold start is tried. 0 = off.
     long int IpmWarmMbrOptima = 1;
     /// pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error;
-    /// also a call with an Eh target where water is not stable at the pH target. 0 = off.
+    /// also a call with an Eh target where water is not stable at the pH target.
+    /// It also leaves out a surface phase without the solid that carries the surface. 0 = off.
     long int FixedAmountCheck = 1;
     /// pa_NativeRescueCap: GEMS3K IPM solver: the first Optima attempt after a stop without progress gets this step limit (at least pa_NativeOptimaFinish). 0 = pa_NativeOptimaFinish.
     long int NativeRescueCap = 2000;

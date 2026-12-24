@@ -1495,6 +1495,9 @@ protected:
     /// pa_FixedAmountCheck: why the Eh target cannot be reached together with the pH target, or an empty text: the target
     /// would need more H2 or O2 pressure than the total pressure, so water would be used up. The text gives the Eh range.
     std::string EhTargetError() const;
+    /// pa_FixedAmountCheck: finds the surface phases without a species of the solid that carries the surface. Gives their
+    /// species in `off`, to be left out of this call, and an error text if an element then has no other species.
+    std::string SurfacePhaseError( std::vector<long int>& off ) const;
     /// G0/RT of a species at the T and P of the node, from ThermoFun or the DATACH table; NaN if there is none.
     double InputG0RT( long int xCH ) const;
     std::string FixedAmountError() const;
