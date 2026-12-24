@@ -189,6 +189,11 @@ its tries, can use only a set number of iterations.
 - If no repeat works, GEMS3K runs the call one more time without the cap. For this reason, the cap does not
   lose a result.
 
+**Systems with a surface phase.** The surface models (class `x`) have limits for the coverage and for the potential. With a
+very small amount of sites, or with several models of one surface, Optima can move between these limits without end.
+- In AOP and SOP, Optima gets `pa_OptimaSurfaceCap` iterations (500). Then the GEMS3K IPM solver calculates the system.
+- If the GEMS3K IPM solver fails too, Optima runs again without the limit.
+
 **Dry-out path.** This path is optional (`pa_OptimaDryOut`, off by default). It works as follows:
 - The water can run out in the main solve. Then the solve stops and GEMS3K takes the water phase out.
 - The solver solves the solids alone.
