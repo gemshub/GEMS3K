@@ -342,9 +342,9 @@ long int TPRSVcalc::MixingTemp()
 			i1 = aIPx[MaxOrd*ip];
 			i2 = aIPx[MaxOrd*ip+1];
 			a[i1][i2] = aIPc[NPcoef*ip];
-			b[i1][i2] = aIPc[NPcoef*ip+1];
-			a[i2][i1] = aIPc[NPcoef*ip];  // symmetric case
-			b[i2][i1] = aIPc[NPcoef*ip+1];
+			b[i1][i2] = NPcoef > 1 ? aIPc[NPcoef*ip+1] : a[i1][i2];  // one coefficient: b = a, so that a is constant with T
+			a[i2][i1] = a[i1][i2];  // symmetric case
+			b[i2][i1] = b[i1][i2];
 		}
 	}
 
@@ -2294,9 +2294,9 @@ long int TSRKcalc::MixingTemp()
 			i1 = aIPx[MaxOrd*ip];
 			i2 = aIPx[MaxOrd*ip+1];
 			a[i1][i2] = aIPc[NPcoef*ip];
-			b[i1][i2] = aIPc[NPcoef*ip+1];
-			a[i2][i1] = aIPc[NPcoef*ip];  // symmetric case
-			b[i2][i1] = aIPc[NPcoef*ip+1];
+			b[i1][i2] = NPcoef > 1 ? aIPc[NPcoef*ip+1] : a[i1][i2];  // one coefficient: b = a, so that a is constant with T
+			a[i2][i1] = a[i1][i2];  // symmetric case
+			b[i2][i1] = b[i1][i2];
 		}
 	}
 
@@ -3084,9 +3084,9 @@ long int TPR78calc::MixingTemp()
 			i1 = aIPx[MaxOrd*ip];
 			i2 = aIPx[MaxOrd*ip+1];
 			a[i1][i2] = aIPc[NPcoef*ip];
-			b[i1][i2] = aIPc[NPcoef*ip+1];
-			a[i2][i1] = aIPc[NPcoef*ip];  // symmetric case
-			b[i2][i1] = aIPc[NPcoef*ip+1];
+			b[i1][i2] = NPcoef > 1 ? aIPc[NPcoef*ip+1] : a[i1][i2];  // one coefficient: b = a, so that a is constant with T
+			a[i2][i1] = a[i1][i2];  // symmetric case
+			b[i2][i1] = b[i1][i2];
 		}
 	}
 
