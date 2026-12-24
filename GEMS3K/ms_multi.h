@@ -770,8 +770,9 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int DaviesMolalScale = 1;
 
     /// pa_HelgesonPublished: Helgeson aqueous model (H): 1 = the published form, activity coefficients with the term ln x(H2O)
-    /// (Helgeson et al. 1981, eq. 298); 0 = the non-log term of the solver is added, which almost cancels ln x(H2O).
-    long int HelgesonPublished = 0;
+    /// (Helgeson et al. 1981, eq. 298); 0 = as in versions before 5.4.7: the non-log term of the solver is added, which almost
+    /// cancels ln x(H2O).
+    long int HelgesonPublished = 1;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
