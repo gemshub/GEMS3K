@@ -2001,9 +2001,30 @@ long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
     extern thread_local bool g_tpChangedCall;
     double worst = ( base_param()->IpmWarmAbsent >= 2 && g_tpChangedCall ) ? std::min( base_param()->DF, 1e-5 ) : base_param()->DF;
     WarmRedox redox( *this );
+    double total = 0.;
+    for( long int k = 0; k < pm.FI; k++ ) total += std::max( pm.XF[k], 0. );
+    bool traceFluid = false;
     for( long int k = 0, p0 = 0; k < pm.FIs; p0 += pm.L1[k], k++ )
     {
-        if( !( pm.L1[k] > 1 && pm.XF[k] <= ( absentBelow < 0. ? pm.DSM : absentBelow ) && pm.Falp[k] > worst ) )
+        if( pm.L1[k] <= 1 )
+            continue;
+        const char ph = pm.PHC[k];
+        // a non-ideal gas or fluid that is present only in a trace can stay there although it should grow
+        // (an ideal gas in a trace is usually held there by an element that has no more to give)
+        const bool trace = absentBelow < 0. && ( ph == PH_GASMIX || ph == PH_PLASMA || ph == PH_FLUID )
+                           && pm.sMod[k][SGM_MODE] != SM_IDEAL && pm.sMod[k][SPHAS_TYP] != SM_IDEAL
+                           && pm.XF[k] > pm.DSM && pm.XF[k] <= 1e-6 * total;
+        double index = pm.Falp[k];
+        if( trace )
+        {
+            if( !( index > 1e-4 ) )
+                continue;
+            std::vector<double> yb;
+            try { index = -NativeTpdPhase( k, p0, yb ) / std::log( 10. ); } catch( ... ) { continue; }
+            if( !( index > std::max( worst, base_param()->DF ) ) )
+                continue;
+        }
+        else if( !( pm.XF[k] <= ( absentBelow < 0. ? pm.DSM : absentBelow ) && index > worst ) )
             continue;
         // a phase whose members are all held at their upper limits cannot form, whatever its index says
         bool canGrow = !pm.DUL;
@@ -2025,18 +2046,18 @@ long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
         if( anyRedox && !( sum > 0. && std::log10( sum ) > base_param()->DF ) )
         {
             native_trace_decide( "warmredoxskip phase=%s index=%.4g plain=%.4g",
-                                 trace_safe_name( char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) ).c_str(), pm.Falp[k],
+                                 trace_safe_name( char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ) ).c_str(), index,
                                  sum > 0. ? std::log10( sum ) : -999. );
             continue;
         }
-        worst = pm.Falp[k]; kWorst = k;
+        worst = index; kWorst = k; traceFluid = trace;
     }
     if( kWorst < 0 )
         return -1;
-    native_trace_decide( "warmabsentsolution phase=%s index=%.4g df=%.3g",
-                         trace_safe_name( char_array_to_string( pm.SF[kWorst] + MAXSYMB, MAXPHNAME ) ).c_str(), worst, base_param()->DF );
-    ipm_logger->debug( "Warm start: the absent phase {} is supersaturated (stability index {:.3g}); solved again from a cold start",
-                       char_array_to_string( pm.SF[kWorst] + MAXSYMB, MAXPHNAME ), worst );
+    native_trace_decide( "warmabsentsolution phase=%s index=%.4g df=%.3g trace=%d",
+                         trace_safe_name( char_array_to_string( pm.SF[kWorst] + MAXSYMB, MAXPHNAME ) ).c_str(), worst, base_param()->DF, traceFluid ? 1 : 0 );
+    ipm_logger->debug( "Warm start: the {} phase {} is supersaturated (stability index {:.3g}); solved again from a cold start",
+                       traceFluid ? "trace" : "absent", char_array_to_string( pm.SF[kWorst] + MAXSYMB, MAXPHNAME ), worst );
     return kWorst;
 }
 

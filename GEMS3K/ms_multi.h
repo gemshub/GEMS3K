@@ -1648,6 +1648,8 @@ public:
     /// True if a present non-ideal mixed phase (not aqueous, gas or surface) has another composition of clearly lower
     /// energy; k is that phase, drive its stability test value (RT units).
     bool PresentPhaseUnstable( long int& k, double& drive );
+    /// Warm start: index (log10) of an absent mixture, checked with the model of the phase before it is inserted.
+    double CheckedAbsentIndex( long int k, double rough );
     /// Per phase: 1 if another phase has the same end-members (a miscibility gap needs two copies).
     std::vector<char> PhaseHessianTwins() const;
     /// Exact columns dF_r/dX_i of the chemical potentials inside the aqueous phase, from the

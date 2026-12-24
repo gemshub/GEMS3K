@@ -1173,6 +1173,7 @@ double TMultiBase::KarpovCriterionDC(
 //
 void TMultiBase::KarpovsPhaseStabilityCriteria()
 {
+    std::vector<long int> rough;   // absent mixtures with an index made without activity coefficients
     bool KinConstr, fRestore;
     long int k, j, ii;
     double *EMU,*NMU, YF, Nu, dNuG, Wx, Yj, Fj, sumWx, NonLogTerm = 0.;
@@ -1273,7 +1274,14 @@ else  { // if phase is removed then a saved copy of activity coefficients is use
 // Cold start only, so after a warm start an absent mixture can come back
 if( pm.L1[k] > 1 && YF <= pm.DSM && fRestore == false && !pm.pNP )
     pm.Falp[k] = -1.;   // provisional - set to
+else if( pm.L1[k] > 1 && YF <= pm.DSM && fRestore == false && pm.Falp[k] > pa_p->DF )
+    rough.push_back( k );
     }  // k
+    for( long int kr : rough )
+    {
+        const double lg = log10( 1. + pm.Falp[kr] ), checked = CheckedAbsentIndex( kr, lg );
+        if( checked < lg ) pm.Falp[kr] = pow( 10., checked ) - 1.;
+    }
 }
 
 //===================================================================
@@ -2136,6 +2144,7 @@ void TMultiBase::StabilityIndexes( void )
     double lnPc = 0., Xw = 1., lnXw = 0., lnFugPur=0., YFk;
     bool fRestore; char sModPT = SM_UNDEF;
     double lnSIpure = 0.;
+    std::vector<long int> rough;   // absent mixtures with an index made without activity coefficients
 
     if( pm.P > 1e-29 )
        lnPc = log( pm.P );
@@ -2239,8 +2248,35 @@ else fRestore = true;
        // inserted on a rough guess. A warm start keeps the real index, so it can come back.
        if( L1k > 1 && fRestore == false && YFk < pm.DSM && !pm.pNP )
            pm.Falp[k] = -1.; // provisional - to indicate impossibility to restore
+       else if( L1k > 1 && fRestore == false && YFk < pm.DSM && logSI >= base_param()->DF )
+           rough.push_back( k );
        jb += pm.L1[k];
     }  // for k
+    for( long int kr : rough )
+        pm.Falp[kr] = CheckedAbsentIndex( kr, pm.Falp[kr] );
+}
+
+/// Warm start: an absent mixture has no activity coefficients of its own, so its index is made as for an ideal mixture.
+/// Before such an index inserts the phase, the model of the phase is asked. If the phase is not stable by its model, that
+/// index counts. If it is stable, even by a little, the phase is inserted as before.
+/// \param rough log10 index without activity coefficients
+double TMultiBase::CheckedAbsentIndex( long int k, double rough )
+{
+    const char ph = pm.PHC[k];
+    if( k >= pm.FIs || ph == PH_AQUEL || ph == PH_SORPTION || ph == PH_POLYEL || ph == PH_ADSORPT || ph == PH_IONEX )
+        return rough;
+    long int jb = 0;
+    for( long int q = 0; q < k; q++ ) jb += pm.L1[q];
+    std::vector<double> yb;
+    double exact = rough;
+    try
+    {
+        const double tpd = NativeTpdPhase( k, jb, yb );
+        if( std::fabs( tpd ) < 1e299 ) exact = -tpd / std::log( 10. );
+    }
+    catch( ... ) { return rough; }   // no better index: the rough one stays
+    native_trace_decide( "roughindex phase=%s rough=%.4g exact=%.4g", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(), rough, exact );
+    return exact > 1e-6 ? rough : exact;
 }
 
 //=================================================================== old ===========================
