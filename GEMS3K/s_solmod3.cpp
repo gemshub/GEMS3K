@@ -1530,6 +1530,23 @@ long int TSubregular::ExcessProp( double *Zex )
     Vex = X1*X2*( X2*WV12 + X1*WV21 );
     Uex = X1*X2*( X2*WU12 + X1*WU21 );
     Sex = X1*X2*( X2*WS12 + X1*WS21 );
+    if( NDQFpc == 4 )
+    {   // the regions of MixMod(): one regular parameter and the DQF term of the other end member, or between them all terms
+        const bool low2 = X2 < DQFX2, low1 = !low2 && X1 < DQFX1;
+        if( low2 )
+        {
+            Gex = X1*X2*WG21;  Vex = X1*X2*WV21;  Uex = X1*X2*WU21;  Sex = X1*X2*WS21;
+        }
+        else if( low1 )
+        {
+            Gex = X1*X2*WG12;  Vex = X1*X2*WV12;  Uex = X1*X2*WU12;  Sex = X1*X2*WS12;
+        }
+        const double n1 = low2 ? 0. : X1, n2 = low1 ? 0. : X2;
+        Gex += n1*DQF1 + n2*DQF2;
+        Vex += n1*DQFV1 + n2*DQFV2;
+        Uex += n1*DQFG1 + n2*DQFG2;
+        Sex += n1*DQFS1 + n2*DQFS2;
+    }
     CPex = 0.0;
     Hex = Uex + Vex*Pbar;
     Aex = Gex - Vex*Pbar;
@@ -1543,7 +1560,6 @@ long int TSubregular::ExcessProp( double *Zex )
     Zex[5] = Aex;
     Zex[6] = Uex;
 
-    // TBD: DQF contributions
     return 0;
 }
 
@@ -1650,8 +1666,8 @@ long int TGuggenheim::ExcessProp( double *Zex )
     // excess properties
     Gex = (X1*X2*( a0 + a1*(X1-X2) + a2*pow((X1-X2),2.) ))* (R_CONST*Tk);
     Vex = 0.0;
-    Uex = (X1*X2*( a0 + a1*(X1-X2) + a2*pow((X1-X2),2.) ))* (R_CONST*Tk);
-    Sex = 0.0;
+    Uex = 0.0;            // the parameters have no unit and do not change with T: Gex/RT is constant, so Hex = 0
+    Sex = -Gex/Tk;
     CPex = 0.0;
     Hex = Uex + Vex*Pbar;
     Aex = Gex - Vex*Pbar;
