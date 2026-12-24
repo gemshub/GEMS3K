@@ -435,6 +435,9 @@ hand, the project is not correct. To change them, export the project again from 
   result. Do not use it by default.
 - **Some strongly non-ideal systems** can be difficult to solve, also with Optima.
 - **SIA in a series** can keep phases that are not stable when the series crosses a phase boundary.
+- **The first AIA or SIA calculation after a system is loaded can take longer.** GEMS3K then tests one time if a solution
+  phase should split into two. The test can take 0.1 s for a C-S-H model with many end members. To switch it off, set
+  `"phase-split": false` in the section `"warnings"` of `gems3k-config.json`. See `Docs/spdlog-doc.md`.
 - **Systems with very little water.** Near the point where the water runs out, the modes can give different
   trace phases. Optima can need many more iterations.
   - For systems where the design uses up the water, set `pa_OptimaDryOut = 1`.

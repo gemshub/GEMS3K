@@ -295,6 +295,11 @@ To switch it off, use the section "warnings" of *gems3k-config.json*:
 
 In source code: `GemsSettings::phase_split_warning = false`.
 
+In AIA and SIA, this also switches off the test. The test takes time once for each loaded system. For most systems this
+time is short. For a phase with many end members on several sites, for example the C-S-H model CASH+, it can be 0.1 s,
+which is longer than the calculation. Switch the test off if a program loads such a system many times. The results do
+not change.
+
 ### Warnings about surface phases
 
 A surface phase (class `x`) needs a species of the solid that carries the surface. This species gives the mass and the
