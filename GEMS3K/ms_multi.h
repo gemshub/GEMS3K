@@ -2074,6 +2074,10 @@ protected:
     double *U_M2;   ///< Cumulative sum of squares [nNu]
     double *U_CVo;  ///< Cumulative Coefficient of Variation for dual solution approximation r-1 [nNu]
     double *U_CV;   ///< Cumulative Coefficient of Variation for r-th dual solution approximation [nNu]
+    std::vector<double> uFree_;   ///< directions in which the element potentials can change without an effect on any species [m*N]
+    std::vector<double> uDetermined_;   ///< the element potentials without their free part, for the divergence check [nNu]
+    /// Finds uFree_: not empty if one element balance follows from the others, for example without redox species
+    void FindFreePotentials();
     long int *ICNud; ///< List of IC indexes for divergent dual chemical potentials [nNu]
     void Alloc_uDD( long int newN );
     void Free_uDD();

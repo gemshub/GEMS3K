@@ -31,6 +31,7 @@
 
 #include "gems3k_timing.h"
 #include <cstdlib>
+#include <Eigen/Eigenvalues>
 #include <Eigen/QR>
 #include <Eigen/Cholesky>
 #include <cstdarg>
@@ -6054,7 +6055,7 @@ to_text_file( "MultiDumpDC1.txt" );   // Debugging
         if( pm.PCI <= pm.DXM * 10. ) // only at low enough Dikin criterion values
         {
            for(J=0;J<pm.N;J++)
-              pm.Uc[J][0] = pm.U[J];
+              pm.Uc[J][0] = !uFree_.empty() && uDetermined_.size() == (size_t)pm.N ? uDetermined_[(size_t)J] : pm.U[J];
         }
         // Setting weight multipliers for DC
         WeightMultipliers( false );
@@ -8086,6 +8087,44 @@ void TMultiBase::Free_uDD()
     nNu = 0;
 }
 
+// The element potentials are compared from step to step. If an element balance follows from the others, one combination of
+// the potentials has no effect on any species and can take any value; the check must not see it.
+void TMultiBase::FindFreePotentials()
+{
+    uFree_.clear();
+    const long int N = pm.N, L = pm.L;
+    if( N < 2 || L < 1 || !pm.A || !pm.DUL )
+        return;
+    struct Known { std::vector<double> A; std::vector<char> on; std::vector<double> free; };
+    static thread_local Known known;   // the formulas change only with another system
+    std::vector<char> on( (size_t)L );
+    for( long int j = 0; j < L; j++ ) on[(size_t)j] = pm.DUL[j] > 0.;
+    if( known.on == on && known.A.size() == (size_t)( N*L )
+        && std::memcmp( known.A.data(), pm.A, sizeof(double) * (size_t)( N*L ) ) == 0 )
+    {
+        uFree_ = known.free;
+        return;
+    }
+    Eigen::MatrixXd M = Eigen::MatrixXd::Zero( N, N );
+    for( long int j = 0; j < L; j++ )
+        if( on[(size_t)j] )
+        {
+            const Eigen::Map<const Eigen::VectorXd> a( pm.A + j*N, N );
+            M.noalias() += a * a.transpose();
+        }
+    const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es( M );
+    if( es.info() == Eigen::Success )
+        for( long int m = 0; m < N && es.eigenvalues()[m] < 1e-12 * es.eigenvalues()[N-1]; m++ )
+            for( long int i = 0; i < N; i++ ) uFree_.push_back( es.eigenvectors()( i, m ) );
+    known.A.assign( pm.A, pm.A + N*L ); known.on = on; known.free = uFree_;
+    if( !uFree_.empty() )
+    {
+        native_trace_decide( "freepotentials n=%ld", (long)( uFree_.size() / (size_t)N ) );
+        ipm_logger->debug( "IPM solver: {} element balance(s) follow from the others; the divergence check leaves out their free potentials",
+                           uFree_.size() / (size_t)N );
+    }
+}
+
 /// initializing data for u divergence detection
 void TMultiBase::Reset_uDD( long int nr, bool trace )
 {
@@ -8098,6 +8137,7 @@ void TMultiBase::Reset_uDD( long int nr, bool trace )
       ICNud[i] = -1L;
     }
     nCNud = 0;
+    FindFreePotentials();
     if ( trace )
     {
         ipm_logger->debug("UD3 trace: {}  SIA={}  Itr   C_D:  {}",
@@ -8127,26 +8167,35 @@ void TMultiBase::Increment_uDD( long int r, bool trace )
         ipm_logger->debug("ncrement_uDD {}  {}", r, pm.PCI);
     }
 
+    // the potentials without their free part
+    std::vector<double>& u = uDetermined_;
+    u.assign( pm.U, pm.U + nNu );
+    for( size_t m = 0; m + (size_t)nNu <= uFree_.size(); m += (size_t)nNu )
+    {
+        double s = 0.;
+        for( i=0; i<nNu; i++) s += uFree_[m+(size_t)i] * u[(size_t)i];
+        for( i=0; i<nNu; i++) u[(size_t)i] -= s * uFree_[m+(size_t)i];
+    }
     for( i=0; i<nNu; i++)
     {
 // Calculating moving average of three u_i values
       switch( cnr )
       {
-          case 1: U_mean[i] = pm.U[i];
+          case 1: U_mean[i] = u[(size_t)i];
                   U_M2[i] = U_mean[i];
                   U_CV[i] = 0.;
-                  pm.Uc[i][0] = pm.U[i];
-                  pm.Uc[i][1] = pm.U[i];
+                  pm.Uc[i][0] = u[(size_t)i];
+                  pm.Uc[i][1] = u[(size_t)i];
                   break;
           case 2: U_M2[i] = U_mean[i];
-                  U_mean[i] = (pm.U[i] + pm.Uc[i][0] + pm.Uc[i][0] )/3.;
+                  U_mean[i] = (u[(size_t)i] + pm.Uc[i][0] + pm.Uc[i][0] )/3.;
                   pm.Uc[i][1] = pm.Uc[i][0];
-                  pm.Uc[i][0] = pm.U[i];
+                  pm.Uc[i][0] = u[(size_t)i];
                   break;
           default:U_M2[i] = U_mean[i];
-                  U_mean[i] = (pm.U[i] + pm.Uc[i][0] + pm.Uc[i][1])/3.;
+                  U_mean[i] = (u[(size_t)i] + pm.Uc[i][0] + pm.Uc[i][1])/3.;
                   pm.Uc[i][1] = pm.Uc[i][0];
-                  pm.Uc[i][0] = pm.U[i];
+                  pm.Uc[i][0] = u[(size_t)i];
                   break;
       }
       U_CVo[i] = U_CV[i];
@@ -8192,8 +8241,9 @@ long int TMultiBase::Check_uDD( long int mode, double DivTol,  bool trace )
     tol_gen = DivTol;
     if( pm.PCI < 1 )
         tol_gen *= pm.PCI;
-    if( cnr <= 1 )
+    if( cnr <= 1 || uDetermined_.size() != (size_t)nNu )
         return 0;
+    const std::vector<double>& u = uDetermined_;   // as in Increment_uDD()
 
     //  Check here that pm.PCI is reasonable (i.e. C_D < 1)?
     //
@@ -8202,9 +8252,9 @@ long int TMultiBase::Check_uDD( long int mode, double DivTol,  bool trace )
         if( DivTol >= 1e6 )
             continue;     // Disabling divergence checks for complete tracing
         // Checking absolute ranges of u[i] - to be checked for 'exotic' systems!
-        if( i == nNu-1 && pm.E && pm.U[i] >= -50. && pm.U[i] <= 100.) // charge
+        if( i == nNu-1 && pm.E && u[(size_t)i] >= -50. && u[(size_t)i] <= 100.) // charge
             continue;
-        else if( pm.U[i] >= -600. && pm.U[i] <= 400. ) // range for other ICs
+        else if( u[(size_t)i] >= -600. && u[(size_t)i] <= 400. ) // range for other ICs
         {
             tolerance = tol_gen;
             log_bi = log( pm.B[i] );  // Fixed 11.07.2011 DK
