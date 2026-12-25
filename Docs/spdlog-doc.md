@@ -293,7 +293,8 @@ To switch it off, use the section "warnings" of *gems3k-config.json*:
 }
 ```
 
-In source code: `GemsSettings::phase_split_warning = false`.
+In source code: `GemsSettings::phase_split_warning = false`. `TNode::phaseSplitNote()` gives the text if the last call has shown
+the warning. `TNode::showPhaseSplitWarningAgain()` lets the next system show it again.
 
 In AIA and SIA, this also switches off the test. The test takes time once for each loaded system. For most systems this
 time is short. For a phase with many end members on several sites, for example the C-S-H model CASH+, it can be 0.1 s,
