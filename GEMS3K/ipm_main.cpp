@@ -4405,6 +4405,7 @@ static void state_probe( const MULTI& pm, const char* where )
 void TMultiBase::GibbsEnergyMinimization()
 {
   bool IAstatus;
+  FindFreePotentials();
   Reset_uDD( 0L, uDDtrace); // Experimental - added 06.05.2011 KD
   smoothPrevD_.clear();      // pa_PhaseSmoothing: each solve starts without a previous step
   smoothPrevIT_ = -1;
@@ -8106,11 +8107,15 @@ void TMultiBase::FindFreePotentials()
         return;
     }
     Eigen::MatrixXd M = Eigen::MatrixXd::Zero( N, N );
+    std::vector<long int> used;
     for( long int j = 0; j < L; j++ )
         if( on[(size_t)j] )
         {
-            const Eigen::Map<const Eigen::VectorXd> a( pm.A + j*N, N );
-            M.noalias() += a * a.transpose();
+            const double* a = pm.A + j*N;
+            used.clear();
+            for( long int i = 0; i < N; i++ ) if( a[i] != 0. ) used.push_back( i );
+            for( long int i : used )   // a species has only a few elements
+                for( long int k : used ) M( i, k ) += a[i] * a[k];
         }
     const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es( M );
     if( es.info() == Eigen::Success )
@@ -8137,7 +8142,6 @@ void TMultiBase::Reset_uDD( long int nr, bool trace )
       ICNud[i] = -1L;
     }
     nCNud = 0;
-    FindFreePotentials();
     if ( trace )
     {
         ipm_logger->debug("UD3 trace: {}  SIA={}  Itr   C_D:  {}",
