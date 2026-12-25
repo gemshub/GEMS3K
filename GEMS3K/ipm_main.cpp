@@ -3490,15 +3490,16 @@ void TMultiBase::EnergyDeterminacyCheck()
 
 // SupersaturatedAbsentSolution: reads the exact indexes that ReportAbsentPhaseIndexes() wrote for absent solution phases.
 // A phase above pa_DF should be present, so a result without it is wrong. Same filters as WarmAbsentSolutionCheck().
-long int TMultiBase::SupersaturatedAbsentSolution( bool gated )
+long int TMultiBase::SupersaturatedAbsentSolution( bool gated, double limit )
 {
+    if( !( limit > 0. ) ) limit = base_param()->DF;
     if( ( gated && base_param()->IpmWarmAbsent < 2 ) || !pm.Falp || !pm.XF || !pm.L1 || !pm.U || !pm.A || !pm.G0 )
         return -1;
     WarmRedox redox( *this );
     long int kWorst = -1;
     for( long int k = 0, p0 = 0; k < pm.FIs; p0 += pm.L1[k], k++ )
     {
-        if( !( pm.L1[k] > 1 && pm.XF[k] <= pm.DSM && pm.Falp[k] > base_param()->DF ) )
+        if( !( pm.L1[k] > 1 && pm.XF[k] <= pm.DSM && pm.Falp[k] > limit ) )
             continue;
         bool canGrow = !pm.DUL;
         for( long int j = p0; j < p0 + pm.L1[k] && !canGrow; j++ )
@@ -3514,7 +3515,7 @@ long int TMultiBase::SupersaturatedAbsentSolution( bool gated )
             for( long int i = 0; i < pm.N; i++ ) mu += pm.A[ i + j*pm.N ] * pm.U[i];
             sum += std::exp( std::min( mu, 700. ) );
         }
-        if( anyRedox && !( sum > 0. && std::log10( sum ) > base_param()->DF ) )
+        if( anyRedox && !( sum > 0. && std::log10( sum ) > limit ) )
             continue;
         if( kWorst < 0 || pm.Falp[k] > pm.Falp[kWorst] ) kWorst = k;
     }

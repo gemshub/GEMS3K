@@ -736,7 +736,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// sign this many times in a row. 0 = no such condition.
     long int PhaseSmoothingFlips = 3;
     /// pa_IpmColdAbsent: GEMS3K IPM solver: after a cold call (AIA) that ends OK, an absent solid solution whose stability
-    /// index at its own best composition is above pa_DF is put there with a small amount and solved once with Optima
+    /// index at its own best composition is above 0.0001 is put there with a small amount and solved once with Optima
     /// (the step of pa_OptimaTpdReseed); the result with the lower G is kept. 0 = off.
     long int IpmColdAbsent = 1;
     /// pa_OptimaWarmFloorPin: Optima: on a warm call, a species whose last amount was at most this many times the
@@ -2239,7 +2239,8 @@ protected:
     /// pa_IpmWarmAbsent >= 2: an absent solution phase whose exact index (from ReportAbsentPhaseIndexes()) is above pa_DF,
     /// so the answer misses a phase that lowers G. Returns its index, or -1.
     /// gated = false: the scan runs also when pa_IpmWarmAbsent is below 2 (the pa_IpmColdAbsent check)
-    long int SupersaturatedAbsentSolution( bool gated = true );
+    /// limit: the index above which the phase counts as missing; 0 = pa_DF
+    long int SupersaturatedAbsentSolution( bool gated = true, double limit = 0. );
     /// A species held at zero by ExcludeRedundantDCs() for the current call, with the
     /// metastability settings RestoreRedundantDCs() puts back.
     struct RedundantDCHold { long int j; char rlc; double dll, dul; };

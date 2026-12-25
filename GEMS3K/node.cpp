@@ -3036,7 +3036,7 @@ long int TNode::GEM_run_single( bool uPrimalSol )
                      || ( CNode->NodeStatusCH == NEED_GEM_SIA && pmm->pNP == 0 ) ) )   // or a warm call that ended with a cold start
             {
                 multi_ptr()->ReportAbsentPhaseIndexes();
-                const long int kMiss = multi_ptr()->SupersaturatedAbsentSolution( false );
+                const long int kMiss = multi_ptr()->SupersaturatedAbsentSolution( false, 1e-4 );
                 if( kMiss >= 0 )
                 {
                     const std::string nm = trace_safe_name( char_array_to_string( pmm->SF[kMiss] + MAXSYMB, MAXPHNAME ) );
