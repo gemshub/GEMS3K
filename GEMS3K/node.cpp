@@ -503,6 +503,12 @@ std::string TNode::ImpossibleInputError() const
         b[(size_t)i] = CSD->ccIC[i] == IC_CHARGE ? 0. : CNode->bIC[ib];
         total += std::fabs( b[(size_t)i] );
     }
+    if( !( total > 0. ) )
+        return "";
+    // the linear program works with absolute tolerances, so the amounts of a system below 1 mol are scaled to a total of 1 mol
+    const double unit = std::min( 1., total );
+    if( unit < 1. )
+        for( double& v : b ) v /= unit;
     const long int nOn = (long int)on.size(), nCol = nOn + ( freeO >= 0 ? 2 : 0 );
     auto a = [&]( long int i, long int c ) {
         return c < nOn ? CSD->A[ on[(size_t)c] * CSD->nIC + i ] : ( i != freeO ? 0. : c == nOn ? 1. : -1. ); };
@@ -524,7 +530,7 @@ std::string TNode::ImpossibleInputError() const
         for( long int i = 0; i < n; i++ ) s += y[(size_t)i] * a( i, c );
         slack = std::max( slack, s );
     }
-    const bool proven = slack < 1e-7 && gain > 1e-6 * size + slack * total;
+    const bool proven = slack < 1e-7 && gain > 1e-6 * size + slack * total / unit;
     native_trace_decide( "impossibleinput proven=%d gain=%.3e slack=%.1e", proven ? 1 : 0, gain, slack );
     if( !proven )
         return "";
@@ -538,7 +544,7 @@ std::string TNode::ImpossibleInputError() const
     }
     return fmt::format( "No mix of the species that are switched on can hold these element amounts: {:.3g} mol too much of {}{}{}. "
                         "Check the amounts and the units of the recipe, or switch on a phase that can take the rest.",
-                        gain, much.empty() ? "the elements" : much, little.empty() ? "" : " for the available ", little );
+                        gain * unit, much.empty() ? "the elements" : much, little.empty() ? "" : " for the available ", little );
 }
 
 // pa_FixedAmountCheck: a surface phase needs a species of the solid that carries the surface: it gives the mass and the area.
