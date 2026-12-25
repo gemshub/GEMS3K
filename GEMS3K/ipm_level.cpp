@@ -26,6 +26,7 @@
 #include "gems3k_timing.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <vector>
 #include "ms_multi.h"
@@ -334,6 +335,65 @@ bool TMultiBase::ColumnGenerationSeed( std::vector<double>& nOut, double tol )
     for( long int i = 0; i < N; i++ ) pm.U[i] = Usave[(size_t)i];
     if( !solved || x.size() != cols.size() )
         return false;
+    // Two compositions of one phase on both sides of its miscibility gap: the second one goes into a free copy of the phase,
+    // if the system has one (pa_LevelCopySplit). In one phase, the two amounts would give the average composition, inside the gap.
+    long int nMoved = 0;
+    if( base_param()->LevelCopySplit > 0 )
+    {
+        auto farApart = []( const std::vector<double>& p, const std::vector<double>& q ) {
+            for( size_t a = 0; a < p.size(); a++ ) if( std::fabs( p[a] - q[a] ) > 0.1 ) return true;
+            return false; };
+        std::vector<long int> start( (size_t)pm.FIs + 1, 0 );
+        for( long int k = 0; k < pm.FIs; k++ ) start[(size_t)k+1] = start[(size_t)k] + pm.L1[k];
+        // the solution phase and the composition of each column in the start; a species of a solution phase counts as its pure composition
+        std::vector<char> usedPh( (size_t)pm.FIs, 0 );
+        std::vector<long int> phOf( cols.size(), -1 );
+        std::vector<std::vector<double>> yOf( cols.size() );
+        for( size_t c = 0; c < cols.size(); c++ )
+        {
+            if( x[c] <= 0. ) continue;
+            long int k = cols[c].k;
+            if( k >= 0 ) yOf[c] = cols[c].y;
+            else
+            {
+                k = 0; while( k < pm.FIs && start[(size_t)k+1] <= cols[c].j ) k++;
+                if( k >= pm.FIs || pm.L1[k] < 2 ) continue;
+                yOf[c].assign( (size_t)pm.L1[k], 0. );
+                yOf[c][(size_t)( cols[c].j - start[(size_t)k] )] = 1.;
+            }
+            phOf[c] = k; usedPh[(size_t)k] = 1;
+        }
+        auto isCopy = [&]( long int k, long int b ) {
+            if( b == k || pm.L1[b] != pm.L1[k] || std::memcmp( pm.sMod[b], pm.sMod[k], 6 ) != 0 ) return false;
+            for( long int a = 0; a < pm.L1[k]; a++ )
+            {
+                const long int i = start[(size_t)k] + a, j = start[(size_t)b] + a;
+                if( !std::equal( pm.A + i*N, pm.A + (i+1)*N, pm.A + j*N ) ) return false;
+                const double gi = pm.G0[i] + ( pm.fDQF ? pm.fDQF[i] : 0. ), gj = pm.G0[j] + ( pm.fDQF ? pm.fDQF[j] : 0. );
+                if( std::fabs( gi - gj ) > 1e-9 * ( 1. + std::fabs( gi ) ) || ( pm.DUL && pm.DUL[j] < 1e6 ) ) return false;
+            }
+            return true; };
+        for( size_t c = 0; c < cols.size(); c++ )
+            for( size_t d = c+1; d < cols.size() && phOf[c] >= 0; d++ )
+            {
+                if( phOf[d] != phOf[c] || !farApart( yOf[c], yOf[d] ) ) continue;
+                // a copy that already has this composition, otherwise a free copy
+                long int to = -1;
+                for( size_t e = 0; e < cols.size() && to < 0; e++ )
+                    if( phOf[e] >= 0 && phOf[e] != phOf[d] && isCopy( phOf[d], phOf[e] ) && !farApart( yOf[e], yOf[d] ) ) to = phOf[e];
+                for( long int b = 0; b < pm.FIs && to < 0; b++ )
+                    if( !usedPh[(size_t)b] && isCopy( phOf[d], b ) ) to = b;
+                if( to < 0 ) continue;
+                const long int shift = start[(size_t)to] - start[(size_t)phOf[d]];
+                if( cols[d].k >= 0 ) { cols[d].k = to; cols[d].jb += shift; } else cols[d].j += shift;
+                phOf[d] = to; usedPh[(size_t)to] = 1; nMoved++;
+            }
+    }
+    if( nMoved )
+        {
+        native_trace_decide( "levelcopysplit moved=%ld", nMoved );
+        ipm_logger->debug( "Leveled start: {} compositions of a phase with a miscibility gap start in another copy of it", nMoved );
+    }
     nOut.assign( (size_t)L, 0. );
     for( size_t c = 0; c < cols.size(); c++ )
     {
