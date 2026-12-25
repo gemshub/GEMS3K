@@ -82,16 +82,17 @@ test -f /usr/local/include/nlohmann/json.hpp || {
 
 # Eigen3 math library (added for building and installing xGEMS)
 # if not installed in /usr/local/include/eigen3)
-test -d /usr/local/include/eigen3/Eigen || {
+# Eigen 5 has the file Eigen/Version; older versions do not have it
+test -f /usr/local/include/eigen3/Eigen/Version || {
 
         # Building eigen library
         mkdir -p "$BUILD_ROOT/src" && \
                 cd "$BUILD_ROOT/src" && \
-                git clone https://gitlab.com/libeigen/eigen.git -b 3.4.0 && \
+                git clone https://gitlab.com/libeigen/eigen.git -b 5.0.1 && \
                 cd eigen && \
                 mkdir -p build && \
                 cd build && \
-                cmake .. && \
+                cmake .. -DBUILD_TESTING=OFF -DEIGEN_BUILD_BLAS=OFF -DEIGEN_BUILD_LAPACK=OFF -DEIGEN_BUILD_DEMOS=OFF && \
                 make && \
                 sudo make install
 
