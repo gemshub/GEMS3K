@@ -1803,6 +1803,48 @@ void TMultiBase::RefreshFromAmounts()
     std::copy( XFAs.begin(), XFAs.end(), pm.XFA );
 }
 
+// True if two solution phases have the same mixing model: model code, dimensions, interaction parameters, site data and DQF terms.
+bool TMultiBase::SameSolutionModel( long int a, long int b ) const
+{
+    const long int n = pm.L1[a];
+    if( n != pm.L1[b] || std::memcmp( pm.sMod[a], pm.sMod[b], sizeof( pm.sMod[a] ) ) != 0 )
+        return false;
+    for( int q = 0; q < 3; q++ )
+        if( pm.LsMod[a*3+q] != pm.LsMod[b*3+q] || pm.LsMdc[a*3+q] != pm.LsMdc[b*3+q] )
+            return false;
+    if( pm.LsMdc2 && pm.LsMdc2[a*3] != pm.LsMdc2[b*3] )
+        return false;
+    // first index of the parameter blocks of a phase, as CalculateActivityCoefficients() counts them
+    struct Block { long int ip = 0, jp = 0, jd = 0, jq = 0, jm = 0; };
+    auto blockOf = [this]( long int phase ) {
+        Block s;
+        for( long int k = 0; k < phase; k++ )
+        {
+            if( pm.L1[k] == 1 && !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID ) )
+                continue;
+            s.ip += pm.LsMod[k*3]*pm.LsMod[k*3+1];
+            s.jp += pm.LsMod[k*3]*pm.LsMod[k*3+2];
+            s.jd += pm.LsMdc[k*3]*pm.L1[k];
+            if( pm.LsMdc2 ) s.jq += pm.LsMdc2[k*3]*pm.L1[k];
+            s.jm += pm.LsMdc[k*3+1]*pm.LsMdc[k*3+2]*pm.L1[k];
+        }
+        return s; };
+    const Block A = blockOf( a ), B = blockOf( b );
+    auto same = []( const double* v, long int i, long int j, long int m ) {
+        for( long int q = 0; v && q < m; q++ )
+            if( !( std::fabs( v[i+q] - v[j+q] ) <= 1e-12 * ( 1. + std::fabs( v[i+q] ) ) ) )
+                return false;
+        return true; };
+    const long int nIP = pm.LsMod[a*3]*pm.LsMod[a*3+1];
+    for( long int q = 0; q < nIP; q++ )
+        if( pm.IPx[A.ip+q] != pm.IPx[B.ip+q] )
+            return false;
+    return same( pm.PMc, A.jp, B.jp, pm.LsMod[a*3]*pm.LsMod[a*3+2] )
+        && same( pm.DMc, A.jd, B.jd, pm.LsMdc[a*3]*n )
+        && same( pm.MoiSN, A.jm, B.jm, pm.LsMdc[a*3+1]*pm.LsMdc[a*3+2]*n )
+        && ( !pm.LsMdc2 || same( pm.DQFc, A.jq, B.jq, pm.LsMdc2[a*3]*n ) );
+}
+
 /// pa_OptimaTwinLabel: for two present copies of one solid solution that are the same in every input (end-members
 /// in the same order, standard energies, bounds, model code and parameters), puts each composition into the copy
 /// whose major end-members (class M) it holds most of. Only amounts move, so G does not change.
@@ -1815,21 +1857,8 @@ long int TMultiBase::OptimaTwinLabel( bool nativeCall )
     if( twin.size() != (size_t)pm.FIs )
         return 0;
     const long int N = pm.N, FIs = pm.FIs;
-    // first species and first index of each phase's parameter blocks, as CalculateActivityCoefficients() counts them
-    std::vector<long int> st( (size_t)FIs + 1, 0 ), ip( (size_t)FIs, 0 ), jp( (size_t)FIs, 0 ), jd( (size_t)FIs, 0 ), jq( (size_t)FIs, 0 ), jm( (size_t)FIs, 0 );
-    long int ipe = 0, jpe = 0, jde = 0, jqe = 0, jme = 0;
-    for( long int k = 0; k < FIs; k++ )
-    {
-        st[(size_t)k+1] = st[(size_t)k] + pm.L1[k];
-        ip[(size_t)k] = ipe; jp[(size_t)k] = jpe; jd[(size_t)k] = jde; jq[(size_t)k] = jqe; jm[(size_t)k] = jme;
-        if( pm.L1[k] == 1 && !( pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID ) )
-            continue;
-        ipe += pm.LsMod[k*3]*pm.LsMod[k*3+1];
-        jpe += pm.LsMod[k*3]*pm.LsMod[k*3+2];
-        jde += pm.LsMdc[k*3]*pm.L1[k];
-        if( pm.LsMdc2 ) jqe += pm.LsMdc2[k*3]*pm.L1[k];
-        jme += pm.LsMdc[k*3+1]*pm.LsMdc[k*3+2]*pm.L1[k];
-    }
+    std::vector<long int> st( (size_t)FIs + 1, 0 );   // first species of each phase
+    for( long int k = 0; k < FIs; k++ ) st[(size_t)k+1] = st[(size_t)k] + pm.L1[k];
     auto isMajor = [&]( long int j ) { return pm.DCC[j] == DC_SOL_MAJOR || pm.DCC[j] == DC_SOL_MAJDEP; };
     auto same = []( double x, double y ) { return std::fabs( x - y ) <= 1e-12 * ( 1. + std::fabs( x ) ); };
     // present: above 1e-9 of the system total, as in WarmTwinSplitCheck() and WarnCollapsedTwins()
@@ -1846,29 +1875,13 @@ long int TMultiBase::OptimaTwinLabel( bool nativeCall )
                 || st[(size_t)b+1] > pm.L || pm.PHC[a] != pm.PHC[b] )
                 continue;
             const long int ja = st[(size_t)a], jb = st[(size_t)b];
-            bool ok = std::memcmp( pm.sMod[a], pm.sMod[b], sizeof( pm.sMod[a] ) ) == 0;
-            for( int q = 0; q < 3 && ok; q++ )
-                ok = pm.LsMod[a*3+q] == pm.LsMod[b*3+q] && pm.LsMdc[a*3+q] == pm.LsMdc[b*3+q];
+            bool ok = SameSolutionModel( a, b );
             for( long int i = 0; i < n && ok; i++ )
             {
                 for( long int r = 0; r < N && ok; r++ ) ok = pm.A[ r + (ja+i)*N ] == pm.A[ r + (jb+i)*N ];
                 ok = ok && same( pm.G0[ja+i], pm.G0[jb+i] ) && same( pm.DUL[ja+i], pm.DUL[jb+i] ) && same( pm.DLL[ja+i], pm.DLL[jb+i] )
                      && ( !pm.lnGmM || same( pm.lnGmM[ja+i], pm.lnGmM[jb+i] ) )   // the fixed energy corrections stay with each species
                      && ( pm.DUL[ja+i] > 0. ) == ( pm.DUL[jb+i] > 0. ) && ( pm.DLL[ja+i] > 0. ) == ( pm.DLL[jb+i] > 0. );   // a switched-off member matches only a switched-off one
-            }
-            const long int nIP = pm.LsMod[a*3]*pm.LsMod[a*3+1], nPM = pm.LsMod[a*3]*pm.LsMod[a*3+2], nDM = pm.LsMdc[a*3]*n;
-            for( long int q = 0; q < nIP && ok; q++ ) ok = pm.IPx[ip[(size_t)a]+q] == pm.IPx[ip[(size_t)b]+q];
-            for( long int q = 0; q < nPM && ok; q++ ) ok = same( pm.PMc[jp[(size_t)a]+q], pm.PMc[jp[(size_t)b]+q] );
-            for( long int q = 0; q < nDM && ok; q++ ) ok = same( pm.DMc[jd[(size_t)a]+q], pm.DMc[jd[(size_t)b]+q] );
-            // the site multiplicities stay with each slot: a swap must not pair amounts with another copy's sites
-            const long int nMS = pm.LsMdc[a*3+1]*pm.LsMdc[a*3+2]*n;
-            for( long int q = 0; q < nMS && ok && pm.MoiSN; q++ ) ok = same( pm.MoiSN[jm[(size_t)a]+q], pm.MoiSN[jm[(size_t)b]+q] );
-            // the DQF terms also set the end-member energies
-            if( pm.LsMdc2 )
-            {
-                ok = ok && pm.LsMdc2[a*3] == pm.LsMdc2[b*3];
-                const long int nDQ = pm.LsMdc2[a*3]*n;
-                for( long int q = 0; q < nDQ && ok && pm.DQFc; q++ ) ok = same( pm.DQFc[jq[(size_t)a]+q], pm.DQFc[jq[(size_t)b]+q] );
             }
             if( !ok )
                 continue;
@@ -2066,7 +2079,7 @@ long int TMultiBase::WarmAbsentSolutionCheck( double absentBelow )
         double index = pm.Falp[k];
         if( trace )
         {
-            if( !( index > 1e-4 ) )
+            if( !( index > own ) )
                 continue;
             std::vector<double> yb;
             try { index = -NativeTpdPhase( k, p0, yb ) / std::log( 10. ); } catch( ... ) { continue; }
@@ -2445,6 +2458,11 @@ bool TMultiBase::PresentPhaseUnstable( long int& k, double& drive )
         const char ph = pm.PHC[q];
         if( pm.L1[q] < 2 || !( pm.XF[q] > pm.DSM ) || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_PLASMA || ph == PH_FLUID
             || ph == PH_SORPTION || ph == PH_POLYEL || ph == PH_ADSORPT || ph == PH_IONEX || pm.sMod[q][SPHAS_TYP] == SM_IDEAL )
+            continue;
+        // the search also tries compositions with members that are switched off, so such a phase gives no warning
+        bool off = false;
+        for( long int j = jb; j < jb + pm.L1[q] && pm.DUL; j++ ) off = off || !( pm.DUL[j] > 0. );
+        if( off )
             continue;
         std::vector<double> yb;
         double tpd = 0.;

@@ -656,6 +656,9 @@ bool TNode::StandardPropsFromThermoFun( long int xCH, double P, double TK, Stand
     funP = P;
     try
     {
+        // P = 0 is the saturation pressure: the call for water writes it into funP, and the minerals need the value
+        if( !( P > 0. ) && CSD->ccPH[0] == PH_AQUEL && pmm->LO >= 0 )
+            thermo_engine->propertiesSolvent( TK, funP, CSD->DCNL[pmm->LO] );
         const std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[xCH], pmm->DCC[xCH] );
         const auto p = thermo_engine->thermoPropertiesSubstance( TK, funP, symbol );
         sp.G0 = p.gibbs_energy.val;
@@ -684,6 +687,8 @@ double TNode::InputG0RT( long int xCH ) const
         funP = P;
         try
         {
+            if( !( P > 0. ) && CSD->ccPH[0] == PH_AQUEL && pmm->LO >= 0 )   // the saturation pressure, as above
+                thermo_engine->propertiesSolvent( TK, funP, CSD->DCNL[pmm->LO] );
             const std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[xCH], pmm->DCC[xCH] );
             return thermo_engine->thermoPropertiesSubstance( TK, funP, symbol ).gibbs_energy.val / ( R_CONSTANT * TK );
         }

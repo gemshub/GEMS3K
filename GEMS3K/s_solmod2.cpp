@@ -462,13 +462,14 @@ long int TPRSVcalc::AB( double Tcrit, double Pcrit, double omg, double k1, doubl
 	apure = alph*ac;
 	bpure = (0.077796)*R_CONST*Tcrit/Pcrit;
 	sqa = 1.+k*(1.-sqrt(Tred));
-	// dsqa = (-1.)*k0/(2.*sqrt(Tk*Tcrit)) - 1.7*k1/Tcrit + 2.*k1*Tk/(pow(Tcrit,2.));  // extend dA/dT for k2, k3
-	dsqa = ( k1*(0.7-Tred)/(2.*sqrt(Tred)*Tcrit) - k1*(1.+sqrt(Tred))/Tcrit ) * (1.-sqrt(Tred))
-				- (k0 + k1*(1.+sqrt(Tred))*(0.7-Tred))/(2*sqrt(Tred)*Tcrit);
+	// k = k0 + g*h with g = k1 + k2*(k3-Tred)*(1-s), h = (1+s)*(0.7-Tred), s = sqrt(Tred): derivatives with respect to T
+	const double s = sqrt(Tred), ds = 1./(2.*s*Tcrit), d2s = -1./(4.*s*Tred*Tcrit*Tcrit);
+	const double g = k1 + k2*(k3-Tred)*(1.-s), dg = -k2*((1.-s)/Tcrit + (k3-Tred)*ds), d2g = k2*(2.*ds/Tcrit - (k3-Tred)*d2s);
+	const double h = (1.+s)*(0.7-Tred), dh = ds*(0.7-Tred) - (1.+s)/Tcrit, d2h = d2s*(0.7-Tred) - 2.*ds/Tcrit;
+	const double dk = dg*h + g*dh, d2k = d2g*h + 2.*dg*dh + g*d2h;
+	dsqa = dk*(1.-s) - k*ds;
 	da = 2.*ac*(sqa*dsqa);
-	d2sqa = ( - (k1*(0.7-Tred))/(4.*pow(Tred,1.5)*pow(Tcrit,2.)) - k1/(sqrt(Tred)*pow(Tcrit,2.)) ) * (1.-sqrt(Tred))
-				+ ( - k1*(0.7-Tred)/(2.*sqrt(Tred)*Tcrit) + k1*(1.+sqrt(Tred))/Tcrit ) / (sqrt(Tred)*Tcrit)
-				+ ( k0 + k1*(1.+sqrt(Tred))*(0.7-Tred) ) / (4.*pow(Tred,1.5)*pow(Tcrit,2.));
+	d2sqa = d2k*(1.-s) - 2.*dk*ds - k*d2s;
 	d2a = 2.*ac*(dsqa*dsqa + sqa*d2sqa);
 
 	return 0;

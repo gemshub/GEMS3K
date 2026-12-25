@@ -55,6 +55,28 @@ test -d /usr/local/include/spdlog || {
 }
 
 
+# Eigen3 math library (GEMS3K always needs it, also without ThermoFun)
+# if not installed in /usr/local/include/eigen3)
+# Eigen 5 has the file Eigen/Version; older versions do not have it
+test -f /usr/local/include/eigen3/Eigen/Version || {
+
+        # Building eigen library
+        mkdir -p "$BUILD_ROOT/src" && \
+                cd "$BUILD_ROOT/src" && \
+                git clone https://gitlab.com/libeigen/eigen.git -b 5.0.1 && \
+                cd eigen && \
+                mkdir -p build && \
+                cd build && \
+                cmake .. -DBUILD_TESTING=OFF -DEIGEN_BUILD_BLAS=OFF -DEIGEN_BUILD_LAPACK=OFF -DEIGEN_BUILD_DEMOS=OFF && \
+                make && \
+                sudo make install
+
+        # Removing generated build files
+        cd ~ && \
+                 rm -rf "$BUILD_ROOT/src"
+}
+
+
 if [ "$USING_THERMOFUN_MODE" == "NO_THERMOFUN" ];
   then
     echo "Using without ThermoFun calculations"
@@ -78,27 +100,6 @@ test -f /usr/local/include/nlohmann/json.hpp || {
 	# Removing generated build files
 	cd ~ && \
         rm -rf "$BUILD_ROOT/src"
-}
-
-# Eigen3 math library (added for building and installing xGEMS)
-# if not installed in /usr/local/include/eigen3)
-# Eigen 5 has the file Eigen/Version; older versions do not have it
-test -f /usr/local/include/eigen3/Eigen/Version || {
-
-        # Building eigen library
-        mkdir -p "$BUILD_ROOT/src" && \
-                cd "$BUILD_ROOT/src" && \
-                git clone https://gitlab.com/libeigen/eigen.git -b 5.0.1 && \
-                cd eigen && \
-                mkdir -p build && \
-                cd build && \
-                cmake .. -DBUILD_TESTING=OFF -DEIGEN_BUILD_BLAS=OFF -DEIGEN_BUILD_LAPACK=OFF -DEIGEN_BUILD_DEMOS=OFF && \
-                make && \
-                sudo make install
-
-        # Removing generated build files
-        cd ~ && \
-                 rm -rf "$BUILD_ROOT/src"
 }
 
 #Pybind11

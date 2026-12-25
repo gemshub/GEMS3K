@@ -364,7 +364,7 @@ bool TMultiBase::ColumnGenerationSeed( std::vector<double>& nOut, double tol )
             phOf[c] = k; usedPh[(size_t)k] = 1;
         }
         auto isCopy = [&]( long int k, long int b ) {
-            if( b == k || pm.L1[b] != pm.L1[k] || std::memcmp( pm.sMod[b], pm.sMod[k], 6 ) != 0 ) return false;
+            if( b == k || pm.L1[b] != pm.L1[k] || !SameSolutionModel( k, b ) ) return false;
             for( long int a = 0; a < pm.L1[k]; a++ )
             {
                 const long int i = start[(size_t)k] + a, j = start[(size_t)b] + a;

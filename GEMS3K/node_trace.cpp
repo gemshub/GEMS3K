@@ -52,6 +52,8 @@ std::vector<TNode::TraceRegime> TNode::GEM_trace_regimes( const std::vector<doub
     // and the copy-swap rejection record (copyMULTIData() does not carry it): a trial here must not change the next real call
     const long int savedSwapFrom = multi_base->copySwapRejFrom, savedSwapTo = multi_base->copySwapRejTo,
                    savedSwapSkips = multi_base->copySwapRejSkips;
+    // and what the last cold start left out: the next warm call reads it
+    const std::vector<double> savedColdIndex = multi_base->coldAbsentIndex_, savedColdB = multi_base->coldAbsentB_;
     bool restored = false;
     auto restoreNode = [&]() {
         if( restored ) return;
@@ -62,6 +64,7 @@ std::vector<TNode::TraceRegime> TNode::GEM_trace_regimes( const std::vector<doub
         floorParkedAmount = savedFloorParked;
         titrEntered_ = savedTitrEntered;
         titrSolved_ = savedTitrSolved;
+        multi_base->coldAbsentIndex_ = savedColdIndex; multi_base->coldAbsentB_ = savedColdB;
         multi_base->copySwapRejFrom = savedSwapFrom; multi_base->copySwapRejTo = savedSwapTo;
         multi_base->copySwapRejSkips = savedSwapSkips;
     };

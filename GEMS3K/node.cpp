@@ -500,7 +500,7 @@ std::string TNode::ImpossibleInputError() const
     for( long int i = 0; i < n; i++ )
     {
         const long int ib = IC_xCH_to_xDB( i );
-        b[(size_t)i] = CSD->ccIC[i] == IC_CHARGE ? 0. : CNode->bIC[ib];
+        b[(size_t)i] = CNode->bIC[ib];   // the charge too: the solver balances the charge that was entered
         total += std::fabs( b[(size_t)i] );
     }
     if( !( total > 0. ) )
@@ -537,7 +537,7 @@ std::string TNode::ImpossibleInputError() const
     std::string much, little;
     for( long int i = 0; i < n; i++ )
     {
-        if( CSD->ccIC[i] == IC_CHARGE || std::fabs( y[(size_t)i] ) < 1e-6 )
+        if( std::fabs( y[(size_t)i] ) < 1e-6 || ( CSD->ccIC[i] == IC_CHARGE && b[(size_t)i] == 0. ) )
             continue;
         std::string& l = y[(size_t)i] > 0. ? much : little;
         l += ( l.empty() ? "" : ", " ) + trace_safe_name( CSD->ICNL[i] );
@@ -2318,6 +2318,7 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
                 ipmlog_error = "E24IPM: Input: " + impossible;
                 g_optimaIterBudget = budget0;
                 CNode->NodeStatusCH = ERR_GEM_AOP;
+                CNode->IterDone = pmm->ITF + pmm->ITG;   // the restored inputs hold the count of an earlier call
                 return ERR_GEM_AOP;
             }
         }

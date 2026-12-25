@@ -2383,6 +2383,8 @@ public:
     /// pa_OptimaTwinLabel: swaps the amounts of two present, identical copies of one solid solution when the
     /// other copy's major end-members (class M) fit the composition better. G does not change. Returns the swaps.
     long int OptimaTwinLabel( bool nativeCall = false );
+    /// True if two solution phases have the same mixing model (code, dimensions, interaction parameters, site data, DQF terms).
+    bool SameSolutionModel( long int a, long int b ) const;
     /// Warns once per loaded system about two solid solutions that are copies of one another (same end-member formulas and
     /// standard energies): keep both only to model a miscibility gap. Changes nothing.
     /// g0: the standard energies to compare; nullptr uses the solver's own values. A call with g0 always checks.
