@@ -229,6 +229,9 @@ public:
     /// file, key "phase-split" (default true). Shown once per process.
     /// AIA and SIA make the test only for the first good answer of a loaded system.
     static bool phase_split_warning;
+    /// Warning when a result does not keep the limit of a solution phase (amru, amrl), which the solvers do not use: section
+    /// "warnings" of the settings file, key "phase-limits" (default true). Shown once per process.
+    static bool phase_limit_warning;
     /// Warning about surface phases that are set up wrongly (no solid that carries the surface, or several models of one
     /// surface), key "surface-phases" (default true). Each kind is shown once per process.
     static bool surface_phase_warning;

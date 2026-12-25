@@ -1527,6 +1527,8 @@ protected:
     void WarnPhaseSplit( long int k, double drive );
     /// AIA and SIA: test the first OK answer of a loaded system for a phase that should split into two.
     void CheckPhaseSplitOnce( long int requested );
+    /// Warn once per process if the answer does not keep the entered limits of a solution phase (amru, amrl as they were before the call).
+    void CheckPhaseLimits( const std::vector<double>& upper, const std::vector<double>& lower );
     bool phaseSplitChecked_ = false;   ///< CheckPhaseSplitOnce() has run for the loaded system
     std::string lastFailureReport_, failureMessage_;
     std::string phaseSplitNote_;       ///< the phase-split warning of the last call

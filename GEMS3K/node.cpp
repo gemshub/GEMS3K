@@ -1124,6 +1124,30 @@ void TNode::WarnPhaseSplit( long int k, double drive )
     }
 }
 
+static std::atomic<bool> g_phaseLimitShown{ false };   // the phase-limit warning is shown once per process
+
+// Warns when the answer does not keep an entered limit (amru, amrl) of a solution phase: the solvers use only species limits.
+void TNode::CheckPhaseLimits( const std::vector<double>& upper, const std::vector<double>& lower )
+{
+    for( long int k = 0; k < CSD->nPSb && k < (long int)upper.size(); k++ )
+    {
+        const double x = CNode->xPH[k];
+        const bool above = x > upper[(size_t)k]*( 1. + 1e-6 ) + 1e-12, below = x < lower[(size_t)k]*( 1. - 1e-6 ) - 1e-12;
+        if( !above && !below )
+            continue;
+        const std::string name = trace_safe_name( char_array_to_string( pmm->SF[CSD->xph[k]] + MAXSYMB, MAXPHNAME ) );
+        const double limit = above ? upper[(size_t)k] : lower[(size_t)k];
+        const bool warn = GemsSettings::phase_limit_warning && !g_phaseLimitShown.exchange( true );
+        native_trace_decide( "phaselimit phase=%s amount=%.6e %s=%.6e warned=%d", name.c_str(), x, above ? "amru" : "amrl", limit, warn ? 1 : 0 );
+        if( warn )
+            node_logger->warn( "The {} limit of phase {} ({:.4g} mol, {} in the node data) has no effect: the result has {:.4g} mol. GEMS3K does not "
+                               "limit the total amount of a solution phase. Try: set limits for its species ({}). (Shown once. To switch this warning off, "
+                               "set \"phase-limits\": false in the section \"warnings\" of gems3k-config.json.)",
+                               above ? "upper" : "lower", name, limit, above ? "amru" : "amrl", x, above ? "dul" : "dll" );
+        return;
+    }
+}
+
 // AIA and SIA: the first OK answer after a system is loaded is tested for a phase that should split into two.
 // The test can cost more than a warm call, so it is made once for each loaded system.
 void TNode::CheckPhaseSplitOnce( long int requested )
@@ -1176,6 +1200,22 @@ long int TNode::GEM_run( bool uPrimalSol )
     const long int requested = CNode->NodeStatusCH;
     ApplyDbrTargets( requested );
     restoreEnteredComposition( requested );
+    // The entered limits of the solution phases, for CheckPhaseLimits(): a warm call can overwrite them. Phases with kinetics
+    // and calls with a time step are left out, because the rate laws write these limits.
+    std::vector<double> phaseUpper, phaseLower;
+    if( CNode->dt <= 0. )
+        for( long int k = 0; k < CSD->nPSb; k++ )
+        {
+            const long int kx = CSD->xph[k];
+            const bool set = ( CNode->amru[k] < 1e6 || CNode->amrl[k] > 0. )
+                             && !( pmm->kMod && kx < pmm->FI && pmm->kMod[kx][0] != KM_UNDEF );
+            if( set && phaseUpper.empty() )
+            {
+                phaseUpper.assign( (size_t)CSD->nPSb, 1e6 );
+                phaseLower.assign( (size_t)CSD->nPSb, 0. );
+            }
+            if( set ) { phaseUpper[(size_t)k] = CNode->amru[k]; phaseLower[(size_t)k] = CNode->amrl[k]; }
+        }
     // A calculation request starts with no error message. An element amount below pa_DB is an input error:
     // the call fails at once, without retries.
     const long int errOf[][2] = { { NEED_GEM_AIA, ERR_GEM_AIA }, { NEED_GEM_SIA, ERR_GEM_SIA },
@@ -1306,6 +1346,8 @@ long int TNode::GEM_run( bool uPrimalSol )
     }
     if( callOk( st ) )
         CheckPhaseSplitOnce( requested );
+    if( callOk( st ) || callBad( st ) )
+        CheckPhaseLimits( phaseUpper, phaseLower );
     try
     {
         // a call without a result gets a report; a BAD result only with "report-bad"
