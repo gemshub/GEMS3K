@@ -328,7 +328,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaReuse", 0 , 0, 0, "# pa_OptimaReuse: Optima keeps the results of the first update when a second update is at the same point; 0 = off { 1 }" },
     { "pa_OptimaSurfaceCap", 0 , 0, 0, "# pa_OptimaSurfaceCap: AOP and SOP with a surface phase: Optima steps before the GEMS3K IPM solver takes over; 0 = off { 500 }" },
     { "pa_DaviesMolalScale", 0 , 0, 0, "# pa_DaviesMolalScale: Davies aqueous model: 1 = molal convention of the Pitzer model (no non-log term), 0 = asymmetric convention { 1 }" },
-    { "pa_HelgesonPublished", 0 , 0, 0, "# pa_HelgesonPublished: Helgeson aqueous model: 1 = published form (mole fraction scale), 0 = the solver adds the non-log term, as before 5.4.7 { 1 }" }
+    { "pa_HelgesonPublished", 0 , 0, 0, "# pa_HelgesonPublished: Helgeson aqueous model: 1 = published form (mole fraction scale), 0 = the solver adds the non-log term, as before 5.4.7 { 0 }" }
 };
 
 
