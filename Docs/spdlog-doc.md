@@ -301,6 +301,16 @@ time is short. For a phase with many end members on several sites, for example t
 which is longer than the calculation. Switch the test off if a program loads such a system many times. The results do
 not change.
 
+### Warning about the limit of a solution phase
+
+GEMS3K does not limit the total amount of a solution phase. The values `amru` and `amrl` in the DBR file have no effect on
+the result, in all modes. If the result does not keep such a limit, GEMS3K shows a warning. Set limits for the species of the
+phase (`dul`, `dll`). Limits of pure phases work, because they are species limits.
+
+GEMS3K shows this warning once per process. There is no warning for a phase with kinetics. To switch it off, set
+`"phase-limits": false` in the section "warnings" of *gems3k-config.json*, or `GemsSettings::phase_limit_warning = false` in
+source code.
+
 ### Warnings about surface phases
 
 A surface phase (class `x`) needs a species of the solid that carries the surface. This species gives the mass and the
