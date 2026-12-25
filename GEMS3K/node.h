@@ -1448,6 +1448,12 @@ public:
     /// Elements of the last GEM_run() call with less material than the Optima floor amount allows, as one sentence with
     /// the advice. Empty if there were none, or if no Optima call ran.
     const std::string& subFloorNote() const;
+    /// Text of the phase-split warning, if the last GEM_run() call has shown it (once per process); otherwise empty.
+    const std::string& phaseSplitNote() const {
+        return phaseSplitNote_;
+    }
+    /// The next system with an unstable phase shows the phase-split warning again.
+    static void showPhaseSplitWarningAgain();
     /// Text to show to the user for the last call: the report (one line for a BAD result without "report-bad")
     /// while the report limit is not reached, one notice
     /// when it is reached, and empty after that or after a good call.
@@ -1523,6 +1529,7 @@ protected:
     void CheckPhaseSplitOnce( long int requested );
     bool phaseSplitChecked_ = false;   ///< CheckPhaseSplitOnce() has run for the loaded system
     std::string lastFailureReport_, failureMessage_;
+    std::string phaseSplitNote_;       ///< the phase-split warning of the last call
     long int GEM_run_rescue( bool uPrimalSol );     // pa_FailRescue
     long int GEM_run_capped( bool uPrimalSol );     // pa_OptimaCallCap
     long int GEM_run_dry_redo( bool uPrimalSol );   // pa_OptimaDryRetry

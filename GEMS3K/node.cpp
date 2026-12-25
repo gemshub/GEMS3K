@@ -1103,6 +1103,11 @@ thread_local bool g_inRescue = false;   // a rescue step runs after a failed cal
 
 static std::atomic<bool> g_phaseSplitShown{ false };   // the phase-split warning is shown once per process
 
+void TNode::showPhaseSplitWarningAgain()
+{
+    g_phaseSplitShown = false;
+}
+
 // Warns that the present phase k would lower the energy at another composition.
 void TNode::WarnPhaseSplit( long int k, double drive )
 {
@@ -1110,10 +1115,13 @@ void TNode::WarnPhaseSplit( long int k, double drive )
     const bool warn = GemsSettings::phase_split_warning && !g_phaseSplitShown.exchange( true );
     native_trace_decide( "phasesplit phase=%s tpd=%.3e warned=%d", name.c_str(), drive, warn ? 1 : 0 );
     if( warn )
-        node_logger->warn( "Phase {} is not stable at its composition: a part of it with another composition would lower the energy. "
-                           "The result may not be the true equilibrium. Such a phase often splits into two. Try: add a second copy of "
-                           "this phase to the project, or check its interaction parameters. (Shown once. To switch this warning off, "
-                           "set \"phase-split\": false in the section \"warnings\" of gems3k-config.json.)", name );
+    {
+        phaseSplitNote_ = "Phase " + name + " is not stable at its composition: a part of it with another composition would lower the energy. "
+                          "The result may not be the true equilibrium. Such a phase often splits into two. Try: add a second copy of "
+                          "this phase to the project, or check its interaction parameters.";
+        node_logger->warn( "{} (Shown once. To switch this warning off, set \"phase-split\": false in the section \"warnings\" "
+                           "of gems3k-config.json.)", phaseSplitNote_ );
+    }
 }
 
 // AIA and SIA: the first OK answer after a system is loaded is tested for a phase that should split into two.
@@ -1145,6 +1153,7 @@ long int TNode::GEM_run( bool uPrimalSol )
     lastFailureReport_.clear();
     failureMessage_.clear();
     multi_ptr()->subFloorNote.clear();
+    if( g_gemRunDepth <= 1 ) phaseSplitNote_.clear();   // not in a call inside another one
     multi_ptr()->ForgetLastLinearSystem();
     // A time step without any kinetic phase has no effect: the call runs as with dt = 0, and the caller's dt is
     // given back on every exit. (A transport code can export equilibrium nodes with its time step.)
