@@ -1514,6 +1514,10 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
 
     DbrCopy D0 = snap();   // the call's inputs
     const long int ITau0 = pmm->ITau, pKMM0 = pmm->pKMM;   // kinetic state before the first attempt
+    // A kinetic step changes the grain shape factors, which are not in the node data: a repeat of the step starts from these
+    std::vector<double> shape0;
+    if( D0->dt > 0. && pmm->PfFact )
+        shape0.assign( pmm->PfFact, pmm->PfFact + pmm->FI );
     g_finishProvedHigher = false;
     // The surface models have cut-offs (coverage, potential), so with a trace of sites or with two models of one surface
     // Optima can move between them without end. It gets pa_OptimaSurfaceCap steps; then the GEMS3K IPM solver takes over.
@@ -1614,7 +1618,11 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
         const long int ITau = pmm->ITau, pKMM = pmm->pKMM;
         const double kTau = pmm->kTau, kdT = pmm->kdT;
         if( kinetics && frozenBox ) CNode->dt = 0.;
-        if( kinetics && !frozenBox ) { pmm->ITau = ITau0; pmm->pKMM = pKMM0; }   // repeat this time step, not the next one
+        if( kinetics && !frozenBox )   // repeat this time step, not the next one
+        {
+            pmm->ITau = ITau0; pmm->pKMM = pKMM0;
+            std::copy( shape0.begin(), shape0.end(), pmm->PfFact );
+        }
         // the time step and the kinetic counters come back also when the solve throws
         auto kinBack = onScopeExit( [&]() {
             if( kinetics && frozenBox )
@@ -1890,6 +1898,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
             multi_ptr()->RestoreControlConditions( failedCC );
             ipmlog_error = failedError;
             result = st;
+            if( isErr ) std::copy( shape0.begin(), shape0.end(), pmm->PfFact );   // no answer: the time step was not made
         }
     }
     native_trace_decide( "rescue-result requested=%ld first=%ld step=%ld status=%ld attempts=%ld pool=%ld it=%ld budget=%d",
