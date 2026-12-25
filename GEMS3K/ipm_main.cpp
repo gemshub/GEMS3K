@@ -123,6 +123,7 @@ static thread_local long int s_ipmQrSortPivot = 0;
 /// InteriorPointsMethod() call; the first of each emits DECIDE "ipmqr-givens" / "ipmqr-givens-fallback".
 static thread_local long int s_ipmQrGivens = 0, s_ipmQrGivensFallback = 0;
 /// pa_IpmFullStep: full steps taken in the current InteriorPointsMethod() call; the first emits DECIDE "ipmfullstep".
+static thread_local long int s_ipmTailJumps = 0;   // pa_IpmJumpAhead 2: jumps kept in this call
 static thread_local long int s_ipmFullSteps = 0;
 /// pa_IpmTraceSolidWeight: weights raised in the current InteriorPointsMethod() call; the first emits DECIDE "tracesolidweight".
 static thread_local long int s_ipmTraceSolidW = 0;
@@ -5989,7 +5990,7 @@ long int TMultiBase::InteriorPointsMethod( long int &status/*, long int rLoop*/ 
     s_ipmKktFallbacks = 0;
     s_ipmQrSortPivot = 0;
     s_ipmQrGivens = 0; s_ipmQrGivensFallback = 0;
-    s_ipmFullSteps = 0;
+    s_ipmFullSteps = 0; s_ipmTailJumps = 0;
     s_ipmTraceSolidW = 0; s_ipmTswLate = false; s_ipmTswLateIts = 0;
     s_ipmFullRunPCI = -1.;
     s_ipmFullRunN = 0;
@@ -6158,10 +6159,14 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
                           // and copying of Y, YF vectors into X,XF, respectively.
        // pa_IpmJumpAhead: when two successive steps point the same way and shrink at a steady ratio r,
        // try the step times 1/(1-r) and keep it only if G falls.
+       // Value 2: only while the full steps of pa_IpmFullStep run. There the energy is flat within rounding, and one small
+       // amount can move by a few percent per step for a hundred steps; an energy that is equal within rounding is accepted.
        {
            static thread_local std::vector<double> exD0;
            static thread_local double exR0 = -1., exC0 = 0.;
-           if( pa_p->IpmJumpAhead > 0 )
+           const bool tailOnly = pa_p->IpmJumpAhead == 2;
+           if( tailOnly && !fullStep ) exD0.clear();   // the history starts with the full steps
+           if( pa_p->IpmJumpAhead > 0 && !( tailOnly && !fullStep ) )
            {
                const size_t Ls = (size_t)pm.L;
                if( IT1 == 0 ) { exD0.assign( Ls, 0. ); exR0 = -1.; exC0 = 0.; }
@@ -6187,7 +6192,16 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
                            long int ji1, ji2; double jr1, ja1; native_trace_mb_of( pm, pm.X, ji1, jr1, ji2, ja1 );
                            const double FXx = GX( LMx );
                            long int ji3, ji4; double jr2, ja2; native_trace_mb_of( pm, pm.X, ji3, jr2, ji4, ja2 );
-                           if( FXx < FX1 && jr2 <= std::max( jr1, 1. ) ) { FX1 = FXx; LM1 = LMx; fired = true; }
+                           const bool lower = FXx < FX1 || ( tailOnly && FXx <= FX1 + 1e-13 * std::fabs( FX1 ) );
+                           if( lower && jr2 <= std::max( jr1, 1. ) )
+                           {
+                               FX1 = FXx; LM1 = LMx; fired = true;
+                               if( tailOnly && s_ipmTailJumps++ == 0 )
+                               {
+                                   native_trace_decide( "ipmtailjump it=%ld pci=%.3e ratio=%.4f factor=%.3g", (long)IT1, pm.PCI, std::min( r, exR0 ), g );
+                                   ipm_logger->debug( "IPM solver: steps with a steady ratio at iteration {}; a step {:.3g} times as long", IT1, g );
+                               }
+                           }
                            else FX1 = GX( LM1 );
                        }
                    }

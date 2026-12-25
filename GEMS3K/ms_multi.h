@@ -557,8 +557,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int DcMinMolecule = 0;
     /// pa_IpmJumpAhead: IPM solver: when two successive steps point the same way and shrink at a steady ratio r,
     /// try the step times 1/(1 - r) and keep it only if the energy falls and the mass balance does not get worse.
-    /// 1 = on, 0 = off (default).
-    long int IpmJumpAhead = 0;
+    /// 0 = off, 1 = always, 2 = only while the full steps of pa_IpmFullStep run, at the end of a solve; an energy that is equal within rounding is accepted.
+    long int IpmJumpAhead = 2;
     /// pa_OptimaJumpAhead: Optima solver: when two successive steps point the same way and shrink at a steady ratio,
     /// try a longer step. The step is not tried if it would cross a bound, and it is kept only if the error falls.
     /// 1 = on (default), 0 = off.
