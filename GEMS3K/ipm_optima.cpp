@@ -9418,7 +9418,22 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
             fluid = true;
         }
     }
-    if( best < 0 || !( fluid || solids > 0. ) ) return 0.;
+    if( best < 0 ) return 0.;
+    // An answer without solids (a melt, or a solution alone): the missing phase starts with a tenth of the largest amount
+    // that the elements allow.
+    double alone = 0.;
+    if( !fluid && !( solids > 0. ) )
+    {
+        double most = 1e300;
+        for( long int i = 0; i < pm.N; i++ )
+        {
+            double need = 0.;
+            for( long int q = 0; q < pm.L1[best]; q++ ) need += bestY[(size_t)q] * pm.A[ i + (start[(size_t)best]+q)*pm.N ];
+            if( pm.ICC[i] != IC_CHARGE && need > 1e-9 ) most = std::min( most, pm.B[i] / need );
+        }
+        if( !( most > 0. ) || most > 1e299 ) return 0.;
+        alone = 0.1 * most;
+    }
     const long int bestStart = start[(size_t)best];
     auto snap = [&]( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
     const double Gans = TotalGibbsEnergy();
@@ -9433,7 +9448,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
     const double FXs = pm.FX, scf0 = prev_scfact, mbOld = MassBalanceRel( pm.X );
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
-    const double amt = fluid ? 0.01 * total : 0.1 * solids;
+    const double amt = fluid ? 0.01 * total : solids > 0. ? 0.1 * solids : alone;
     // Third attempt: the members of the phase and of its copy that sit at the floor start at a small amount. The answer can hold a
     // member at the floor that belongs in the phase, and a member at the floor cannot come back within a short warm solve.
     std::vector<long int> copyMap; const long int copy = bestTo >= 0 ? bestTo : partner( best, copyMap, false );

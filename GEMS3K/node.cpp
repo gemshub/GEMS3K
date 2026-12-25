@@ -2955,7 +2955,8 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             // if it is supersaturated at its own best composition, Optima tries it once and the lower G is kept.
             // The check reads the finished answer, so the output reuses its indexes; a new answer is finished again.
             if( multi_ptr()->base_param()->IpmColdAbsent > 0 && CNode->dt <= 0.
-                && CNode->NodeStatusCH == NEED_GEM_AIA && !warmHere )
+                && ( ( CNode->NodeStatusCH == NEED_GEM_AIA && !warmHere )
+                     || ( CNode->NodeStatusCH == NEED_GEM_SIA && pmm->pNP == 0 ) ) )   // or a warm call that ended with a cold start
             {
                 multi_ptr()->ReportAbsentPhaseIndexes();
                 const long int kMiss = multi_ptr()->SupersaturatedAbsentSolution( false );
