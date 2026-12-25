@@ -66,7 +66,7 @@ If it stops, does not finish, or ends at a higher G, HOP keeps the result of the
 - A solution phase whose end-member make-up the energy does not fix gets a warning (`pa_DeterminacyWarn`). This occurs in multi-site models.
 - A result with an aqueous ionic strength above 100 mol/kg is BAD. The activity model is then far outside its range.
 
-**Build.** GEMS3K with Optima needs the Optima of gemshub, branch `optima_develop`, commit e41cab6 or later, and Eigen 3.4 or later.
+**Build.** GEMS3K with Optima needs the Optima of gemshub, branch `optima_develop`, commit e41cab6 or later, and Eigen 5 or later. Build Optima with the same Eigen version.
 
 ### In version 5.3
 
