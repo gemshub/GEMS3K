@@ -5522,6 +5522,9 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
     long int I, J, Z,  N, sRet, iRet=0, j, jK;
     double LM;//, pmp_PCI;
     const BASE_PARAM *pa_p = base_param();
+    // A relative balance below this cannot be told from the rounding of the sum over the species: with a smaller pa_DHB the
+    // test would pass or fail by chance.
+    const double relTol = std::max( pm.DHBM, 5e-15 );
 
     ErrorIf( !pm.MU || !pm.W, "MassBalanceRefinement()",
                               "Error of memory allocation for pm.MU or pm.W." );
@@ -5597,7 +5600,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
         for( long int ii=0; ii<pm.N; ii++ )
         {
             if( ii == hDrop ) continue;
-            double denom = pm.B[ii] * pm.DHBM;
+            double denom = pm.B[ii] * relTol;
             const bool isTrace = ( ii < pm.N - pm.E && pm.B[ii] < traceB );
             const double relDenom = denom;
             if( classRule && ii < pm.N - pm.E && !isTrace )
@@ -5652,7 +5655,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
            {
                if( I == hDrop ) continue;
                const bool isTrace = ( pm.B[I] < traceB );
-               if( isTrace ? ( fabs(pm.C[I]) > pm.B[I] * pm.DHBM )
+               if( isTrace ? ( fabs(pm.C[I]) > pm.B[I] * relTol )
                            : ( fabs(pm.C[I]) > AbsMbCutoff_cls ) )
                    break;
            }
@@ -5660,7 +5663,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
        else if( !pa_p->DT )
        {   // relative balance accuracy for all ICs
            for( I=0;I<Z;I++ )
-             if( I != hDrop && fabs(pm.C[I]) > pm.B[I] * pm.DHBM )
+             if( I != hDrop && fabs(pm.C[I]) > pm.B[I] * relTol )
                break;
        }
        else { // combined balance accuracy - an absolute floor under the relative test
@@ -5679,7 +5682,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
                AbsMbCutoff_stall = pow( 10., -AbsMbAccExp );
            }
            for( I=0;I<Z;I++ )
-              if( I != hDrop && fabs( pm.C[I]) > AbsMbCutoff && fabs(pm.C[I]) > pm.B[I] * pm.DHBM )
+              if( I != hDrop && fabs( pm.C[I]) > AbsMbCutoff && fabs(pm.C[I]) > pm.B[I] * relTol )
                   break;
        }
        // Best-residual snapshot: pm.C[] is this iteration's residual for the pre-update pm.Y.
@@ -5774,7 +5777,7 @@ long int TMultiBase::MassBalanceRefinement( long int WhereCalledFrom )
           for( long int II=I; II<pm.N; II++ )
           {
               bool ic_failing;
-              double ic_tol = pm.B[II] * pm.DHBM;
+              double ic_tol = pm.B[II] * relTol;
               if( !pa_p->DT )
                   ic_failing = fabs(pm.C[II]) > ic_tol;
               else
