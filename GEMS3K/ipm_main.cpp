@@ -4205,7 +4205,8 @@ void TMultiBase::TraceGrowthCheck()
     double total = 0.;
     for( long int j = 0; j < L; j++ )
         if( pm.X[j] > 0. ) total += pm.X[j];
-    const double traceAmount = 1e-6 * total;   // "trace": under a millionth of the system
+    // "Trace": so little that the stop test, which weighs each species with its amount, does not see that the phase grows.
+    const double traceAmount = 1e-4 * total;
     long int nFound = 0; double worst = 0.; long int kWorst = -1;
     std::string listed;
     for( long int k = 0, jb = 0; k < pm.FI; jb += pm.L1[k], k++ )
@@ -4244,7 +4245,7 @@ void TMultiBase::TraceGrowthCheck()
     // come back by itself. For O2 or H2 the redox level then runs away and can shift the solids.
     long int nZeroed = 0, jZeroed = -1; double worstZeroed = 10.;   // ln of the mole fraction; above any activity term
     // The phase cleanup has met such a species in this call, or the scan is not needed. Not for a trace of water.
-    if( zeroedAsksMore_ && pm.PHC[0] == PH_AQUEL && pm.XF[0] > traceAmount )
+    if( zeroedAsksMore_ && pm.PHC[0] == PH_AQUEL && pm.XF[0] > 1e-6 * total )
         for( long int j = 0; j < pm.L1[0] && j < L; j++ )
         {
             if( pm.X[j] > 0. || ( pm.DUL && pm.DUL[j] <= 0. ) || pm.DCC[j] == DC_AQ_ELECTRON ) continue;

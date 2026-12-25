@@ -2960,6 +2960,17 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             };
             finish();
 #ifdef USE_OPTIMA_SOLVER
+            // The finish for a growing trace solid found no lower energy: the phase can sit on the wrong side of its own miscibility
+            // gap. It is put in once at the composition where it lowers G; the lower G is kept.
+            if( multi_ptr()->trace_growth_refused && multi_ptr()->base_param()->IpmColdAbsent > 0 && CNode->dt <= 0.
+                && ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) )
+            {
+                const double g0 = pmm->FX;
+                native_trace_decide( "tracegrowth-reseed" );
+                CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM, false, 1e-4 );
+                if( pmm->FX != g0 )
+                    finish();
+            }
             // pa_IpmColdAbsent: a cold answer can leave out a solid solution that was judged at a poor trace composition;
             // if it is supersaturated at its own best composition, Optima tries it once and the lower G is kept.
             // The check reads the finished answer, so the output reuses its indexes; a new answer is finished again.

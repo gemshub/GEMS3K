@@ -1798,7 +1798,8 @@ public:
     double OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM );
     /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
     /// gated = false: the trial runs also when pa_OptimaTpdReseed is 0 (the pa_IpmColdAbsent check)
-    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated = true );
+    /// nearlyAbsent: a phase counts as nearly absent below this fraction of the total amount
+    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated = true, double nearlyAbsent = 1e-9 );
     double HessianFloorNow() const { return hessianFloorTrial_ >= 0. ? hessianFloorTrial_ : base_param()->PhaseHessianFloor; }
     /// pa_OptimaDenseRetry: true if the answer is visibly not the minimum (a supersaturated absent phase, or a present
     /// non-ideal mixed phase with a composition of lower G); k is that phase
@@ -2266,6 +2267,7 @@ protected:
     /// Set by TraceGrowthCheck() when a trace phase still tends to grow, with its warning text;
     /// cleared at the start of each native solve.
     bool trace_growth_stuck = false;
+    bool trace_growth_refused = false;   ///< the Optima finish for a growing trace solid found no lower energy
     std::string trace_growth_note;
     /// Set by ActivityConsistencyCheck(): the Optima finish was asked for by a dissolved species whose activity
     /// does not match. Only then does a finish that is not kept put back the whole native state.

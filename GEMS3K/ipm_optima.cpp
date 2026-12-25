@@ -8954,6 +8954,7 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
 // native's answer, can move it; its answer is kept only if it is better, otherwise native's is put back.
 double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIPM )
 {
+    trace_growth_refused = false;
     const long int cap = base_param()->NativeOptimaFinish;
     // pa_NativeFinishTarget: a native call does not use a stored pH or Eh target, so the finish runs without it and
     // the target is put back after.
@@ -9090,6 +9091,7 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     else
         ipm_logger->debug( "Native solver left a trace phase that still tends to grow; finished with Optima, "
                           "which lowered the energy by {:.3g} RT", Gnat - Gopt );
+    trace_growth_refused = why == "notlower" && !activity_mismatch;
     pm.pNP = savedPNP;
     native_trace_decide( "nativefinish ok=%d why=%s gnat=%.10f gopt=%.10f fiao=%ld ipmo=%ld cap=%ld",
                          accept ? 1 : 0, accept ? "-" : why.c_str(), Gnat, Gopt, (long)fiaO, (long)ipmO, (long)cap );
@@ -9331,7 +9333,7 @@ bool TMultiBase::AnswerNotAtMinimum( long int& k, double& drive, bool& present )
 // end-member formulas (it holds the other side of the gap). If both copies are present, a copy that is inside the gap (negative
 // curvature) gives its content to the other copy and is seeded again. An absent gas or fluid phase that should form is seeded with
 // a hundredth of the total amount.
-double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated )
+double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated, double nearlyAbsent )
 {
     if( ( gated && base_param()->OptimaTpdReseed <= 0 ) || pm.MK || pm.PZ || !optima_control_conditions.empty() )
         return 0.;
@@ -9351,7 +9353,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     // only a non-ideal solid solution can have a miscibility gap; an ideal one never needs a second composition
     auto solidSS = [&]( long int k ) { return k < pm.FIs && pm.L1[k] > 1 && ( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS )
                                               && pm.sMod[k][SPHAS_TYP] != SM_IDEAL; };
-    auto nearAbsent = [&]( long int k ) { return pm.XF[k] < 1e-9 * total; };
+    auto nearAbsent = [&]( long int k ) { return pm.XF[k] < nearlyAbsent * total; };
     // a nearly absent phase with the same end-member formulas as k, which can take over k's present content (-1 if none)
     auto partner = [&]( long int k, std::vector<long int>& map, bool absent ) -> long int
     {
