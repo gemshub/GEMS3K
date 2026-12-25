@@ -1663,6 +1663,8 @@ private:
         std::vector<std::vector<int>> psi1C;     ///< [a*Na+a1]: c with Psi1[a][a1][c] != 0
         std::vector<std::vector<std::pair<int,int>>> psiCC;    ///< [a]: (c<c1) with Psi[c][c1][a] != 0
         std::vector<std::vector<std::pair<int,int>>> psi1AA;   ///< [c]: (a<a1) with Psi1[a][a1][c] != 0
+        std::vector<std::pair<int,int>> lam2;                 ///< (n<=n1) with Lam2 != 0
+        std::vector<std::vector<int>> lam2N;                   ///< [n]: n1 with Lam2[n][n1] != 0
         std::vector<std::array<int,3>> zeta;                  ///< (n,c,a) with Zeta != 0
         std::vector<std::vector<std::pair<int,int>>> zetaNA;   ///< [c]: (n,a) with Zeta[n][c][a] != 0
         std::vector<std::vector<std::pair<int,int>>> zetaNC;   ///< [a]: (n,c) with Zeta[n][c][a] != 0
@@ -1715,6 +1717,7 @@ private:
     double **Alp2;     ///< Alpha2 coefficient of the IS terms for cation-anion interactions [Nc][Na]
     double **Lam;      ///< Lam table for neutral-cation interactions [Nn][Nc]
     double **Lam1;     ///< Lam1 table for neutral-anion interactions [Nn][Na]
+    std::vector<double> Lam2;   ///< Lam2 table for neutral-neutral interactions [n*Nn+n1], symmetric
     double **Theta;    ///< Theta table for cation-cation interactions [Nc][Nc]
     double **Theta1;   ///< Theta1 table for anion-anion interactions [Na][Na]
     double ***Psi;     ///< Psi array for cation-cation-anion interactions [Nc][Nc][Na]
