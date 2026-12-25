@@ -6160,6 +6160,9 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
            LM1 = OptimizeStepSize( LM ); // Finding an optimal value of the descent step size
        FX1 = GX( LM1 ); // Calculation of the total Gibbs energy of the system G(X)
                           // and copying of Y, YF vectors into X,XF, respectively.
+       // A jump at the end of a solve makes the small balance error of the step longer too. The balance step below repairs it;
+       // if it does not, the ordinary step comes back.
+       double tailLM = -1., tailMb = 0.;   // the ordinary step length and its balance error, while a jump waits for that check
        // pa_IpmJumpAhead: when two successive steps point the same way and shrink at a steady ratio r,
        // try the step times 1/(1-r) and keep it only if G falls.
        // Value 2: only while the full steps of pa_IpmFullStep run. There the energy is flat within rounding, and one small
@@ -6175,8 +6178,10 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
                if( IT1 == 0 ) { exD0.assign( Ls, 0. ); exR0 = -1.; exC0 = 0.; }
                std::vector<double> d( Ls );
                double dd = 0., d0d0 = 0., dd0 = 0.;
+               // At the end of a solve the steps are compared relative to the amounts, as the criterion does: the rounding of
+               // a large amount would hide the steady change of a small one.
                for( size_t j = 0; j < Ls; j++ )
-               {   d[j] = LM1 * pm.MU[j]; dd += d[j]*d[j];
+               {   d[j] = LM1 * pm.MU[j]; if( tailOnly ) d[j] /= std::sqrt( std::max( pm.Y[j], 1e-30 ) ); dd += d[j]*d[j];
                    if( exD0.size() == Ls ) { d0d0 += exD0[j]*exD0[j]; dd0 += d[j]*exD0[j]; } }
                const double cs = ( dd > 0. && d0d0 > 0. ) ? dd0 / sqrt( dd * d0d0 ) : 0.;
                const double r = d0d0 > 0. ? dd0 / d0d0 : -1.;
@@ -6196,8 +6201,10 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
                            const double FXx = GX( LMx );
                            long int ji3, ji4; double jr2, ja2; native_trace_mb_of( pm, pm.X, ji3, jr2, ji4, ja2 );
                            const bool lower = FXx < FX1 || ( tailOnly && FXx <= FX1 + 1e-13 * std::fabs( FX1 ) );
-                           if( lower && jr2 <= std::max( jr1, 1. ) )
+                           const bool repair = tailOnly && pa_p->IpmBalanceStep >= 2 && s_feasKeep && jr2 <= 1e4;
+                           if( lower && ( jr2 <= std::max( jr1, 1. ) || repair ) )
                            {
+                               if( repair ) { tailLM = LM1; tailMb = std::max( jr1, 1. ); }
                                FX1 = FXx; LM1 = LMx; fired = true;
                                if( tailOnly && s_ipmTailJumps++ == 0 )
                                {
@@ -6273,6 +6280,16 @@ to_text_file( "MultiDumpDC.txt" );   // Debugging
            s_balKept++;
            balKeptNow++;
            TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
+       }
+       if( tailLM > 0. )
+       {
+           const BalanceSparseA& sa = balance_sparse( pm );
+           if( balRel < 0. ) balRel = balance_residual( pm, sa, pm.X, balR );
+           if( !( balRel <= tailMb ) )
+           {
+               native_trace_decide( "ipmtailjump-back it=%ld mb=%.3e", (long)IT1, balRel );
+               LM1 = tailLM; FX1 = GX( LM1 ); balKeptNow = 0;
+           }
        }
        // A kept correction changed the amounts, so the energy is that of the corrected amounts, on the scale of the step.
        pm.FX = balKeptNow > 0 ? GXofXLastScale() : FX1;
