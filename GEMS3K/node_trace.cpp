@@ -54,6 +54,8 @@ std::vector<TNode::TraceRegime> TNode::GEM_trace_regimes( const std::vector<doub
                    savedSwapSkips = multi_base->copySwapRejSkips;
     // and what the last cold start left out: the next warm call reads it
     const std::vector<double> savedColdIndex = multi_base->coldAbsentIndex_, savedColdB = multi_base->coldAbsentB_;
+    // the check for a phase split runs once per system: a trial does not use it up
+    const bool savedSplitChecked = phaseSplitChecked_;
     bool restored = false;
     auto restoreNode = [&]() {
         if( restored ) return;
@@ -64,6 +66,7 @@ std::vector<TNode::TraceRegime> TNode::GEM_trace_regimes( const std::vector<doub
         floorParkedAmount = savedFloorParked;
         titrEntered_ = savedTitrEntered;
         titrSolved_ = savedTitrSolved;
+        phaseSplitChecked_ = savedSplitChecked;
         multi_base->coldAbsentIndex_ = savedColdIndex; multi_base->coldAbsentB_ = savedColdB;
         multi_base->copySwapRejFrom = savedSwapFrom; multi_base->copySwapRejTo = savedSwapTo;
         multi_base->copySwapRejSkips = savedSwapSkips;

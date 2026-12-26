@@ -647,18 +647,33 @@ bool TNode::load_ThermoEngine(const std::string &thermo_file_or_string)
 }
 
 
+double TNode::ThermoFunPressure( double P, double TK ) const
+{
+#ifndef NO_THERMOFUN
+    if( thermo_engine && !( P > 1.1e-5 ) && CSD->ccPH[0] == PH_AQUEL && pmm->LO >= 0 )
+    {
+        // The call with the water record itself: a call with its name can take a stored result and then leaves the pressure at 0
+        double Psat = 0.;
+        const auto water = thermo_engine->database().getSubstance( CSD->DCNL[pmm->LO] );
+        thermo_engine->propertiesSolvent( TK, Psat, water );
+        if( std::isfinite( Psat ) && Psat > 0. )
+            return Psat;
+    }
+#else
+    (void)TK;
+#endif
+    return P;
+}
+
 bool TNode::StandardPropsFromThermoFun( long int xCH, double P, double TK, StandardProps& sp ) const
 {
 #ifndef NO_THERMOFUN
     if( !thermo_engine )
         return false;
     static thread_local double funP;   // ThermoFun keeps a reference to P, see load_all_thermodynamic_from_thermo()
-    funP = P;
     try
     {
-        // P = 0 is the saturation pressure: the call for water writes it into funP, and the minerals need the value
-        if( !( P > 0. ) && CSD->ccPH[0] == PH_AQUEL && pmm->LO >= 0 )
-            thermo_engine->propertiesSolvent( TK, funP, CSD->DCNL[pmm->LO] );
+        funP = ThermoFunPressure( P, TK );
         const std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[xCH], pmm->DCC[xCH] );
         const auto p = thermo_engine->thermoPropertiesSubstance( TK, funP, symbol );
         sp.G0 = p.gibbs_energy.val;
@@ -684,11 +699,9 @@ double TNode::InputG0RT( long int xCH ) const
     if( thermo_engine.get() )
     {
         static thread_local double funP;   // ThermoFun keeps a reference to P, see load_all_thermodynamic_from_thermo()
-        funP = P;
         try
         {
-            if( !( P > 0. ) && CSD->ccPH[0] == PH_AQUEL && pmm->LO >= 0 )   // the saturation pressure, as above
-                thermo_engine->propertiesSolvent( TK, funP, CSD->DCNL[pmm->LO] );
+            funP = ThermoFunPressure( P, TK );
             const std::string symbol = thermofun_settings::substanceSymbol( *thermo_engine, CSD->DCNL[xCH], pmm->DCC[xCH] );
             return thermo_engine->thermoPropertiesSubstance( TK, funP, symbol ).gibbs_energy.val / ( R_CONSTANT * TK );
         }
@@ -730,12 +743,7 @@ bool TNode::load_all_thermodynamic_from_thermo( double TK, double PPa )
         pmm->Pc = P;
         if( P < 1e-5 )
         { // Pressure at saturated H2O vapour at given temperature
-            P = funP/bar_to_Pa;
-            //        long int xT =check_grid_T(TK);
-            //        if(xT>= 0)
-            //            P = dCH->Psat[xT]/bar_to_Pa;
-            //        else
-            //            P =  LagranInterp( &PPa, dCH->TKval, dCH->Psat, PPa, TK, dCH->nTp, 1,6 )/bar_to_Pa;
+            P = ThermoFunPressure( funP, TK )/bar_to_Pa;
         }
 
         pmm->P = P;
@@ -760,6 +768,8 @@ bool TNode::load_all_thermodynamic_from_thermo( double TK, double PPa )
             // Steam: the water record in the vapour state
             auto water_gas_props = thermo_engine->propertiesSolvent(funT, funPg, h2o_key, 1);
             auto water_gas_electro = thermo_engine->electroPropertiesSolvent(funT, funPge, h2o_key, 1);
+            if( !( funP > 1.1e-5 ) )
+                funP = P*bar_to_Pa;   // the water came from stored results: the other species need the saturation pressure
             pmm->denW[0] = water_props.density.val/1e3;
             pmm->epsW[0] = water_electro.epsilon.val;
             pmm->denW[1] = water_props.densityT.val/1e3;

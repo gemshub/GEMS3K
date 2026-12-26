@@ -1514,6 +1514,8 @@ protected:
     std::string ImpossibleInputError() const;
     /// G0/RT of a species at the T and P of the node, from ThermoFun or the DATACH table; NaN if there is none.
     double InputG0RT( long int xCH ) const;
+    /// The pressure for ThermoFun, Pa. P = 0 stands for the saturation pressure of water at TK (if the system has water).
+    double ThermoFunPressure( double P, double TK ) const;
     /// Standard properties of a species, in the units of DC_G0(), DC_V0(), DC_H0(), DC_S0(), DC_Cp0(), DC_A0(), DC_U0().
     struct StandardProps { double G0 = 0., V0 = 0., H0 = 0., S0 = 0., Cp0 = 0., A0 = 0., U0 = 0.; };
     /// Calculates them with ThermoFun, the same data as the solver uses; false if there are no ThermoFun data for the species.

@@ -69,7 +69,7 @@ test -f /usr/local/include/eigen3/Eigen/Version || {
                 cd build && \
                 cmake .. -DBUILD_TESTING=OFF -DEIGEN_BUILD_BLAS=OFF -DEIGEN_BUILD_LAPACK=OFF -DEIGEN_BUILD_DEMOS=OFF && \
                 make && \
-                sudo make install
+                sudo make install || exit 1
 
         # Removing generated build files
         cd ~ && \
