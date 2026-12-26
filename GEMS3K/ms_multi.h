@@ -1657,7 +1657,7 @@ public:
     bool PhaseModelAlone( long int k ) const;
     /// Prototype: composition search for one absent non-ideal phase; see ipm_main.cpp.
     /// tpdOwn, if given, receives the value at the present composition of the phase.
-    /// quick: a shorter search for a phase with three or more members, for a warning; the result is not kept for other searches.
+    /// quick: a shorter search for a phase with three or more members, for PresentPhaseUnstable(); the result is not kept for other searches.
     double NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest, double* tpdOwn = nullptr, bool quick = false );
     /// True if a present non-ideal mixed phase (not aqueous, gas or surface) has another composition of clearly lower
     /// energy; k is that phase, drive its stability test value (RT units).

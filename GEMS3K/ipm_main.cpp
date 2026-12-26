@@ -2470,7 +2470,7 @@ bool TMultiBase::PresentPhaseUnstable( long int& k, double& drive )
             continue;
         std::vector<double> yb;
         double tpd = 0.;
-        // for a warning only, so the quick search is enough
+        // The quick search follows the same starts as the full one. The result gives a warning and, in the Optima modes, can start a second solve.
         try { tpd = NativeTpdPhase( q, jb, yb, nullptr, true ); } catch( ... ) { continue; }
         if( tpd < tpdMin ) { tpdMin = tpd; k = q; }
     }
