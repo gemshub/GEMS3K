@@ -28,6 +28,7 @@
 //
 
 
+#include <cstring>
 #include "ms_multi.h"
 #include "v_detail.h"
 #include "v_service.h"
@@ -801,34 +802,53 @@ double TMultiBase::GX( double LM  )
     // that give the step. The solute terms use ln(n/n_w) - 1; the water term is linear, from the start point of the step.
     // On the mole fraction scale, all terms use ln x; the ln x(H2O) in the activity coefficients is that of the start point.
     s_molalOn = false;
-    if( MolalEnergyOn() )
+    const bool molal = MolalEnergyOn();
+    const long int nAq = molal ? pm.L1[0] : 0;   // the aqueous phase is phase 0
+    double ya = 0.;                              // its total amount at the start point, summed in the loops below
+
+    if( LM < pm.lowPosNum )     // copy vector Y into X
     {
-        double yw = 0., ya = 0.;
-        for( i = 0; i < pm.L1[0]; i++ )
-        {   ya += pm.Y[i];
-            if( pm.DCCW[i] == DC_ASYM_CARRIER ) yw += pm.Y[i]; }
+        for( i=0; i<nAq; i++ )
+        {
+            ya += pm.Y[i];
+            pm.X[i] = pm.Y[i];
+        }
+        for( ; i<pm.L; i++ )
+            pm.X[i]=pm.Y[i];
+    }
+    else  // calculate new values of X
+    {
+        // gradient vector pm.MU - the direction of descent!
+        // This truncation to exact zero is where native's exact zeros come from (most of
+        // them appear before PSSC runs). An interior-point method on a box with a positive
+        // lower bound cannot do this; it can only approach the bound.
+        for( i=0; i<nAq; i++ )
+        {
+            const double y = pm.Y[i];
+            ya += y;
+            pm.X[i] = y+LM*pm.MU[i];
+            if( pm.X[i] <  pm.DcMinM )
+                pm.X[i]=0.;
+        }
+        for( ; i<pm.L; i++ )
+        {
+            pm.X[i]=pm.Y[i]+LM*pm.MU[i];
+            if( pm.X[i] <  pm.DcMinM )
+                pm.X[i]=0.;
+        }
+    }
+    if( molal )
+    {
+        // the few water species are found by their type code
+        double yw = 0.;
+        const char* const type = pm.DCCW;
+        for( const char* c = type; ( c = static_cast<const char*>( std::memchr( c, DC_ASYM_CARRIER, size_t( type + nAq - c ) ) ) ) != nullptr; c++ )
+            yw += pm.Y[c - type];
         if( yw >= pm.XwMinM && ya > yw )
         {   s_molalOn = true;
             s_moleScale = pm.sMod[0][SPHAS_TYP] == SM_AQDHH;
             s_molalW = log( yw / ya ) + ( s_moleScale ? 0. : ( ya - yw ) / yw ); }
     }
-//    double const1= pm.lowPosNum*10.,
-//           const2 = pm.lowPosNum*1000.;
-
-    if( LM < pm.lowPosNum )     // copy vector Y into X
-        for(i=0;i<pm.L;i++)
-            pm.X[i]=pm.Y[i];
-    else  // calculate new values of X
-        for(i=0;i<pm.L;i++ )
-        {  // gradient vector pm.MU - the direction of descent!
-            pm.X[i]=pm.Y[i]+LM*pm.MU[i];
-//            if( pm.X[i] <  pm.lowPosNum )   // this is the Ls set cutoff !!!!!!!!!!
-            // This truncation to exact zero is where native's exact zeros come from (most of
-            // them appear before PSSC runs). An interior-point method on a box with a positive
-            // lower bound cannot do this; it can only approach the bound.
-            if( pm.X[i] <  pm.DcMinM )
-                pm.X[i]=0.;
-        }
     // calculate new total quantities of phases
     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
     const double FX = GXofX();
@@ -853,7 +873,8 @@ template<bool Trial>
 double TMultiBase::GibbsSumOfX()
 {
     long int i, j, k;
-    double x, XF, XFw, FX, Gi, Gj, logXw, logYFk;
+    double x, XF, XFw, FX, Gi, Gj, logXw, logYFk, molalW;
+    bool molal, moleScale;
 
     FX = 0.;
     j = 0;
@@ -889,6 +910,10 @@ double TMultiBase::GibbsSumOfX()
         if( Trial )
             pm.logYFk = logYFk;
 
+        // the same for all species of the phase, so they are read once
+        molal = Trial && k == 0 && s_molalOn;
+        moleScale = molal && s_moleScale;
+        molalW = molal ? s_molalW : 0.;
         for( ; j<i; j++ )
         { // DCs (species)
             x = pm.X[j];
@@ -899,13 +924,13 @@ double TMultiBase::GibbsSumOfX()
             {
             case DC_ASYM_SPECIES:
                 Gi = x * ( Gj + log(x) - logXw );
-                if( Trial && s_molalOn && k == 0 )
-                    Gi += s_moleScale ? x * ( logXw - logYFk - s_molalW ) : -x;   // pa_IpmMolalEnergy
+                if( molal )
+                    Gi += moleScale ? x * ( logXw - logYFk - molalW ) : -x;   // pa_IpmMolalEnergy
                 break;
             case DC_ASYM_CARRIER:
             case DC_SYMMETRIC:
-                if( Trial && s_molalOn && !s_moleScale && k == 0 && pm.DCCW[j] == DC_ASYM_CARRIER )
-                    Gi = x * ( Gj + s_molalW );   // pa_IpmMolalEnergy
+                if( molal && !moleScale && pm.DCCW[j] == DC_ASYM_CARRIER )
+                    Gi = x * ( Gj + molalW );   // pa_IpmMolalEnergy
                 else
                     Gi = x * ( Gj + log(x) - logYFk );
                 break;
