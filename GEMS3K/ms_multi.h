@@ -374,6 +374,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// the element totals.
     long int OptimaAcceptRepair = 0;
     /// pa_NativeOptimaFinish: after a native solve (AIA/SIA) where a trace solid phase still tends to grow,
+    /// or a removed dissolved species still tends to form,
     /// finish with Optima from native's answer and keep the result only if it is better; also when native
     /// stops at its iteration limit or its linear system breaks down. The value is the most Optima
     /// iterations allowed. 0 = off, default 500. The finish polish (pa_OptimaFinishPolish) can add up to
@@ -556,8 +557,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int DcMinMolecule = 0;
     /// pa_IpmJumpAhead: IPM solver: when two successive steps point the same way and shrink at a steady ratio r,
     /// try the step times 1/(1 - r) and keep it only if the energy falls and the mass balance does not get worse.
-    /// 1 = on, 0 = off (default).
-    long int IpmJumpAhead = 0;
+    /// 0 = off, 1 = always, 2 = only while the full steps of pa_IpmFullStep run, at the end of a solve; an energy that is equal within rounding is accepted.
+    long int IpmJumpAhead = 2;
     /// pa_OptimaJumpAhead: Optima solver: when two successive steps point the same way and shrink at a steady ratio,
     /// try a longer step. The step is not tried if it would cross a bound, and it is kept only if the error falls.
     /// 1 = on (default), 0 = off.
@@ -598,7 +599,8 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int IpmNoProgressNoSS = 100;
     /// pa_OptimaTpdReseed: Optima solver (AOP/SOP, HOP/SHP and the no-water hand-off): a solid solution that holds almost nothing but would
     /// lower G at another composition is put there with a small amount and solved warm; the lower G is kept. Also for a copy inside its miscibility gap whose
-    /// other copy is present. Up to three attempts, the next one only if the last one failed. 0 = off.
+    /// other copy is present, and for an absent non-ideal gas or fluid phase with a stability index above pa_DF.
+    /// Up to three attempts, the next one only if the last one failed. 0 = off.
     long int OptimaTpdReseed = 1;
     /// pa_OptimaExactActivity: Optima solver: the Hessian columns of solution species come from the activity model's exact
     /// derivatives (aqueous: Pitzer, SIT, Helgeson, Davies; solutions: ideal, Guggenheim, Redlich-Kister, regular, Van Laar, Berman). 1 = exact where the finite-difference step is small next to the amount, and the model's own
@@ -655,7 +657,10 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     long int OptimaPolishGiveUp = 10;
     /// pa_IpmWarmMbrOptima: GEMS3K IPM solver, warm start: when the mass balance refinement fails after a phase change, Optima continues from that state before a cold start is tried. 0 = off.
     long int IpmWarmMbrOptima = 1;
-    /// pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error. 0 = off.
+    /// pa_FixedAmountCheck: A call whose species lower limits need more of an element than the bulk composition holds ends at once with an input error;
+    /// also a call with an Eh target where water is not stable at the pH target.
+    /// It also leaves out a surface phase without the solid that carries the surface, and stops a call whose element amounts
+    /// no mix of the species can hold. 0 = off.
     long int FixedAmountCheck = 1;
     /// pa_NativeRescueCap: GEMS3K IPM solver: the first Optima attempt after a stop without progress gets this step limit (at least pa_NativeOptimaFinish). 0 = pa_NativeOptimaFinish.
     long int NativeRescueCap = 2000;
@@ -731,7 +736,7 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// sign this many times in a row. 0 = no such condition.
     long int PhaseSmoothingFlips = 3;
     /// pa_IpmColdAbsent: GEMS3K IPM solver: after a cold call (AIA) that ends OK, an absent solid solution whose stability
-    /// index at its own best composition is above pa_DF is put there with a small amount and solved once with Optima
+    /// index at its own best composition is above 0.0001 is put there with a small amount and solved once with Optima
     /// (the step of pa_OptimaTpdReseed); the result with the lower G is kept. 0 = off.
     long int IpmColdAbsent = 1;
     /// pa_OptimaWarmFloorPin: Optima: on a warm call, a species whose last amount was at most this many times the
@@ -755,6 +760,23 @@ struct BASE_PARAM /// Flags and thresholds for numeric modules
     /// same point keeps the first results (same answer, bit by bit); 2 = also, species on their bounds
     /// keep their order: cheaper, but the answer changes by rounding and a sensitive system can then need more steps or fail.
     long int OptimaReuse = 1;
+
+    /// pa_OptimaSurfaceCap: AOP and SOP calls of a system with a surface phase (class x): Optima gets this many steps, then the
+    /// GEMS3K IPM solver takes over. The surface models have cut-offs, between which Optima can move without end. 0 = off.
+    long int OptimaSurfaceCap = 500;
+
+    /// pa_DaviesMolalScale: Davies aqueous model: 1 = the molal convention of the Pitzer model (no non-log term in the potentials),
+    /// 0 = the asymmetric convention, as in versions before 5.4.7.
+    long int DaviesMolalScale = 1;
+
+    /// pa_HelgesonPublished: Helgeson aqueous model (H): 1 = the published form, activity coefficients with the term ln x(H2O)
+    /// (Helgeson et al. 1981, eq. 298); 0 = as in versions before 5.4.7: the non-log term of the solver is added, which almost
+    /// cancels ln x(H2O).
+    long int HelgesonPublished = 0;
+
+    /// pa_LevelCopySplit: cold start from the leveled solution (pa_IpmLevelStart, pa_OptimaLevelStart): 1 = two compositions on both
+    /// sides of a miscibility gap start in two copies of the phase, if the system has a free copy; 0 = both go into the same copy.
+    long int LevelCopySplit = 1;
 
     void write(GemDataStream& oss);
     void read(GemDataStream& iss);
@@ -1544,6 +1566,8 @@ public:
     /// G0[]+fDQF[]+F0[].
     /// In plain words: the total energy of the answer, the main measure of whether it is right.
     double TotalGibbsEnergy();
+    /// Total Gibbs energy of the amounts pm.X with the activity coefficients of the answer, in RT units. Changes nothing.
+    double AnswerGibbsEnergy();
 
     // ------------------------------------------------------------------------------------
     // Report-only certificate instruments, printed on the CERT trace record. None of them
@@ -1632,7 +1656,14 @@ public:
     /// True if phase k has a built-in model that can be evaluated alone at a trial composition.
     bool PhaseModelAlone( long int k ) const;
     /// Prototype: composition search for one absent non-ideal phase; see ipm_main.cpp.
-    double NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest );
+    /// tpdOwn, if given, receives the value at the present composition of the phase.
+    /// quick: a shorter search for a phase with three or more members, for PresentPhaseUnstable(); the result is not kept for other searches.
+    double NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest, double* tpdOwn = nullptr, bool quick = false );
+    /// True if a present non-ideal mixed phase (not aqueous, gas or surface) has another composition of clearly lower
+    /// energy; k is that phase, drive its stability test value (RT units).
+    bool PresentPhaseUnstable( long int& k, double& drive );
+    /// Warm start: index (log10) of an absent mixture, checked with the model of the phase before it is inserted.
+    double CheckedAbsentIndex( long int k, double rough );
     /// Per phase: 1 if another phase has the same end-members (a miscibility gap needs two copies).
     std::vector<char> PhaseHessianTwins() const;
     /// Exact columns dF_r/dX_i of the chemical potentials inside the aqueous phase, from the
@@ -1646,7 +1677,7 @@ public:
                                std::vector<double>& B, long int& jb, long int& je );
     /// True when the aqueous phase can give exact columns; sets its species range [jb, je)
     bool AqueousExactColumnsApply( long int& jb, long int& je );
-    /// True if phase k uses the non-log term of the asymmetric convention; the Pitzer model, and SIT with pa_SitMolalScale, use the molal convention.
+    /// True if phase k uses the non-log term of the asymmetric convention; the Pitzer model, SIT with pa_SitMolalScale and Davies with pa_DaviesMolalScale use the molal convention.
     bool AqNonLogTerm( long int k ) const;
     bool MolalEnergyOn() const;   ///< pa_IpmMolalEnergy acts: the aqueous phase is on the molality scale
     /// True when solution phase k can give exact columns from its model; sets its species range [jb, je)
@@ -1659,6 +1690,12 @@ public:
     /// that phase lower than the answer by more than pa_IpmTwinSplit (RT per mole). Then the copies should
     /// split, and the warm answer is a saddle. Read-only.
     bool WarmTwinSplitCheck();
+    /// Keeps the stability indexes of the absent solution phases after a call (cold: the answer comes from a cold IPM start)
+    void KeepColdAbsentIndexes( bool cold );
+    bool NearLastColdStart() const;
+    std::vector<double> ElementShares() const;
+    /// Stability index above which an absent solution phase should form, for the checks of a finished answer (at most pa_DF)
+    double SolutionIndexLimit() const { return std::min( base_param()->DF, 1e-4 ); }
     /// After a warm solve: the index of an absent solid solution that is supersaturated by its own exact
     /// stability index (ReportAbsentPhaseIndexes()), or -1 if there is none.
     /// The solve is then repeated from a cold start.
@@ -1762,7 +1799,8 @@ public:
     double OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM );
     /// pa_OptimaTpdReseed: after an Optima call, seed a nearly absent solid solution at the composition where it lowers G; keep the lower G.
     /// gated = false: the trial runs also when pa_OptimaTpdReseed is 0 (the pa_IpmColdAbsent check)
-    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated = true );
+    /// nearlyAbsent: a phase counts as nearly absent below this fraction of the total amount
+    double OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated = true, double nearlyAbsent = 1e-9 );
     double HessianFloorNow() const { return hessianFloorTrial_ >= 0. ? hessianFloorTrial_ : base_param()->PhaseHessianFloor; }
     /// pa_OptimaDenseRetry: true if the answer is visibly not the minimum (a supersaturated absent phase, or a present
     /// non-ideal mixed phase with a composition of lower G); k is that phase
@@ -2038,6 +2076,10 @@ protected:
     double *U_M2;   ///< Cumulative sum of squares [nNu]
     double *U_CVo;  ///< Cumulative Coefficient of Variation for dual solution approximation r-1 [nNu]
     double *U_CV;   ///< Cumulative Coefficient of Variation for r-th dual solution approximation [nNu]
+    std::vector<double> uFree_;   ///< directions in which the element potentials can change without an effect on any species [m*N]
+    std::vector<double> uDetermined_;   ///< the element potentials without their free part, for the divergence check [nNu]
+    /// Finds uFree_: not empty if one element balance follows from the others, for example without redox species
+    void FindFreePotentials();
     long int *ICNud; ///< List of IC indexes for divergent dual chemical potentials [nNu]
     void Alloc_uDD( long int newN );
     void Free_uDD();
@@ -2198,7 +2240,8 @@ protected:
     /// pa_IpmWarmAbsent >= 2: an absent solution phase whose exact index (from ReportAbsentPhaseIndexes()) is above pa_DF,
     /// so the answer misses a phase that lowers G. Returns its index, or -1.
     /// gated = false: the scan runs also when pa_IpmWarmAbsent is below 2 (the pa_IpmColdAbsent check)
-    long int SupersaturatedAbsentSolution( bool gated = true );
+    /// limit: the index above which the phase counts as missing; 0 = pa_DF
+    long int SupersaturatedAbsentSolution( bool gated = true, double limit = 0. );
     /// A species held at zero by ExcludeRedundantDCs() for the current call, with the
     /// metastability settings RestoreRedundantDCs() puts back.
     struct RedundantDCHold { long int j; char rlc; double dll, dul; };
@@ -2215,8 +2258,8 @@ protected:
     /// In plain words: flags a fragile system definition, where a phase exists only to host
     /// one element.
     void StrandedElementCheck();
-    /// Warns when a solid phase is present only in a trace amount but still tends to grow:
-    /// the answer may stop short of equilibrium. Read-only.
+    /// Warns when a solid phase is present only in a trace amount but still tends to grow, or when a removed
+    /// dissolved species still tends to form: the answer may stop short of equilibrium. Read-only.
     void TraceGrowthCheck();
     /// After a native solve: a dissolved species whose molality times activity coefficient differs from its
     /// activity by more than 0.01 in log10 asks for the Optima finish (or a warning), as TraceGrowthCheck() does.
@@ -2226,6 +2269,7 @@ protected:
     /// Set by TraceGrowthCheck() when a trace phase still tends to grow, with its warning text;
     /// cleared at the start of each native solve.
     bool trace_growth_stuck = false;
+    bool trace_growth_refused = false;   ///< the Optima finish for a growing trace solid found no lower energy
     std::string trace_growth_note;
     /// Set by ActivityConsistencyCheck(): the Optima finish was asked for by a dissolved species whose activity
     /// does not match. Only then does a finish that is not kept put back the whole native state.
@@ -2239,6 +2283,10 @@ protected:
     /// reported zeros do not change how that solver starts. Taken over by warm_floor_seed at the start of
     /// each native solve.
     std::vector<double> zeroed_floor_amount;
+    /// Per solution phase: its stability index if the last cold start of the GEMS3K IPM solver left it out, 0 if it is present.
+    /// WarmAbsentSolutionCheck() does not start cold again for such a phase while the input is nearly the same.
+    std::vector<double> coldAbsentIndex_;
+    std::vector<double> coldAbsentB_;   ///< the element shares of that cold start
     std::vector<double> warm_floor_seed;
     /// pa_OptimaWarmFloorPinSteady: each species' last amount over the floor, at the last warm Optima start
     std::vector<double> warm_pin_ratio;
@@ -2336,6 +2384,8 @@ public:
     /// pa_OptimaTwinLabel: swaps the amounts of two present, identical copies of one solid solution when the
     /// other copy's major end-members (class M) fit the composition better. G does not change. Returns the swaps.
     long int OptimaTwinLabel( bool nativeCall = false );
+    /// True if two solution phases have the same mixing model (code, dimensions, interaction parameters, site data, DQF terms).
+    bool SameSolutionModel( long int a, long int b ) const;
     /// Warns once per loaded system about two solid solutions that are copies of one another (same end-member formulas and
     /// standard energies): keep both only to model a miscibility gap. Changes nothing.
     /// g0: the standard energies to compare; nullptr uses the solver's own values. A call with g0 always checks.
@@ -2367,6 +2417,15 @@ private:
     long int lastSystemIter = 0;     // IPM iteration at which it was built
     // New members come last and exist in every build: programs built with an older version then still find the members above.
     double hessianFloorTrial_ = -1.; // >= 0: used in place of pa_PhaseHessianFloor (second attempt of OptimaTpdReseed)
+    bool modelParamsChanged_ = false; // a model parameter was changed: the next calculation builds the solution models again
+public:
+    /// Tells the solver that a parameter of a solution model (PMc, DMc) was changed after the models were made.
+    /// Some models keep copies of their parameters, so the next calculation builds the models again, once.
+    void MarkModelParamsChanged() { modelParamsChanged_ = true; }
+private:
+    bool zeroedAsksMore_ = false;     // the phase cleanup met a zeroed dissolved species that asks for more than all of its phase;
+                                      // after TraceGrowthCheck(): the answer has such a species
+public:
 };
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -2509,7 +2568,7 @@ typedef enum {  // Field index into outField structure
     f_pa_OptimaSnapLeaving, f_pa_OptimaPartialPivLU, f_pa_IpmQrSortPivot, f_pa_OptimaLSWarmTrials,
     f_pa_TpdStrongBasins, f_pa_IpmLevelStart, f_pa_OptimaFastAcceptCut, f_pa_OptimaLevelFinish, f_pa_IpmNoProgress, f_pa_OptimaFDPureSkip, f_pa_OptimaFinishStall,
     f_pa_OptimaTraceRespread, f_pa_FailRescue, f_pa_RescueWalkSteps, f_pa_RescueBudget, f_pa_OptimaStallNetFactor, f_pa_IpmTwinSplit, f_pa_OptimaTwinLabel, f_pa_PhaseSmoothing, f_pa_IpmBalanceStep, f_pa_PsscCleanupBudget, f_pa_DcMinMolecule, f_pa_IpmJumpAhead, f_pa_OptimaJumpAhead, f_pa_TracePolish, f_pa_IpmWarmAbsent, f_pa_IpmFullStep, f_pa_IpmKktCond, f_pa_IpmQrGivens, f_pa_SatTest, f_pa_OptimaCopySwap, f_pa_IpmTwinLabel, f_pa_NoWaterLogO2, f_pa_IpmNoProgressNoSS, f_pa_OptimaTpdReseed, f_pa_OptimaExactActivity, f_pa_OptimaHydDissolve, f_pa_OptimaWaterCap, f_pa_OptimaStallWindowWarm, f_pa_OptimaEarlyCapWait, f_pa_OptimaColdTieSeed, f_pa_OptimaFinishPolish, f_pa_NativeFinishTarget, f_pa_OptimaLSSkipHessian, f_pa_OptimaDryTrapFloor, f_pa_IpmBrineDryStart,
-    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly, f_pa_WarmFloorSeed, f_pa_IpmTraceSolidWeight, f_pa_IpmWaterLost, f_pa_AqActivityPrimal, f_pa_PsscLimitBounds, f_pa_IpmMolalEnergy, f_pa_OptimaIdealExact, f_pa_OptimaSolutionSecant, f_pa_IpmTraceSolidStop, f_pa_OptimaFloorFit, f_pa_OptimaHelperTol, f_pa_OptimaDenseRetry, f_pa_PhaseSmoothingMin, f_pa_AqSmoothingMin, f_pa_OptimaTailRepair, f_pa_PhaseSmoothingNear, f_pa_PhaseSmoothingFlips, f_pa_IpmColdAbsent, f_pa_OptimaWarmFloorPin, f_pa_OptimaLSWarm, f_pa_OptimaKeepMassCheck, f_pa_OptimaWarmFloorPinSteady, f_pa_OptimaRescaleRepair, f_pa_OptimaReuse
+    f_pa_HopLegCap, f_pa_HopAcceptRepair, f_pa_HopNoProgTargets, f_pa_HopPHAgree, f_pa_OptimaPolishGiveUp, f_pa_IpmWarmMbrOptima, f_pa_FixedAmountCheck, f_pa_NativeRescueCap, f_pa_OptimaStallNetFloor, f_pa_OptimaNetDefer, f_pa_OptimaStallReseed, f_pa_OptimaTwinProbe, f_pa_OptimaFinishSkip, f_pa_SitWaterActivity, f_pa_DaviesWaterActivity, f_pa_SitNeutralSelf, f_pa_SitMolalScale, f_pa_SystemWaterMass, f_pa_OptimaTailTraceTpd, f_pa_OptimaDryTrapStall, f_pa_OptimaWaterGuard, f_pa_OptimaLowRankSolve, f_pa_OptimaWaterGuardEarly, f_pa_WarmFloorSeed, f_pa_IpmTraceSolidWeight, f_pa_IpmWaterLost, f_pa_AqActivityPrimal, f_pa_PsscLimitBounds, f_pa_IpmMolalEnergy, f_pa_OptimaIdealExact, f_pa_OptimaSolutionSecant, f_pa_IpmTraceSolidStop, f_pa_OptimaFloorFit, f_pa_OptimaHelperTol, f_pa_OptimaDenseRetry, f_pa_PhaseSmoothingMin, f_pa_AqSmoothingMin, f_pa_OptimaTailRepair, f_pa_PhaseSmoothingNear, f_pa_PhaseSmoothingFlips, f_pa_IpmColdAbsent, f_pa_OptimaWarmFloorPin, f_pa_OptimaLSWarm, f_pa_OptimaKeepMassCheck, f_pa_OptimaWarmFloorPinSteady, f_pa_OptimaRescaleRepair, f_pa_OptimaReuse, f_pa_OptimaSurfaceCap, f_pa_DaviesMolalScale, f_pa_HelgesonPublished, f_pa_LevelCopySplit
 
 } MULTI_DYNAMIC_FIELDS;
 

@@ -168,7 +168,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "LsMdc2",    0 , 0, 0,  "# LsMdc2: [3*FIs] - number of DQF coeffs; reciprocal coeffs per end member" },
     { "LsPhl",    0 , 0, 0,  "# LsPhl: Number of phase links; number of link parameters; [Fi][2]" },
     { "pa_PSTALL", 0 , 0, 0, "# pa_PSTALL: Enable (1) or disable (0) stall detection in MassBalanceRefinement { 1 }" },
-    { "pa_OptimaTol", 0 , 0, 0, "# pa_OptimaTol: Optima solver convergence tolerance (optimality error) { 1e-8 }" },
+    { "pa_OptimaTol", 0 , 0, 0, "# pa_OptimaTol: Optima solver convergence tolerance (optimality error) { 1e-6 }" },
     { "pa_LogBarrierTau", 0 , 0, 0, "# pa_LogBarrierTau: Optima solver: log-barrier weight for pure single-species phases { 1e-16 }" },
     { "pa_OptimaMaxStepRatio", 0 , 0, 0, "# pa_OptimaMaxStepRatio: reserved, no effect { 0 }" },
     { "pa_PhaseHessianFloor", 0 , 0, 0, "# pa_PhaseHessianFloor: Optima solver: eigenvalue floor (fraction of the largest) for the exact curvature block of non-aqueous solution phases; 0 disables it { 0.01 }" },
@@ -240,7 +240,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_TpdStrongBasins", 0 , 0, 0, "# pa_TpdStrongBasins: phase-stability check, thorough search: try every start once and follow only the corner, ideal and uniform starts and this many best separate ones; 0 = follow every start { 4 }" },
     { "pa_IpmLevelStart", 0 , 0, 0, "# pa_IpmLevelStart: native solver, cold calls without aqueous, gas or sorption mixtures: start from the leveled solution; 2 = also leave out mixed phases it shows cannot form; a failed call is solved again from the ordinary start; 0 = off { 2 }" },
     { "pa_OptimaFastAcceptCut", 0 , 0, 0, "# pa_OptimaFastAcceptCut: Optima solver, cold calls: keep a quick first try that used up its step cap but ended OK, when no missing phase would form; 0 = off { 1 }" },
-    { "pa_OptimaLevelFinish", 0 , 0, 0, "# pa_OptimaLevelFinish: Optima solver, cold calls: run the Newton finish on a leveled start with mixed phases and start Optima from its result; 0 = off { 1 }" },
+    { "pa_OptimaLevelFinish", 0 , 0, 0, "# pa_OptimaLevelFinish: Optima solver, cold calls: run the Newton finish on a leveled start with mixed phases and start Optima from its result; 0 = off { 2 }" },
     { "pa_IpmNoProgress", 0 , 0, 0, "# pa_IpmNoProgress: native solver: stop when the energy has not improved over this many iterations and let the Optima finish take over; 0 = off { 500 }" },
     { "pa_OptimaFDPureSkip", 0 , 0, 0, "# pa_OptimaFDPureSkip: Optima solver: skip the activity call for the Hessian column of a pure-phase species (it is zero); 0 = off { 1 }" },
     { "pa_OptimaFinishStall", 0 , 0, 0, "# pa_OptimaFinishStall: Optima solver: stop the Newton finish when, over this many steps, its largest reduced gradient has not halved, G has not fallen and its step has stayed within 1 %; 0 = off { 15 }" },
@@ -255,10 +255,10 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmBalanceStep", 0 , 0, 0, "# pa_IpmBalanceStep: IPM solver: after each step, add the step part that restores the mass balance; 2 = own scaled factor, trace species left out, 3 = as 2 only when outside tolerance, 1 = factor of the step, 0 = off { 3 }" },
     { "pa_PsscCleanupBudget", 0 , 0, 0, "# pa_PsscCleanupBudget: phase selection: a zeroed species of a present solution phase is raised by at most what the bulk can supply; 3 = as 2, and an oversaturated trace pure phase is filled to saturation; 2 = shared budget, no raise from a mole fraction above 1; 1 = budget per raise; 0 = off { 3 }" },
     { "pa_DcMinMolecule", 0 , 0, 0, "# pa_DcMinMolecule: IPM solver, cold calls: a species is cut to zero only below one molecule in real moles, not below pa_DcMin; 1 = on, 0 = off { 0 }" },
-    { "pa_IpmJumpAhead", 0 , 0, 0, "# pa_IpmJumpAhead: IPM solver: after two steps in one direction that shrink at a steady ratio, try a longer step and keep it only if the energy falls; 1 = on, 0 = off { 0 }" },
+    { "pa_IpmJumpAhead", 0 , 0, 0, "# pa_IpmJumpAhead: IPM solver: after two steps in one direction that shrink at a steady ratio, try a longer step and keep it only if the energy falls; 2 = only at the end of a solve, 1 = always, 0 = off { 2 }" },
     { "pa_OptimaJumpAhead", 0 , 0, 0, "# pa_OptimaJumpAhead: Optima solver: after two steps in one direction that shrink at a steady ratio, try a longer step that crosses no bound and keep it only if the error falls; 1 = on, 0 = off { 1 }" },
     { "pa_TracePolish", 0 , 0, 0, "# pa_TracePolish: IPM solver: after the solve, each trace element (below this fraction of the system) is solved again with the other potentials fixed; 0 = off { 1e-5 }" },
-    { "pa_IpmWarmAbsent", 0 , 0, 0, "# pa_IpmWarmAbsent: IPM solver: after a warm call, an absent solid solution is checked with its exact stability index; if it is supersaturated, the call is solved again cold; 0 = off { 1 }" },
+    { "pa_IpmWarmAbsent", 0 , 0, 0, "# pa_IpmWarmAbsent: IPM solver: after a warm call, an absent solid solution is checked with its exact stability index; if it is supersaturated, the call is solved again cold; 0 = off { 2 }" },
     { "pa_IpmFullStep", 0 , 0, 0, "# pa_IpmFullStep: IPM solver: when the convergence criterion falls below this value and no amount limits the step, the full step is taken without the step-length search; 0 = off { 1e-4 }" },
     { "pa_IpmKktCond", 0 , 0, 0, "# pa_IpmKktCond: IPM solver (pa_IpmAugmentedKKT > 0): the small normal-equation system is used when its condition estimate is below this value, else the augmented solve; 0 = always the augmented solve { 3e9 }" },
     { "pa_IpmQrGivens", 0 , 0, 0, "# pa_IpmQrGivens: IPM solver (pa_IpmQrSortPivot): a large step of a system with at least this many elements is solved row by row with Givens rotations; 0 = off { 20 }" },
@@ -306,7 +306,7 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_IpmTraceSolidWeight", 0 , 0, 0, "# pa_IpmTraceSolidWeight: GEMS3K IPM solver: a present pure solid that still tends to grow is weighted as if it held at least this fraction of the total amount, so a trace amount reaches saturation; 0 = off { 1e-5 }" },
     { "pa_IpmWaterLost", 0 , 0, 0, "# pa_IpmWaterLost: GEMS3K IPM solver, phase check: an aqueous phase with less water than the minimum is put back if liquid water would form; 0 = off { 1 }" },
     { "pa_AqActivityPrimal", 0 , 0, 0, "# pa_AqActivityPrimal: GEMS3K IPM solver: when the activities of dissolved species disagree with molality times activity coefficient, the activities and the pH are taken from the amounts; 0 = off { 1 }" },
-    { "pa_PsscLimitBounds", 0 , 0, 0, "# pa_PsscLimitBounds: GEMS3K IPM solver, phase check: a species limit bounds the amount of its phase; a phase with a lower limit above 0 is put in with at least that amount; 0 = such phases are not inserted { 1 }" },
+    { "pa_PsscLimitBounds", 0 , 0, 0, "# pa_PsscLimitBounds: GEMS3K IPM solver, phase check: a species limit bounds the amount of its phase; a phase with a lower limit above 0 is put in with at least that amount; 0 = such phases are not inserted { 2 }" },
     { "pa_IpmMolalEnergy", 0 , 0, 0, "# pa_IpmMolalEnergy: GEMS3K IPM solver: for an aqueous phase on the molality scale (Pitzer, SIT), the step-length search uses the Gibbs energy of that scale and the convergence test is 10 times tighter; 0 = the energy of the asymmetric scale { 1 }" },
     { "pa_OptimaIdealExact", 0 , 0, 0, "# pa_OptimaIdealExact: Optima Hessian: an ideal solid solution or ideal gas mixture gets its exact column (ideal mixing) instead of finite differences; 0 = finite differences { 1 }" },
     { "pa_OptimaSolutionSecant", 0 , 0, 0, "# pa_OptimaSolutionSecant: Optima Hessian: an end-member near zero in a solution with exact derivatives gets its finite-difference column from that phase's model alone; 0 = a full activity call { 1 }" },
@@ -319,13 +319,17 @@ std::vector<io_formats::outField> MULTI_dynamic_fields =  { //80
     { "pa_OptimaTailRepair", 0 , 0, 0, "# pa_OptimaTailRepair: Optima: after a tail stop, the mass-balance repair of an accepted answer stays allowed in the solves that follow; 0 = off { 1 }" },
     { "pa_PhaseSmoothingNear", 0 , 0, 0, "# pa_PhaseSmoothingNear: GEMS3K IPM solver: pa_PhaseSmoothingMin acts only when the convergence criterion is below this value; 0 = always { 1e-4 }" },
     { "pa_PhaseSmoothingFlips", 0 , 0, 0, "# pa_PhaseSmoothingFlips: GEMS3K IPM solver: pa_PhaseSmoothingMin acts on a species only after its change flipped sign this many times in a row; 0 = no such condition { 3 }" },
-    { "pa_IpmColdAbsent", 0 , 0, 0, "# pa_IpmColdAbsent: GEMS3K IPM solver: after a cold call that ends OK, an absent solid solution above pa_DF at its own best composition is seeded and solved once with Optima; the lower G is kept; 0 = off { 1 }" },
+    { "pa_IpmColdAbsent", 0 , 0, 0, "# pa_IpmColdAbsent: GEMS3K IPM solver: after a cold call that ends OK, an absent solid solution with a stability index above 0.0001 at its own best composition is seeded and solved once with Optima; the lower G is kept; 0 = off { 1 }" },
     { "pa_OptimaWarmFloorPin", 0 , 0, 0, "# pa_OptimaWarmFloorPin: Optima: on a warm call, a species whose last amount was at most this many times the floor starts at the floor; 0 = off { 10 }" },
     { "pa_OptimaLSWarm", 0 , 0, 0, "# pa_OptimaLSWarm: Optima: 1 = the line search also runs on plain warm calls; 0 = not there (cold calls and legs from the GEMS3K IPM solver keep it) { 1 }" },
     { "pa_OptimaKeepMassCheck", 0 , 0, 0, "# pa_OptimaKeepMassCheck: an Optima answer replaces the GEMS3K IPM answer (finish, HOP/SHP leg) only if it keeps the mass balance; 0 = off { 1 }" },
     { "pa_OptimaWarmFloorPinSteady", 0 , 0, 0, "# pa_OptimaWarmFloorPinSteady: Optima: on a warm call, a species that did not fall since the last warm call starts at the floor only up to this many times the floor { 3 }" },
     { "pa_OptimaRescaleRepair", 0 , 0, 0, "# pa_OptimaRescaleRepair: Optima: when the return to external units alone breaks an element balance, the amounts are projected back; 0 = off { 1 }" },
-    { "pa_OptimaReuse", 0 , 0, 0, "# pa_OptimaReuse: Optima keeps the results of the first update when a second update is at the same point; 0 = off { 1 }" }
+    { "pa_OptimaReuse", 0 , 0, 0, "# pa_OptimaReuse: Optima keeps the results of the first update when a second update is at the same point; 0 = off { 1 }" },
+    { "pa_OptimaSurfaceCap", 0 , 0, 0, "# pa_OptimaSurfaceCap: AOP and SOP with a surface phase: Optima steps before the GEMS3K IPM solver takes over; 0 = off { 500 }" },
+    { "pa_DaviesMolalScale", 0 , 0, 0, "# pa_DaviesMolalScale: Davies aqueous model: 1 = molal convention of the Pitzer model (no non-log term), 0 = asymmetric convention { 1 }" },
+    { "pa_HelgesonPublished", 0 , 0, 0, "# pa_HelgesonPublished: Helgeson aqueous model: 1 = published form (mole fraction scale), 0 = the solver adds the non-log term, as before 5.4.7 { 0 }" },
+    { "pa_LevelCopySplit", 0 , 0, 0, "# pa_LevelCopySplit: cold start from the leveled solution: 1 = two compositions of one phase start in two copies of it, 0 = in one copy { 1 }" }
 };
 
 
@@ -344,7 +348,7 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
 
     out_format.put_head( GEMS3KGenerator::gen_ipm_name( out_format.set_name() ), "ipm");
     io_formats::TPrintArrays<TIO>  prar1( 8, MULTI_static_fields, out_format );
-    io_formats::TPrintArrays<TIO>  prar( 239, MULTI_dynamic_fields, out_format );
+    io_formats::TPrintArrays<TIO>  prar( 243, MULTI_dynamic_fields, out_format );
 
     // set up array flags for permanent fields
     if( !( pm.FIs > 0 && pm.Ls > 0 ) )
@@ -831,6 +835,14 @@ void TMultiBase::to_text_file_gemipm( TIO& out_format, bool addMui,
         prar.writeField(f_pa_OptimaRescaleRepair, pa_p->OptimaRescaleRepair, _comment, false  );
     if( pa_p->OptimaReuse != pa_p_.OptimaReuse )
         prar.writeField(f_pa_OptimaReuse, pa_p->OptimaReuse, _comment, false  );
+    if( pa_p->OptimaSurfaceCap != pa_p_.OptimaSurfaceCap )
+        prar.writeField(f_pa_OptimaSurfaceCap, pa_p->OptimaSurfaceCap, _comment, false  );
+    if( pa_p->DaviesMolalScale != pa_p_.DaviesMolalScale )
+        prar.writeField(f_pa_DaviesMolalScale, pa_p->DaviesMolalScale, _comment, false  );
+    if( pa_p->HelgesonPublished != pa_p_.HelgesonPublished )
+        prar.writeField(f_pa_HelgesonPublished, pa_p->HelgesonPublished, _comment, false  );
+    if( pa_p->LevelCopySplit != pa_p_.LevelCopySplit )
+        prar.writeField(f_pa_LevelCopySplit, pa_p->LevelCopySplit, _comment, false  );
     if(!brief_mode || pm.tMin != G_TP_ )
         prar.writeField(f_tMin, pm.tMin, _comment, false  );
 
@@ -1243,7 +1255,7 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
     ConvertDCC();
 
     //dynamic data
-    io_formats::TReadArrays<TIO>   rddar( 239, MULTI_dynamic_fields, in_format);
+    io_formats::TReadArrays<TIO>   rddar( 243, MULTI_dynamic_fields, in_format);
 
     // set up array flags for permanent fields
 
@@ -1978,6 +1990,14 @@ void TMultiBase::from_text_file_gemipm( TIO& in_format,  DATACH  *dCH )
         case f_pa_OptimaRescaleRepair: rddar.readArray("pa_OptimaRescaleRepair" , &pa_p->OptimaRescaleRepair, 1);
             break;
         case f_pa_OptimaReuse: rddar.readArray("pa_OptimaReuse" , &pa_p->OptimaReuse, 1);
+            break;
+        case f_pa_OptimaSurfaceCap: rddar.readArray("pa_OptimaSurfaceCap" , &pa_p->OptimaSurfaceCap, 1);
+            break;
+        case f_pa_DaviesMolalScale: rddar.readArray("pa_DaviesMolalScale" , &pa_p->DaviesMolalScale, 1);
+            break;
+        case f_pa_HelgesonPublished: rddar.readArray("pa_HelgesonPublished" , &pa_p->HelgesonPublished, 1);
+            break;
+        case f_pa_LevelCopySplit: rddar.readArray("pa_LevelCopySplit" , &pa_p->LevelCopySplit, 1);
             break;
         case f_pa_MbPivotSplit: rddar.readArray("pa_MbPivotSplit" , &pa_p->MbPivotSplit, 1);
                 break;

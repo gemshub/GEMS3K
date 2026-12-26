@@ -310,7 +310,7 @@ void TMultiBase::load_all_thermodynamic_from_grid(TNode* aNa, double TK, double 
     const double Pg = aNa->grid_P( PPa );
 
     //    ipm_logger->info("Calc Lookup T: {}  P: {}", TK, PPa);                 Temporarily disabled 23.Jan.2022
-    if( dCH->nTp <1 || dCH->nPp <1 || aNa->check_TP( TK, PPa ) == false )
+    if( dCH->nTp <1 || dCH->nPp <1 || aNa->check_TP_table( TK, PPa ) == false )
     {
         Error("load_all_thermodynamic_from_grid: ",
               std::string(" Temperature ")+std::to_string(TK)+" or pressure "+

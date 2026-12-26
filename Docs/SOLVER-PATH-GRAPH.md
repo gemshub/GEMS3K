@@ -87,6 +87,12 @@ The GEMS3K IPM solver runs in AIA and SIA. It also runs as the first part of HOP
 7. **Optima finish.** This step needs a build with Optima (`pa_NativeOptimaFinish`).
    - A solid can be left out of the result but still tend to form. Then Optima finishes the result.
      GEMS3K keeps the new result only if it is better.
+   - Optima can find a clearly lower energy with the masses in balance, but its result does not pass every check. Then the
+     result of the GEMS3K IPM solver is not the equilibrium, and GEMS3K does not report it as OK. The rescue steps
+     (`pa_FailRescue`) solve the system once more with looser settings. If this solve gives the same lower energy, GEMS3K
+     returns it as OK. If not, the call can end as BAD. This check needs `pa_OptimaKeepMassCheck` = 1.
+   - The solver can remove a dissolved species, for example O2, that still tends to form. Then the redox level is
+     wrong and the solids can change. Optima also finishes this result.
    - The descent can stop at its iteration limit. It can also stop when it cannot solve its equations.
      Then Optima finishes the result from that point.
    - The amount of a dissolved species can disagree with its activity. Then Optima also finishes the result.
@@ -102,6 +108,7 @@ The GEMS3K IPM solver runs in AIA and SIA. It also runs as the first part of HOP
   - The result keeps a species of a present solution at 0 mol, but the species must form.
   - Two copies of one solid solution keep one composition, but they must split (`pa_IpmTwinSplit`).
   - A solid solution is absent, but its stability index shows that it must form (`pa_IpmWarmAbsent`).
+    The same applies to a non-ideal gas or fluid that is present only at a trace amount but must grow.
 - If a cold start fails because the numbers grow without limit, the solver starts again one more
   time. It uses a simpler phase check. Then it stops.
 
@@ -182,6 +189,11 @@ its tries, can use only a set number of iterations.
 - GEMS3K finishes a result from a repeat at the exact composition.
 - If no repeat works, GEMS3K runs the call one more time without the cap. For this reason, the cap does not
   lose a result.
+
+**Systems with a surface phase.** The surface models (class `x`) have limits for the coverage and for the potential. With a
+very small amount of sites, or with several models of one surface, Optima can move between these limits without end.
+- In AOP and SOP, Optima gets `pa_OptimaSurfaceCap` iterations (500). Then the GEMS3K IPM solver calculates the system.
+- If the GEMS3K IPM solver fails too, Optima runs again without the limit.
 
 **Dry-out path.** This path is optional (`pa_OptimaDryOut`, off by default). It works as follows:
 - The water can run out in the main solve. Then the solve stops and GEMS3K takes the water phase out.

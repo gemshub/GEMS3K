@@ -82,8 +82,28 @@ extern thread_local bool g_ipmNoProgFired;   // pa_IpmNoProgress (ipm_main.cpp)
 extern thread_local bool g_optimaCgSeedArmed;   // defined in node.cpp (needed without USE_OPTIMA_SOLVER)
 extern thread_local bool g_optimaTargetWarned;  // defined in node.cpp
 extern thread_local long int g_optimaIterBudget;  // defined in node.cpp; -1 = no limit
+extern thread_local long int g_optimaQuickSpare;  // defined in node.cpp; iterations of the call beyond the limit of the quick first try
 extern thread_local long int g_optimaQuickDropped; // defined in node.cpp
 thread_local bool g_optimaInTrial = false;   // inside an optional post-solve trial (copy swap, reseed)
+
+// Stops the current solve before its iteration limit. The iterations that it did not make are noted, so they are not charged to the call.
+static void giveUpBudget()
+{
+    if( g_optimaIterBudget > 0 ) g_optimaQuickDropped += g_optimaIterBudget;
+    g_optimaIterBudget = 0;
+}
+
+// Ends the iteration limit of an optional trial. The enclosing limit goes down by the whole use, as the stop signal needs it;
+// the iterations that the trial gave up are noted as not made, and only the ones made beyond the enclosing limit use up the spare.
+static void endTrialBudget( long int outer, long int granted, long int dropped0 )
+{
+    if( outer < 0 ) { g_optimaIterBudget = -1; g_optimaQuickDropped = dropped0; return; }
+    const long int used = std::max( 0L, granted - g_optimaIterBudget );
+    const long int made = std::max( 0L, used - std::max( 0L, g_optimaQuickDropped - dropped0 ) );
+    if( made > outer ) g_optimaQuickSpare = std::max( 0L, g_optimaQuickSpare - ( made - outer ) );
+    g_optimaIterBudget = std::max( 0L, outer - used );
+    g_optimaQuickDropped = dropped0 + std::max( 0L, outer - g_optimaIterBudget - std::min( made, outer ) );
+}
 thread_local bool g_optimaCappedLeg = false;   // pa_HopLegCap: the Optima leg of HOP/SHP runs under its step cap
 thread_local double g_hopNativePH = std::numeric_limits<double>::quiet_NaN();   // HOP/SHP leg after a converged native leg: native's pH
 void gems3k_clear_tpd_memo_outside_gem_run();   // ipm_main.cpp
@@ -502,7 +522,7 @@ static double optima_default_box_moles( const MULTI& pm, double DG )
 bool TwoPhaseSimplexMinSum( long int nRows, long int nCols,
                              const std::function<double(long int,long int)>& a,
                              const double* b, std::vector<double>& xOut,
-                             const double* cost = nullptr, double* yOut = nullptr );
+                             const double* cost = nullptr, double* yOut = nullptr, double* noSolution = nullptr );
 
 void TMultiBase::SetControlCondition_pH( double pH_target, double tolerance )
 {
@@ -1034,7 +1054,7 @@ bool TMultiBase::AqueousExactColumns( const std::vector<long int>& cols, std::ve
     }
     if( phSolMod[0]->MolalityDirectionalDerivatives( D, nc, G ) != 0 || (long int)G.size() != n*nc )
         return false;
-    // Every aqueous model except Pitzer adds the non-log term 1 - x_w to the solute potentials and
+    // The models with AqNonLogTerm() add the non-log term 1 - x_w to the solute potentials and
     // t + 1 - 1/(1 - t) to the solvent's (PrimalChemicalPotentials())
     const bool asym = AqNonLogTerm( 0 );
     const double XFt = pm.XF[0], xw = pm.XFA[0] / XFt;
@@ -4979,7 +4999,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             ipm_logger->info( "Optima: the quick first try stopped at step {}: energy grew to {:.3g} times its start",
                                                cw.cstep, std::fabs( fNow / cw.cf0 ) );
                             cw.cstep++;
-                            g_optimaIterBudget = 0; stallWatch->timedOut = true; return true;
+                            giveUpBudget(); stallWatch->timedOut = true; return true;
                         }
                         cw.cstep++;
                     }
@@ -5003,7 +5023,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             {
                                 native_trace_decide( "fastdiverge jump_at=%ld pre=%.3e post=%.3e", dv.jumpAt, dv.preMin, dv.postMin );
                                 dv.step++;
-                                g_optimaIterBudget = 0; stallWatch->timedOut = true; return true;
+                                giveUpBudget(); stallWatch->timedOut = true; return true;
                             }
                         }
                         dv.step++;
@@ -5028,7 +5048,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         if( fz.frozenRun >= ffFrozenN )
                         {
                             native_trace_decide( "fastfrozen steps=%d", fz.frozenRun );
-                            g_optimaIterBudget = 0; stallWatch->timedOut = true; return true;
+                            giveUpBudget(); stallWatch->timedOut = true; return true;
                         }
                     }
                     // pa_OptimaFastRises: the quick first try stops once its energy has gone up by more than 1 %
@@ -5044,7 +5064,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                             native_trace_decide( "fastrises rises=%ld step=%ld", rs.rises, rs.riseSteps );
                             ipm_logger->info( "Optima: the quick first try stopped after its energy went up on {} steps (step {})",
                                                rs.rises, rs.riseSteps );
-                            g_optimaIterBudget = 0; stallWatch->timedOut = true; return true;
+                            giveUpBudget(); stallWatch->timedOut = true; return true;
                         }
                     }
                     if( g_optimaIterBudget > 0 ) --g_optimaIterBudget;
@@ -6451,7 +6471,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
                         g_optimaDryFailed = true;
                         if( g_optimaDryRedoCall )
                         {
-                            g_optimaIterBudget = 0;
+                            giveUpBudget();
                             stallWatch->timedOut = true;
                         }
                     }
@@ -7009,7 +7029,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             const bool inTrial = capped && budgetSaved >= 0;
             // its own allowance, also after a used-up budget; inside an optional trial or a capped leg only what is left
             if( g_optimaIterBudget >= 0 ) g_optimaIterBudget = inTrial ? std::min( 100L, budgetSaved ) : 100;
-            const long int polishSet = g_optimaIterBudget;
+            const long int polishSet = g_optimaIterBudget, droppedSaved = g_optimaQuickDropped;
             stallWatch->polish = true;
             stallWatch->polishGiveUpN = pa_p->OptimaPolishGiveUp; stallWatch->polishSince = 0; stallWatch->polishRefEx = 0.;
             stallWatch->polishGiveUp = false;
@@ -7037,6 +7057,7 @@ double TMultiBase::CalculateEquilibriumStateOptima( long int& NumIterFIA, long i
             stallWatch->window = savedWindow;
             stallWatch->timedOut = false;
             g_optimaIterBudget = inTrial ? std::max( 0L, budgetSaved - std::max( 0L, polishSet - g_optimaIterBudget ) ) : budgetSaved;
+            if( !inTrial ) g_optimaQuickDropped = droppedSaved;   // the limit is back in full, so nothing was given up
             if( fpOk ) state = fpState;
             // the solve evaluated other points: put the kept answer back in either case
             for( long int j = 0; j < L; j++ ) { pm.X[j] = pm.Y[j] = state.x[j]; }
@@ -8933,6 +8954,7 @@ double TMultiBase::CalculateEquilibriumStateHOP( long int& NumIterFIA, long int&
 // native's answer, can move it; its answer is kept only if it is better, otherwise native's is put back.
 double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIPM )
 {
+    trace_growth_refused = false;
     const long int cap = base_param()->NativeOptimaFinish;
     // pa_NativeFinishTarget: a native call does not use a stored pH or Eh target, so the finish runs without it and
     // the target is put back after.
@@ -8982,6 +9004,7 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     double dt = 0., Gopt = 0.;
     bool accept = false;
     std::string why;
+    bool provenHigher = false;   // the answer of Optima is not clean, but it shows that native's answer is not the minimum
     struct Budget {   // the Optima leg's iteration cap; always lifted again, also on a throw
         explicit Budget( long int n ) { g_optimaIterBudget = n; }
         ~Budget() { g_optimaIterBudget = -1; }
@@ -8994,10 +9017,31 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         optima_hop_leg = false;
         Gopt = pm.FX;
         mbOpt = MassBalanceRel( pm.X );
-        if( pm.MK || pm.PZ ) why = "notclean";
+        if( pm.MK || pm.PZ )
+        {
+            // A clearly lower G with the masses in balance: native stopped above the minimum, so its answer must not be OK.
+            // The point of Optima is kept and the call ends as a bad result, which the rescue steps can confirm (pa_FailRescue).
+            // pa_OptimaKeepMassCheck = 0 leaves the masses unchecked, so then nothing is proven.
+            provenHigher = base_param()->OptimaKeepMassCheck > 0 && Gopt < Gnat - 1e-7 * std::max( 1., std::fabs( Gnat ) ) && mbOpt <= 1.;
+            why = provenHigher ? "provenhigher" : "notclean";
+        }
         else if( !( Gopt < Gnat - 1e-8 ) ) why = "notlower";
         // pa_OptimaKeepMassCheck: a G can be lower only because the masses do not add up
-        else if( base_param()->OptimaKeepMassCheck > 0 && mbOpt > 1. && mbOpt > mbNat ) why = "massbalance";
+        else if( base_param()->OptimaKeepMassCheck > 0 && mbOpt > 1. && mbOpt > mbNat )
+        {
+            // The missing or extra masses can change G by at most their amounts times the chemical potentials of the elements.
+            // A much lower G shows that native's answer is not the minimum.
+            double massG = 0.;
+            for( long int i = 0; i < pm.N; i++ )
+            {
+                double r = -pm.B[i];
+                for( long int j = 0; j < pm.L; j++ ) r += pm.A[i + j*pm.N] * pm.X[j];
+                massG += std::fabs( r ) * std::max( std::fabs( pm.U[i] ), std::fabs( Us[(size_t)i] ) );
+            }
+            provenHigher = std::isfinite( massG ) && Gopt + 100. * massG < Gnat - 1e-7 * std::max( 1., std::fabs( Gnat ) );
+            why = provenHigher ? "provenhigher" : "massbalance";
+            native_trace_decide( "nativefinishmass dg=%.3e massg=%.3e proven=%d", Gnat - Gopt, massG, provenHigher ? 1 : 0 );
+        }
         else accept = true;
     }
     catch( TError& )
@@ -9005,7 +9049,14 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         optima_hop_leg = false;
         why = "failed";
     }
-    if( !accept )
+    if( provenHigher )
+    {
+        extern thread_local bool g_finishProvedHigher;   // node.cpp
+        g_finishProvedHigher = true;
+        pm.MK = 2; pm.PZ = 0;
+        setErrorMessage( 23, "W23IPM: GEMS3K IPM solver:", "the solver stopped above the minimum of the energy; Optima found a lower one, but its answer did not pass every check" );
+    }
+    else if( !accept )
     {
         for( long int j = 0; j < pm.L; j++ )
         {
@@ -9021,9 +9072,9 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
         pm.MK = savedMK; pm.PZ = savedPZ;
         pm.FitVar[0] = fitVar0[0];   // the solid mass of the native answer, also when only a trace solid asked for the finish
         put_phase_props( pm, phaseProps0 );   // the phase properties of the kept answer, as saved before the trial
-        // Asked for by the activity check: put back the whole native state, so a later warm call starts as it
-        // would have without the finish. Asked for by a growing trace solid only: keep the earlier behaviour.
-        if( activity_mismatch )
+        // Asked for by the activity check or by a removed dissolved species: put back the whole native state, so a later warm
+        // call starts as it would have without the finish. Asked for by a growing trace solid only: keep the earlier behaviour.
+        if( activity_mismatch || zeroedAsksMore_ )
         {
             copyMULTIData( *nativeState, false );
             std::copy( fitVar0.begin(), fitVar0.end(), pm.FitVar );
@@ -9040,6 +9091,7 @@ double TMultiBase::NativeOptimaFinish( long int& NumIterFIA, long int& NumIterIP
     else
         ipm_logger->debug( "Native solver left a trace phase that still tends to grow; finished with Optima, "
                           "which lowered the energy by {:.3g} RT", Gnat - Gopt );
+    trace_growth_refused = why == "notlower" && !activity_mismatch;
     pm.pNP = savedPNP;
     native_trace_decide( "nativefinish ok=%d why=%s gnat=%.10f gopt=%.10f fiao=%ld ipmo=%ld cap=%ld",
                          accept ? 1 : 0, accept ? "-" : why.c_str(), Gnat, Gopt, (long)fiaO, (long)ipmO, (long)cap );
@@ -9117,11 +9169,11 @@ double TMultiBase::OptimaCopySwap( long int& NumIterFIA, long int& NumIterIPM )
     // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
     // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
     struct Budget {
-        long int outer, allowance; bool trialWas;
-        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ), trialWas( g_optimaInTrial )
-        { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
-        ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
-                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
+        long int outer, allowance, granted, dropped0; bool trialWas;
+        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ),
+            granted( outer >= 0 ? std::min( n, outer ) : n ), dropped0( g_optimaQuickDropped ), trialWas( g_optimaInTrial )
+        { g_optimaIterBudget = granted; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
+        ~Budget() { endTrialBudget( outer, granted, dropped0 );
                     g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
     } budget( 300 );
     pm.pNP = 1;
@@ -9270,21 +9322,8 @@ bool TMultiBase::AnswerNotAtMinimum( long int& k, double& drive, bool& present )
     for( long int q = 0, jb = 0; q < pm.FI; jb += pm.L1[q], q++ )
         if( pm.XF[q] <= pm.DSM && pm.Falp[q] > siW && canForm( q, jb ) ) { siW = pm.Falp[q]; k = q; }
     if( k >= 0 ) { drive = siW; return true; }
-    double tpdMin = -base_param()->DF * std::log( 10. );   // the same drive as the absent-phase test (log10 index pa_DF)
-    for( long int q = 0, jb = 0; q < pm.FIs; jb += pm.L1[q], q++ )
-    {
-        const char ph = pm.PHC[q];
-        if( pm.L1[q] < 2 || !( pm.XF[q] > pm.DSM ) || ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_PLASMA || ph == PH_FLUID
-            || ph == PH_SORPTION || ph == PH_POLYEL || ph == PH_ADSORPT || ph == PH_IONEX || pm.sMod[q][SPHAS_TYP] == SM_IDEAL )
-            continue;
-        std::vector<double> yb;
-        double tpd = 0.;
-        try { tpd = NativeTpdPhase( q, jb, yb ); } catch( ... ) { continue; }
-        if( tpd < tpdMin ) { tpdMin = tpd; k = q; }
-    }
-    if( k < 0 ) return false;
-    drive = tpdMin; present = true;
-    return true;
+    present = PresentPhaseUnstable( k, drive );
+    return present;
 }
 
 // pa_OptimaTpdReseed: a solid solution that holds almost nothing can sit on the wrong side of its own miscibility gap, where it
@@ -9292,8 +9331,9 @@ bool TMultiBase::AnswerNotAtMinimum( long int& k, double& drive, bool& present )
 // a tenth of the solids' amount and solved warm once (iteration cap 300); the answer with the lower G is kept, otherwise every
 // value is put back. A present phase is seeded there only after its content has moved to a nearly absent phase with the same
 // end-member formulas (it holds the other side of the gap). If both copies are present, a copy that is inside the gap (negative
-// curvature) gives its content to the other copy and is seeded again.
-double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated )
+// curvature) gives its content to the other copy and is seeded again. An absent gas or fluid phase that should form is seeded with
+// a hundredth of the total amount.
+double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, bool gated, double nearlyAbsent )
 {
     if( ( gated && base_param()->OptimaTpdReseed <= 0 ) || pm.MK || pm.PZ || !optima_control_conditions.empty() )
         return 0.;
@@ -9313,7 +9353,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     // only a non-ideal solid solution can have a miscibility gap; an ideal one never needs a second composition
     auto solidSS = [&]( long int k ) { return k < pm.FIs && pm.L1[k] > 1 && ( pm.PHC[k] == PH_SINCOND || pm.PHC[k] == PH_SINDIS )
                                               && pm.sMod[k][SPHAS_TYP] != SM_IDEAL; };
-    auto nearAbsent = [&]( long int k ) { return pm.XF[k] < 1e-9 * total; };
+    auto nearAbsent = [&]( long int k ) { return pm.XF[k] < nearlyAbsent * total; };
     // a nearly absent phase with the same end-member formulas as k, which can take over k's present content (-1 if none)
     auto partner = [&]( long int k, std::vector<long int>& map, bool absent ) -> long int
     {
@@ -9356,7 +9396,46 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
         if( !g_tpdTrialThrew && tpd < bestTpd ) { bestTpd = tpd; best = k; bestTo = to; bestY = yb; bestMap = map; }
     }
     g_tpdStrongSearch = strongWas;
-    if( best < 0 || !( solids > 0. ) ) return 0.;
+    // An absent non-ideal gas or fluid phase that should form (index above the fluid limit) is put in at its best composition
+    // too: a solve that has removed it does not bring it back. A small index can belong to a large amount of fluid.
+    bool fluid = false;
+    if( best < 0 )
+    {
+        try { ReportAbsentPhaseIndexes(); } catch( ... ) { return 0.; }
+        double siMax = SolutionIndexLimit();
+        for( long int k = 0; k < pm.FIs; k++ )
+        {
+            const char ph = pm.PHC[k];
+            if( ( ph != PH_GASMIX && ph != PH_FLUID && ph != PH_PLASMA ) || pm.L1[k] < 2 || pm.sMod[k][SPHAS_TYP] == SM_IDEAL
+                || pm.XF[k] > pm.DSM || !( pm.Falp[k] > siMax ) ) continue;
+            bool canForm = true;   // a phase with a switched-off or limited member is left as it is
+            for( long int j = start[(size_t)k]; j < start[(size_t)k+1]; j++ )
+                if( pm.DUL[j] < 1e6 ) canForm = false;
+            if( canForm ) { siMax = pm.Falp[k]; best = k; }
+        }
+        if( best >= 0 )
+        {
+            bestTpd = NativeTpdPhase( best, start[(size_t)best], bestY );
+            if( g_tpdTrialThrew || !( bestTpd < -1e-4 ) ) return 0.;
+            fluid = true;
+        }
+    }
+    if( best < 0 ) return 0.;
+    // An answer without solids (a melt, or a solution alone): the missing phase starts with a tenth of the largest amount
+    // that the elements allow.
+    double alone = 0.;
+    if( !fluid && !( solids > 0. ) )
+    {
+        double most = 1e300;
+        for( long int i = 0; i < pm.N; i++ )
+        {
+            double need = 0.;
+            for( long int q = 0; q < pm.L1[best]; q++ ) need += bestY[(size_t)q] * pm.A[ i + (start[(size_t)best]+q)*pm.N ];
+            if( pm.ICC[i] != IC_CHARGE && need > 1e-9 ) most = std::min( most, pm.B[i] / need );
+        }
+        if( !( most > 0. ) || most > 1e299 ) return 0.;
+        alone = 0.1 * most;
+    }
     const long int bestStart = start[(size_t)best];
     auto snap = [&]( const double* p, long int n ) { return p ? std::vector<double>( p, p + n ) : std::vector<double>(); };
     const double Gans = TotalGibbsEnergy();
@@ -9371,7 +9450,7 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     const long int dndbRows0 = optima_dndb_rows, dndbCols0 = optima_dndb_cols;
     const double FXs = pm.FX, scf0 = prev_scfact, mbOld = MassBalanceRel( pm.X );
     const long int savedPNP = pm.pNP, itf0 = pm.ITF, itg0 = pm.ITG, it0 = pm.IT;
-    const double amt = 0.1 * solids;
+    const double amt = fluid ? 0.01 * total : solids > 0. ? 0.1 * solids : alone;
     // Third attempt: the members of the phase and of its copy that sit at the floor start at a small amount. The answer can hold a
     // member at the floor that belongs in the phase, and a member at the floor cannot come back within a short warm solve.
     std::vector<long int> copyMap; const long int copy = bestTo >= 0 ? bestTo : partner( best, copyMap, false );
@@ -9403,13 +9482,14 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
     // the trial's own limit of 300 iterations, within an enclosing budget if one is set; its work is taken from that budget
     // the repair allowance is not for an optional trial; the finish polish inside it stays within the trial's limit
     struct Budget {
-        long int outer, allowance; bool trialWas;
-        explicit Budget( long int n ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ), trialWas( g_optimaInTrial )
-        { g_optimaIterBudget = outer >= 0 ? std::min( n, outer ) : n; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
-        ~Budget() { const long int used = std::max( 0L, ( outer >= 0 ? std::min( 300L, outer ) : 300L ) - g_optimaIterBudget );
-                    g_optimaIterBudget = outer >= 0 ? std::max( 0L, outer - used ) : -1;
+        long int outer, allowance, granted, dropped0; bool trialWas;
+        // spare: the quick first try of a cold call leaves only a few iterations, but the call itself can have more
+        Budget( long int n, long int spare ) : outer( g_optimaIterBudget ), allowance( g_optimaCapAllowance ),
+            granted( outer >= 0 ? std::min( n, outer + spare ) : n ), dropped0( g_optimaQuickDropped ), trialWas( g_optimaInTrial )
+        { g_optimaIterBudget = granted; g_optimaCapAllowance = 0; g_optimaInTrial = true; }
+        ~Budget() { endTrialBudget( outer, granted, dropped0 );
                     g_optimaCapAllowance = allowance; g_optimaInTrial = trialWas; }
-    } budget( 300 );
+    } budget( 300, fluid ? g_optimaQuickSpare : 0 );
     auto restore = [&]()
     {
         for( long int j = 0; j < pm.L; j++ )
@@ -9468,7 +9548,8 @@ double TMultiBase::OptimaTpdReseed( long int& NumIterFIA, long int& NumIterIPM, 
                          bestTo >= 0 ? char_array_to_string( pm.SF[bestTo] + MAXSYMB, MAXPHNAME ).c_str() : "-", bestTpd, amt, (long)attempts, accept ? 1 : 0,
                          accept ? "-" : why.c_str(), Gans, Gnew, (long)fia, (long)ipm );
     if( accept )
-        ipm_logger->debug( "Optima: a solid solution moved to another composition and lowered G by {:.3g} RT", Gans - Gnew );
+        ipm_logger->debug( "Optima: {} was put in at another composition and lowered G by {:.3g} RT",
+                           trace_safe_name( char_array_to_string( pm.SF[best] + MAXSYMB, MAXPHNAME ) ), Gans - Gnew );
     NumIterFIA += fia; NumIterIPM += ipm;
     return dt;
 }

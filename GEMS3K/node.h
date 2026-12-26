@@ -875,9 +875,12 @@ public:
     void unpackDataBr( bool uPrimalSol ); ///<  unpacks work DATABR content into GEMIPM data structure
 
     // Access to interpolated thermodynamic data from DCH structure
+    /// Checks if the thermodynamic data can be calculated at temperature T (K) and pressure P (Pa): always true if the
+    /// system has ThermoFun data (outside the exported table an info message is written once), otherwise check_TP_table().
+    bool  check_TP( double T, double P ) const;
     /// Checks if given temperature T (K) and pressure P (Pa) fit within the interpolation
     /// intervals of the DATACH lookup arrays (returns true) or not (returns false)
-    bool  check_TP( double T, double P ) const;
+    bool  check_TP_table( double T, double P ) const;
 
     /// Tests TK as a grid point for the interpolation of thermodynamic data.
     /// \return index in the lookup grid array or -1  if it is not a grid point
@@ -945,6 +948,7 @@ public:
     /// \param P pressure, Pa
     /// \param TK temperature, Kelvin
     /// \param norm defines in wnich units the value is returned: false - in J/mol; true (default) - in mol/mol
+    /// With ThermoFun data, this and the other standard properties come from ThermoFun, at each T and P (not from the table).
     /// \return G0(P,TK) or 7777777., if TK or P  go beyond the valid lookup array intervals or tolerances.
     double DC_G0(const long int xCH, const double P, const double TK,  bool norm=true) const;
 
@@ -1281,7 +1285,10 @@ public:
     /// These methods can only be used for the current work node (direct access to GEM IPM data)
     /// \param xPMC is the index of the interaction parameter
     inline void Set_PMc( const double PMc_val, const long int xPMc)
-    { pmm->PMc[xPMc] = PMc_val; load_thermodynamic_data = false; }
+    {
+        if( pmm->PMc[xPMc] != PMc_val ) multi_ptr()->MarkModelParamsChanged();
+        pmm->PMc[xPMc] = PMc_val; load_thermodynamic_data = false;
+    }
 
     /// Gets the value of the interaction parameter.
     inline void Get_PMc( double &PMc_val, const long int xPMc)
@@ -1295,7 +1302,10 @@ public:
     /// These methods can only be used for the current work node (direct access to GEM IPM data)
     /// \param xDMC is the index of the interaction parameter
     inline void Set_DMc( const double DMc_val, const long int xDMc)
-    { pmm->DMc[xDMc] = DMc_val; load_thermodynamic_data = false; }
+    {
+        if( pmm->DMc[xDMc] != DMc_val ) multi_ptr()->MarkModelParamsChanged();
+        pmm->DMc[xDMc] = DMc_val; load_thermodynamic_data = false;
+    }
 
     /// Gets the value of the interaction parameter.
     inline void Get_DMc( double &DMc_val, const long int xDMc)
@@ -1438,6 +1448,12 @@ public:
     /// Elements of the last GEM_run() call with less material than the Optima floor amount allows, as one sentence with
     /// the advice. Empty if there were none, or if no Optima call ran.
     const std::string& subFloorNote() const;
+    /// Text of the phase-split warning, if the last GEM_run() call has shown it (once per process); otherwise empty.
+    const std::string& phaseSplitNote() const {
+        return phaseSplitNote_;
+    }
+    /// The next system with an unstable phase shows the phase-split warning again.
+    static void showPhaseSplitWarningAgain();
     /// Text to show to the user for the last call: the report (one line for a BAD result without "report-bad")
     /// while the report limit is not reached, one notice
     /// when it is reached, and empty after that or after a good call.
@@ -1486,12 +1502,38 @@ protected:
     void WarnIfSystemTooLarge();
     /// Message that names each element with an amount below pa_DB (zero or negative included), or empty.
     std::string BulkAmountError() const;
+    /// pa_FixedAmountCheck: why the Eh target cannot be reached together with the pH target, or an empty text: the target
+    /// would need more H2 or O2 pressure than the total pressure, so water would be used up. The text gives the Eh range.
+    std::string EhTargetError() const;
+    /// pa_FixedAmountCheck: finds the surface phases without a species of the solid that carries the surface. Gives their
+    /// species in `off`, to be left out of this call, and an error text if an element then has no other species.
+    std::string SurfacePhaseError( std::vector<long int>& off ) const;
+    /// pa_FixedAmountCheck: names each element whose species are all switched off or missing, or gives an empty text.
+    std::string NoSpeciesError() const;
+    /// pa_FixedAmountCheck, after a failed attempt: why no mix of the species can hold the element amounts, or an empty text.
+    std::string ImpossibleInputError() const;
+    /// G0/RT of a species at the T and P of the node, from ThermoFun or the DATACH table; NaN if there is none.
+    double InputG0RT( long int xCH ) const;
+    /// The pressure for ThermoFun, Pa. P = 0 stands for the saturation pressure of water at TK (if the system has water).
+    double ThermoFunPressure( double P, double TK ) const;
+    /// Standard properties of a species, in the units of DC_G0(), DC_V0(), DC_H0(), DC_S0(), DC_Cp0(), DC_A0(), DC_U0().
+    struct StandardProps { double G0 = 0., V0 = 0., H0 = 0., S0 = 0., Cp0 = 0., A0 = 0., U0 = 0.; };
+    /// Calculates them with ThermoFun, the same data as the solver uses; false if there are no ThermoFun data for the species.
+    bool StandardPropsFromThermoFun( long int xCH, double P, double TK, StandardProps& sp ) const;
     std::string FixedAmountError() const;
     /// Build the failure report of a call, log it within the report limit, and write a dump within the dump limit.
     void ReportFailure( long int requested, long int st );
     /// Write the inputs of the failed call and its report into the dump directory; returns the file list path.
     std::string WriteFailureDump( long int requested, long int st, const std::string& report, long int number );
+    /// Show the phase-split warning for phase k (once per process); drive is its stability test value.
+    void WarnPhaseSplit( long int k, double drive );
+    /// AIA and SIA: test the first OK answer of a loaded system for a phase that should split into two.
+    void CheckPhaseSplitOnce( long int requested );
+    /// Warn once per process if the answer does not keep the entered limits of a solution phase (amru, amrl as they were before the call).
+    void CheckPhaseLimits( const std::vector<double>& upper, const std::vector<double>& lower );
+    bool phaseSplitChecked_ = false;   ///< CheckPhaseSplitOnce() has run for the loaded system
     std::string lastFailureReport_, failureMessage_;
+    std::string phaseSplitNote_;       ///< the phase-split warning of the last call
     long int GEM_run_rescue( bool uPrimalSol );     // pa_FailRescue
     long int GEM_run_capped( bool uPrimalSol );     // pa_OptimaCallCap
     long int GEM_run_dry_redo( bool uPrimalSol );   // pa_OptimaDryRetry

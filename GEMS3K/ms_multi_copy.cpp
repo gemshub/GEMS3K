@@ -79,6 +79,8 @@ void TMultiBase::copyCallHistory( const TMultiBase& o )
     activity_mismatch = o.activity_mismatch;
     phase_floor_parked = o.phase_floor_parked;
     zeroed_floor_amount = o.zeroed_floor_amount;
+    coldAbsentIndex_ = o.coldAbsentIndex_;
+    coldAbsentB_ = o.coldAbsentB_;
     warm_floor_seed = o.warm_floor_seed;
     warm_pin_ratio = o.warm_pin_ratio;
 }

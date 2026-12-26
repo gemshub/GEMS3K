@@ -303,6 +303,9 @@ long GemsSettings::failure_report_max = 10;
 long GemsSettings::failure_dump_max = 1;
 std::string GemsSettings::failure_dump_directory = "";
 bool GemsSettings::failure_report_bad = false;
+bool GemsSettings::phase_split_warning = true;
+bool GemsSettings::phase_limit_warning = true;
+bool GemsSettings::surface_phase_warning = true;
 
 void GemsSettings::set_failure_report( bool on, long report_max, long dump_max, int report_bad )
 {
@@ -336,6 +339,12 @@ GemsSettings::GemsSettings(const std::string &config_file_path):
         failure_dump_max = fail->value_or_default("dump-max", failure_dump_max);
         failure_dump_directory = fail->value_or_default<std::string>("dump-directory", failure_dump_directory);
         failure_report_bad = fail->value_or_default("report-bad", failure_report_bad);
+    }
+    if( auto warnings = section("warnings") )
+    {
+        phase_split_warning = warnings->value_or_default("phase-split", phase_split_warning);
+        phase_limit_warning = warnings->value_or_default("phase-limits", phase_limit_warning);
+        surface_phase_warning = warnings->value_or_default("surface-phases", surface_phase_warning);
     }
     //std::fstream f_out( settings_file_name, std::ios::out );
     //f_out << dump();

@@ -46,7 +46,7 @@ Optima solves its Newton step with a low-rank method (`pa_OptimaLowRankSolve`). 
 In the Optima modes, the default tolerance is now 1e-6 (`pa_OptimaTol`).
 
 **Aqueous models.** The SIT model calculates the activity of water from its osmotic coefficient, as in the NEA TDB guidelines.
-The Davies model uses a water term that agrees with its activity coefficients. The aqueous models use the molar mass of water
+The Davies model uses a water term that agrees with its activity coefficients, and activities on the molality scale. The aqueous models use the molar mass of water
 from the system data, as the molalities do. Results of SIT and Davies projects can change a little.
 The settings in [Advanced settings](SOLVER-ADVANCED-SETTINGS.md) give the earlier behaviour.
 
@@ -66,7 +66,7 @@ If it stops, does not finish, or ends at a higher G, HOP keeps the result of the
 - A solution phase whose end-member make-up the energy does not fix gets a warning (`pa_DeterminacyWarn`). This occurs in multi-site models.
 - A result with an aqueous ionic strength above 100 mol/kg is BAD. The activity model is then far outside its range.
 
-**Build.** GEMS3K with Optima needs the Optima of gemshub, branch `optima_develop`, commit e41cab6 or later, and Eigen 3.4 or later.
+**Build.** GEMS3K with Optima needs the Optima of gemshub, branch `optima_develop`, commit e41cab6 or later, and Eigen 5 or later. Build Optima with the same Eigen version.
 
 ### In version 5.3
 
@@ -266,6 +266,12 @@ if (status == OK_GEM_AOP)
   includes it. To start the next point from the original composition, first write the original bulk
   composition back.
 - A target stays active for each later call until you use `Clear_ControlConditions()`.
+- With a pH target and an Eh target, GEMS3K first checks that water is stable at this pH, Eh, temperature and
+  pressure. If it is not, the call stops at once with the error E21IPM. The message gives the possible Eh range.
+  The check needs H2 or O2 gas without an upper limit, in an ideal gas phase or at up to 10 bar. It is not possible
+  for an Eh target alone. It does not run with a kinetic time step or with `pa_FixedAmountCheck` = 0.
+  It does not use a gas phase to which the project adds an energy, and does not run if the aqueous phase has one.
+  Eh values up to about 0.09 V (at 25 C) above the upper limit are not refused, because a brine can reach them.
 - A target can be impossible to reach. An example is an Eh in a system with no redox couple. Check the
   status. Do not trust the Eh in such a system.
 - A target can use all the water (for example, an extreme pH). GEMS3K then reports the result as not fully
@@ -349,6 +355,7 @@ These are the Optima settings that a user can change. Advanced settings has all 
 | `pa_OptimaZeroAbsent` | 3 | Sets how absent phases are shown. With 3, Optima uses the same rule as the GEMS3K IPM solver and shows an absent phase as 0. If 0 would break the balance of an element, the phase keeps a very small amount. A trace species of a present phase gets its real amount. | Keep the default. | 0 = very small amounts without a change. 1 = absent phases set to 0 by an older rule. 2 = very small amounts, element totals corrected. |
 | `pa_OptimaRedoxFree` | 1 (write to the log) | Checks before the calculation if the bulk fixes the redox level. This is the case if each element has one oxidation state and no spare oxidant or reductant exists. If the bulk does not fix the level, the solver writes this in the log. | Systems with no redox buffer. In these systems, the input does not fix Eh and the species that depend on it. | 0 = off. 2 = also aim the calculation at pe 4 when you give no pH target or Eh target. An Optima finish after a GEMS3K IPM calculation does not use pe 4. |
 | `pa_OptimaCallCap` | 0 (no cap) | Sets the largest number of iterations for one calculation (AOP, SOP). After that number, the solver repeats the calculation with amounts that are changed by a very small amount. | Batch runs where a calculation sometimes runs for a very long time. | -1 = chosen from the size of the system. A positive number = that number of iterations. |
+| `pa_OptimaSurfaceCap` | 500 | AOP and SOP, systems with a surface phase (class `x`). Optima gets this number of iterations. Then the GEMS3K IPM solver calculates the system. If it fails too, Optima runs without the limit. | Systems with a very small amount of surface sites, or with several models of one surface. | 0 = off. The limit is not used with `pa_OptimaCallCap`, with a pH or Eh target, or with a kinetic time step. |
 | `pa_OptimaDryOut` | 0 (off) | The water can run out during a calculation. Then the solver takes the water phase out and solves the solids alone. It compares this result with a solve that keeps the water. It keeps the result with the lower energy. If the dry solve fails, the calculation continues with the water back. The solver does not use this if an element can only be in the water. It needs `pa_OptimaStallWindow` to be on. | Use 1 for systems where the water is used up by design, for example cement hydration with little water. It is off by default. If the water only becomes low during a calculation, the dry result can be wrong. | 0 = off. 1 = on. |
 
 ### GEMS3K IPM solver — long-standing settings
@@ -365,7 +372,7 @@ These settings were in earlier versions. They have the same meaning. Most projec
 | `pa_DW` | 1 (on) | Treats the use of all the iterations above as an error. | Switch it off only to look at a result that GEMS3K would reject. | 0 = not an error. |
 | `pa_PE` | 1 (on) | Requires that the result has no electric charge. | Keep it on for each system with ions. Switch it off only for systems with no charged species. | 0 = off. |
 | `pa_PC` | 2 | Sets how the solver decides which phases are present. The value 2 is the current method. It also adds phases that the solver wrongly left out. | Keep the value 2. The old method is only for the comparison with old results. | 1 = the old method. |
-| `pa_DF` | 0.01 | Sets how clearly stable a missing phase must be before the solver adds it. | Make it smaller if phases that must appear are missing. Make it larger if phases go in and out along a sweep. | Tested from 1e-3 to 0.1. A smaller number adds phases more easily. |
+| `pa_DF` | 0.01 | Sets how clearly stable a missing phase must be before the solver adds it. The check for absent solution phases after an SIA calculation uses 0.0001 if this number is larger. Optima does the same for a non-ideal gas or fluid. | Make it smaller if phases that must appear are missing. Make it larger if phases go in and out along a sweep. | Tested from 1e-3 to 0.1. A smaller number adds phases more easily. |
 | `pa_DFM` | 0.01 | Sets how clearly unstable a present phase must be before the solver removes it. | Change it together with `pa_DF` if phases go in and out along a sweep. | Tested from 1e-3 to 0.1. Change it together with `pa_DF`. |
 | `pa_PD` | 2 | Sets how often the solver calculates the activity coefficients again. These coefficients correct for non-ideal behaviour. The value 2 means at each iteration. | Keep the value 2. Lower values can save time on systems that are almost ideal. | 0 = one time at the start. 1 = only when it fixes the element totals. 3 = only in the main calculation. |
 | `pa_AG` | 1 | Sets the damping of the non-ideal corrections between iterations. The aqueous, sorption and polyelectrolyte phases always use it. Other phases use it only when `pa_PhaseSmoothing` is 0 (see [Advanced settings](SOLVER-ADVANCED-SETTINGS.md)). | Make it smaller if a strongly non-ideal system oscillates and does not converge. | From −1 to 1. |
@@ -383,7 +390,7 @@ These settings were in earlier versions. They have the same meaning. Most projec
 | `pa_EPS` | 1e-10 | Sets how precisely the solver calculates the automatic start (used by AIA). | Make it looser if the solver cannot find the start. Make it stricter for systems with trace elements. | Tested from 1e-14 to 1e-6. |
 | `pa_DFYw`, `pa_DFYaq`, `pa_DFYid`, `pa_DFYr`, `pa_DFYh`, `pa_DFYc` | 1e-5 | Small amounts (moles). The solver gives them to water, to aqueous species, to species of ideal and non-ideal mixed phases, and to pure phases that are zero in the automatic start. The main calculation can then use them. | Make them smaller for systems with elements in traces. The start then does not disturb the element totals. | Any small positive amount. |
 | `pa_DFYs` | 1e-6 | Sets the amount (moles) at which the solver adds a pure phase again when it decides that the phase was wrongly left out. The amount is never more than the bulk composition can supply. | You almost never need to change it. | Any small positive amount. |
-| `pa_PLLG` | 30000 | The solver checks if the calculation goes in the wrong direction. It stops the calculation if it does. The useful range for this check is 1 to 1000. | Make it smaller to find failing calculations sooner. Use 0 if the check stops calculations that would succeed. | 0 = no check. 30000 or more also allows full diagnostic tracing. |
+| `pa_PLLG` | 30000 | The solver checks if the calculation goes in the wrong direction. It stops the calculation if it does. The useful range for this check is 1 to 1000. | Make it smaller to find failing calculations sooner. Use 0 if the check stops calculations that would succeed. A value below 30000 can cause unnecessary restarts, for example if nothing in the recipe fixes the redox level. | 0 = no check. 30000 or more also allows full diagnostic tracing. |
 | `pa_PSM` | 1 | Sets how many diagnostic messages the solver writes. | Use 2 or 3 to find the cause of a failed calculation. Use 0 for large batch runs. | 0 = none (no log file). 2 = also warnings. 3 = detailed trace. |
 | `pa_DNS` | 12.05 | Sets the standard density of surface sites (per nm²). The sorption models use it for the activity of surface species. | Sorption models that use a different standard site density. | Any positive number. |
 | `pa_IEPS` | 0.001 | Sets how precisely the solver calculates the surface terms of sorption models. | Make it stricter for sorption systems that converge badly. | From 0.01 to 1e-6. |
@@ -428,6 +435,9 @@ hand, the project is not correct. To change them, export the project again from 
   result. Do not use it by default.
 - **Some strongly non-ideal systems** can be difficult to solve, also with Optima.
 - **SIA in a series** can keep phases that are not stable when the series crosses a phase boundary.
+- **The first AIA or SIA calculation after a system is loaded can take longer.** GEMS3K then tests one time if a solution
+  phase should split into two. The test can take 0.05 s for a C-S-H model with many end members. To switch it off, set
+  `"phase-split": false` in the section `"warnings"` of `gems3k-config.json`. See `Docs/spdlog-doc.md`.
 - **Systems with very little water.** Near the point where the water runs out, the modes can give different
   trace phases. Optima can need many more iterations.
   - For systems where the design uses up the water, set `pa_OptimaDryOut = 1`.
