@@ -2214,7 +2214,7 @@ void gems3k_clear_tpd_memo_outside_gem_run()
     if( g_gemRunDepth == 0 ) tpdMemo.clear();
 }
 
-double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest, double* tpdOwn )
+double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>& ybest, double* tpdOwn, bool quick )
 {
     gems3k_timing::Scope timing( gems3k_timing::Tpd );
     g_tpdTrialThrew = false;
@@ -2407,8 +2407,12 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
                 for( size_t q : chosen ) follow( starts[q], 1e-8, 60 );
         }
         else
+        {
+            // The quick search stops earlier on each start. A phase with two members keeps the full search: it is cheap.
+            const bool early = quick && n > 2;
             for( const auto& y : starts )
-                follow( y, 1e-11, 300 );
+                follow( y, early ? 1e-7 : 1e-11, early ? 60 : 300 );
+        }
         if( n == 2 )
         {
             // A strongly non-ideal phase can have a narrow dip that lies between the starts and that the
@@ -2441,7 +2445,7 @@ double TMultiBase::NativeTpdPhase( long int k, long int p0, std::vector<double>&
     }
     catch( ... ) {}
     restoreBase();
-    if( memoOk )
+    if( memoOk && !quick )   // a quick result does not replace a full one
     {
         if( tpdMemo.size() >= 512 ) tpdMemo.clear();
         tpdMemo.push_back( { modelId, k, n, pm.Tc, pm.Pc, g_tpdStrongSearch, basinsNow, c0, tpdMin, ybest, g_tpdTrialThrew } );
@@ -2466,7 +2470,8 @@ bool TMultiBase::PresentPhaseUnstable( long int& k, double& drive )
             continue;
         std::vector<double> yb;
         double tpd = 0.;
-        try { tpd = NativeTpdPhase( q, jb, yb ); } catch( ... ) { continue; }
+        // for a warning only, so the quick search is enough
+        try { tpd = NativeTpdPhase( q, jb, yb, nullptr, true ); } catch( ... ) { continue; }
         if( tpd < tpdMin ) { tpdMin = tpd; k = q; }
     }
     if( k < 0 ) return false;
