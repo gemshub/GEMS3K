@@ -297,7 +297,7 @@ In source code: `GemsSettings::phase_split_warning = false`. `TNode::phaseSplitN
 the warning. `TNode::showPhaseSplitWarningAgain()` lets the next system show it again.
 
 In AIA and SIA, this also switches off the test. The test takes time once for each loaded system. For most systems this
-time is short. For a phase with many end members on several sites, for example the C-S-H model CASH+, it can be 0.1 s,
+time is short. For a phase with many end members on several sites, for example the C-S-H model CASH+, it can be 0.05 s,
 which is longer than the calculation. Switch the test off if a program loads such a system many times. The results do
 not change.
 
