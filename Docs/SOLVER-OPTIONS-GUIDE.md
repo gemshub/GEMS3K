@@ -474,6 +474,9 @@ hand, the project is not correct. To change them, export the project again from 
 - **Rescued calls cost more.** A call that the rescue saves (`pa_FailRescue`) can use several times the
   iterations of a normal call. A call that no step can save uses the most iterations. `pa_RescueBudget` limits
   this number. `pa_OptimaMaxSeconds` does not limit it, because the time limit starts again for each try.
+- **A recipe of pure phases must fit.** In a system without solutions and gases, the amount of one element can depend on
+  the others, for example oxygen in oxides. If the recipe does not fit by more than 1e-6 of this element, the call does
+  not end with an OK status. AIA and SIA stop with the error E24IPM.
 
 ## Compatibility
 
