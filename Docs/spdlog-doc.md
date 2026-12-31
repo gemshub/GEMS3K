@@ -268,3 +268,70 @@ Settings, in the section "failure" of *gems3k-config.json*:
 In source code: `GemsSettings::set_failure_report( on, report_max, dump_max, report_bad )`.
 In xGEMS: `xgems.set_failure_report(on, report_max, dump_max, report_bad)`.
 A negative value keeps the current value.
+
+### Warning about an unstable solution phase
+
+GEMS3K can find that a solution phase is not stable at its composition. Then a part of the
+phase with another composition lowers the energy, and the result may not be the true equilibrium. Usually the phase
+splits into two phases, but the project contains only one. Add a second copy of the phase to the project, or check its
+interaction parameters. GEMS3K shows this warning once per process.
+
+In AIA and SIA, GEMS3K tests only the first good answer after a system is loaded, because the test can cost more than a
+warm calculation. If a phase becomes unstable later, for example in a temperature series, there is no warning. There is
+no test with a kinetic time step.
+
+In AOP, SOP, HOP and SHP, the warning uses the stability test of `pa_OptimaDenseRetry`. There is no warning if this test
+does not run: if `pa_OptimaDenseRetry` or `pa_OptimaLowRankSolve` is 0, with a pH or Eh target, or with a kinetic time step.
+
+To switch it off, use the section "warnings" of *gems3k-config.json*:
+
+```json
+{
+    "warnings": {
+        "phase-split": false
+    }
+}
+```
+
+In source code: `GemsSettings::phase_split_warning = false`. `TNode::phaseSplitNote()` gives the text if the last call has shown
+the warning. `TNode::showPhaseSplitWarningAgain()` lets the next system show it again.
+
+In AIA and SIA, this also switches off the test. The test takes time once for each loaded system. For most systems this
+time is short. For a phase with many end members on several sites, for example the C-S-H model CASH+, it can be 0.05 s,
+which is longer than the calculation. Switch the test off if a program loads such a system many times. The results do
+not change.
+
+### Warning about the limit of a solution phase
+
+GEMS3K does not limit the total amount of a solution phase. The values `amru` and `amrl` in the DBR file have no effect on
+the result, in all modes. If the result does not keep such a limit, GEMS3K shows a warning. Set limits for the species of the
+phase (`dul`, `dll`). Limits of pure phases work, because they are species limits.
+
+GEMS3K shows this warning once per process. There is no warning for a phase with kinetics. To switch it off, set
+`"phase-limits": false` in the section "warnings" of *gems3k-config.json*, or `GemsSettings::phase_limit_warning = false` in
+source code.
+
+### Warnings about surface phases
+
+A surface phase (class `x`) needs a species of the solid that carries the surface. This species gives the mass and the
+area of the surface. GEMS3K checks the surface phases at the start of each call, in all modes:
+
+- **A surface phase has no such species.** An example is an element of the solid that is not in the system. GEMS3K leaves
+  the phase out of the calculation and shows a warning. If an element of the phase has no other species, the call stops
+  with the error E22IPM. Add the solid to the system, or remove the elements.
+- **Two surface phases share an element that no other phase has.** Usually they are two models of one surface. The solver
+  then takes the model with the lower energy, can be slow or can fail. GEMS3K shows a warning and does not change the
+  calculation. Switch off all but one of the models.
+
+GEMS3K shows each warning once per process. To switch off both warnings, use the section "warnings" of *gems3k-config.json*:
+
+```json
+{
+    "warnings": {
+        "surface-phases": false
+    }
+}
+```
+
+In source code: `GemsSettings::surface_phase_warning = false`. This does not switch off the check. To switch off the
+check, set `pa_FixedAmountCheck` to 0.

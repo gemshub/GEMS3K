@@ -697,14 +697,14 @@ void SolModEngine::SolMod_create(SolutionData& sd, const AddSolutionData& addsd)
     case SM_CEF:  // Non-ideal (multi-site) model (CALPHAD)
     {
         model_name = "TCEFmod";
-        TCEFmod* myPT = new TCEFmod(&sd, addsd.arG0);
+        TCEFmod* myPT = new TCEFmod(&sd, addsd.arG0, addsd.arS0, addsd.arCp0);
         mySM = myPT;
         break;
     }
     case SM_MBW:
     {
         model_name = "TMBWmod";
-        TMBWmod* myPT = new TMBWmod(&sd, addsd.arG0);
+        TMBWmod* myPT = new TMBWmod(&sd, addsd.arG0, addsd.arS0, addsd.arCp0);
         mySM = myPT;
         break;
     }

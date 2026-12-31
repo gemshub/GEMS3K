@@ -45,14 +45,16 @@ const BASE_PARAM* TActivity::activitySettings() const
     return cno ? cno->solverSettings() : &defaults;
 }
 
-/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, and SIT with pa_SitMolalScale,
-/// use the molal convention (no non-log term). The solver uses the same rule (TMultiBase::AqNonLogTerm).
+/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, SIT with pa_SitMolalScale
+/// and Davies with pa_DaviesMolalScale use the molal convention (no non-log term). The Helgeson model with pa_HelgesonPublished
+/// keeps its own scale term, ln x(H2O), and has no non-log term either. The solver uses the same rule (TMultiBase::AqNonLogTerm).
 bool TActivity::AqNonLogTerm( long int k ) const
 {
     if( k >= act.FIs )
         return true;
     const char m = act.sMod[k][SPHAS_TYP];
-    return m != SM_AQPITZ && !( m == SM_AQSIT && activitySettings()->SitMolalScale > 0 );
+    return m != SM_AQPITZ && !( m == SM_AQSIT && activitySettings()->SitMolalScale > 0 )
+        && !( m == SM_AQDAV && activitySettings()->DaviesMolalScale > 0 ) && !( m == SM_AQDHH && activitySettings()->HelgesonPublished > 0 );
 }
 
 double
@@ -529,7 +531,10 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
                     sit->setNeutralSelf( bp->SitNeutralSelf );
                 }
                 if( auto* dav = dynamic_cast<TDavies*>( phSolMod[k] ) )
+                {
                     dav->setWaterActivity( bp->DaviesWaterActivity );
+                    dav->setMolalScale( bp->DaviesMolalScale );
+                }
                 return; // using old allocation and setup of the solution model
     	}
 
@@ -706,6 +711,7 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
         {
                 TDavies* myPT = new TDavies( &sd, aM, aZ, act.denW, act.epsW );
                 myPT->setWaterActivity( bp->DaviesWaterActivity );   // pa_DaviesWaterActivity
+                myPT->setMolalScale( bp->DaviesMolalScale );   // pa_DaviesMolalScale
                 mySM = (TSolMod*)myPT;
         	break;
         }
@@ -760,7 +766,7 @@ void TActivity::SolModCreate( long int jb, long int jmb, long int jsb, long int 
         }
         case SM_CEF:  // Non-ideal (multi-site) model (CALPHAD)
         {
-                TCEFmod* myPT = new TCEFmod( &sd, act.G0+jb );
+                TCEFmod* myPT = new TCEFmod( &sd, act.G0+jb, act.S0 ? act.S0+jb : nullptr, act.Cp0 ? act.Cp0+jb : nullptr );
                 mySM = (TSolMod*)myPT;
                 break;
         }

@@ -411,6 +411,14 @@ double TSolMod::ideal_conf_entropy()
         }
         sic += mns[s] * sis;
     }
+    // An end member with several moieties on one site has activity 1 when it is pure (IdealMixing()). So its own mixing term is
+    // not part of the mixing entropy. CEF and MBW have their own IdealMixing() without this term.
+    if( ModCode != SM_CEF && ModCode != SM_MBW )
+        for( j=0; j<NComp; j++ )
+            for( s=0; s<NSub; s++ )
+                for( m=0; m<NMoi; m++ )
+                    if( noZero( mn[j][s][m] ) )
+                        sic -= x[j] * mn[j][s][m] * log( mn[j][s][m]/mns[s] );
     Sicnf = (-1.)*R_CONST*sic;
     return Sicnf;
 }

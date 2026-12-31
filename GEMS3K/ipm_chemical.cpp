@@ -28,6 +28,7 @@
 //
 
 
+#include <cstring>
 #include "ms_multi.h"
 #include "v_detail.h"
 #include "v_service.h"
@@ -791,6 +792,7 @@ double TMultiBase::DC_GibbsEnergyContribution(
 static thread_local bool s_molalOn = false;
 static thread_local bool s_molalLast = false;   // the scale of the last GX() step
 static thread_local double s_molalW = 0.;
+static thread_local bool s_moleScale = false;   // the model is on the mole fraction scale (pa_HelgesonPublished): s_molalW is ln x(H2O) at the start
 
 double TMultiBase::GX( double LM  )
 {
@@ -798,34 +800,55 @@ double TMultiBase::GX( double LM  )
     long int i;
     // pa_IpmMolalEnergy: on the molality scale, the slope of the energy along the step must equal the chemical potentials
     // that give the step. The solute terms use ln(n/n_w) - 1; the water term is linear, from the start point of the step.
+    // On the mole fraction scale, all terms use ln x; the ln x(H2O) in the activity coefficients is that of the start point.
     s_molalOn = false;
-    if( MolalEnergyOn() )
-    {
-        double yw = 0., ya = 0.;
-        for( i = 0; i < pm.L1[0]; i++ )
-        {   ya += pm.Y[i];
-            if( pm.DCCW[i] == DC_ASYM_CARRIER ) yw += pm.Y[i]; }
-        if( yw >= pm.XwMinM && ya > yw )
-        {   s_molalOn = true;
-            s_molalW = log( yw / ya ) + ( ya - yw ) / yw; }
-    }
-//    double const1= pm.lowPosNum*10.,
-//           const2 = pm.lowPosNum*1000.;
+    const bool molal = MolalEnergyOn();
+    const long int nAq = molal ? pm.L1[0] : 0;   // the aqueous phase is phase 0
+    double ya = 0.;                              // its total amount at the start point, summed in the loops below
 
     if( LM < pm.lowPosNum )     // copy vector Y into X
-        for(i=0;i<pm.L;i++)
+    {
+        for( i=0; i<nAq; i++ )
+        {
+            ya += pm.Y[i];
+            pm.X[i] = pm.Y[i];
+        }
+        for( ; i<pm.L; i++ )
             pm.X[i]=pm.Y[i];
+    }
     else  // calculate new values of X
-        for(i=0;i<pm.L;i++ )
-        {  // gradient vector pm.MU - the direction of descent!
-            pm.X[i]=pm.Y[i]+LM*pm.MU[i];
-//            if( pm.X[i] <  pm.lowPosNum )   // this is the Ls set cutoff !!!!!!!!!!
-            // This truncation to exact zero is where native's exact zeros come from (most of
-            // them appear before PSSC runs). An interior-point method on a box with a positive
-            // lower bound cannot do this; it can only approach the bound.
+    {
+        // gradient vector pm.MU - the direction of descent!
+        // This truncation to exact zero is where native's exact zeros come from (most of
+        // them appear before PSSC runs). An interior-point method on a box with a positive
+        // lower bound cannot do this; it can only approach the bound.
+        for( i=0; i<nAq; i++ )
+        {
+            const double y = pm.Y[i];
+            ya += y;
+            pm.X[i] = y+LM*pm.MU[i];
             if( pm.X[i] <  pm.DcMinM )
                 pm.X[i]=0.;
         }
+        for( ; i<pm.L; i++ )
+        {
+            pm.X[i]=pm.Y[i]+LM*pm.MU[i];
+            if( pm.X[i] <  pm.DcMinM )
+                pm.X[i]=0.;
+        }
+    }
+    if( molal )
+    {
+        // the few water species are found by their type code
+        double yw = 0.;
+        const char* const type = pm.DCCW;
+        for( const char* c = type; ( c = static_cast<const char*>( std::memchr( c, DC_ASYM_CARRIER, size_t( type + nAq - c ) ) ) ) != nullptr; c++ )
+            yw += pm.Y[c - type];
+        if( yw >= pm.XwMinM && ya > yw )
+        {   s_molalOn = true;
+            s_moleScale = pm.sMod[0][SPHAS_TYP] == SM_AQDHH;
+            s_molalW = log( yw / ya ) + ( s_moleScale ? 0. : ( ya - yw ) / yw ); }
+    }
     // calculate new total quantities of phases
     TotalPhasesAmounts( pm.X, pm.XF, pm.XFA );
     const double FX = GXofX();
@@ -845,17 +868,23 @@ double TMultiBase::GXofXLastScale()
 
 /// G(X) of the amounts pm.X with the phase totals pm.XF and pm.XFA, using the solver's rules for which phases and species
 /// count. Trial = true: the trial energies pm.G[], and pm.logXw / pm.logYFk are set as the solver expects. Trial = false: the
-/// converged energies G0 + fDQF + F0 (the same on every solver path), and no member is written.
+/// converged energies G0 + fDQF + activity term (the same on every solver path), and no member is written.
 template<bool Trial>
 double TMultiBase::GibbsSumOfX()
 {
     long int i, j, k;
-    double x, XF, XFw, FX, Gi, Gj, logXw, logYFk;
+    double x, XF, XFw, FX, Gi, Gj, logXw, logYFk, molalW;
+    bool molal, moleScale;
 
     FX = 0.;
     j = 0;
     for( k=0; k<pm.FI; k++ )
     { // loop for phases
+        // F0 is damped by the smoothing and can lag behind: the energy of the answer takes the activity coefficients themselves.
+        // For sorption phases F0 also holds the surface terms.
+        const char ph = pm.PHC[k];
+        const bool fromGamma = !Trial && k < pm.FIs && ( ph == PH_AQUEL || ph == PH_GASMIX || ph == PH_FLUID || ph == PH_PLASMA
+                               || ph == PH_LIQUID || ph == PH_SIMELT || ph == PH_HCARBL || ph == PH_SINCOND || ph == PH_SINDIS );
         i = j + pm.L1[k];
         logXw = -101.;
         XFw = 0.0;  // mole amount of the solvent/sorbent
@@ -881,23 +910,27 @@ double TMultiBase::GibbsSumOfX()
         if( Trial )
             pm.logYFk = logYFk;
 
+        // the same for all species of the phase, so they are read once
+        molal = Trial && k == 0 && s_molalOn;
+        moleScale = molal && s_moleScale;
+        molalW = molal ? s_molalW : 0.;
         for( ; j<i; j++ )
         { // DCs (species)
             x = pm.X[j];
             if( x < pm.DcMinM )
                 continue;
-            Gj = Trial ? pm.G[j] : pm.G0[j] + pm.fDQF[j] + pm.F0[j];
+            Gj = Trial ? pm.G[j] : pm.G0[j] + pm.fDQF[j] + ( fromGamma ? pm.lnGmM[j] + pm.lnGam[j] : pm.F0[j] );
             switch( pm.DCCW[j] )
             {
             case DC_ASYM_SPECIES:
                 Gi = x * ( Gj + log(x) - logXw );
-                if( Trial && s_molalOn && k == 0 )
-                    Gi -= x;   // pa_IpmMolalEnergy
+                if( molal )
+                    Gi += moleScale ? x * ( logXw - logYFk - molalW ) : -x;   // pa_IpmMolalEnergy
                 break;
             case DC_ASYM_CARRIER:
             case DC_SYMMETRIC:
-                if( Trial && s_molalOn && k == 0 && pm.DCCW[j] == DC_ASYM_CARRIER )
-                    Gi = x * ( Gj + s_molalW );   // pa_IpmMolalEnergy
+                if( molal && !moleScale && pm.DCCW[j] == DC_ASYM_CARRIER )
+                    Gi = x * ( Gj + molalW );   // pa_IpmMolalEnergy
                 else
                     Gi = x * ( Gj + log(x) - logYFk );
                 break;
@@ -915,6 +948,11 @@ NEXT_PHASE:
     return FX;
 }
 
+double TMultiBase::AnswerGibbsEnergy()
+{
+    return GibbsSumOfX<false>();
+}
+
 /// G(X) of the current amounts pm.X, with the phase totals pm.XF and pm.XFA already up to date.
 double TMultiBase::GXofX()
 {
@@ -926,7 +964,7 @@ double TMultiBase::GXofX()
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 /// Total Gibbs energy G(X) of the converged system, in RT units, on a basis identical for every
 /// solver path. Does not use pm.G[]: native's GEM_IPM() resets pm.G[i] = pm.G0[i] on exit, while the
-/// Optima path leaves G0 + fDQF + F0 there; G0 + fDQF + F0 is current on both. Post-solve only: it
+/// Optima path leaves the energies with activity terms there. Post-solve only: it
 /// copies Y into X and refreshes pm.XF/pm.XFA.
 double TMultiBase::TotalGibbsEnergy()
 {
@@ -1163,6 +1201,7 @@ double TMultiBase::KarpovCriterionDC(
 //
 void TMultiBase::KarpovsPhaseStabilityCriteria()
 {
+    std::vector<long int> rough;   // absent mixtures with an index made without activity coefficients
     bool KinConstr, fRestore;
     long int k, j, ii;
     double *EMU,*NMU, YF, Nu, dNuG, Wx, Yj, Fj, sumWx, NonLogTerm = 0.;
@@ -1263,7 +1302,14 @@ else  { // if phase is removed then a saved copy of activity coefficients is use
 // Cold start only, so after a warm start an absent mixture can come back
 if( pm.L1[k] > 1 && YF <= pm.DSM && fRestore == false && !pm.pNP )
     pm.Falp[k] = -1.;   // provisional - set to
+else if( pm.L1[k] > 1 && YF <= pm.DSM && fRestore == false && pm.Falp[k] > pa_p->DF )
+    rough.push_back( k );
     }  // k
+    for( long int kr : rough )
+    {
+        const double lg = log10( 1. + pm.Falp[kr] ), checked = CheckedAbsentIndex( kr, lg );
+        if( checked < lg ) pm.Falp[kr] = pow( 10., checked ) - 1.;
+    }
 }
 
 //===================================================================
@@ -1887,6 +1933,7 @@ long int TMultiBase::PhaseSelectionSpeciationCleanup( long int &kfr, long int &k
                   {   if( !( pm.EMU[j] <= 1. ) )
                       {   native_trace_decide( "cleanupraise skipped species=%s emu=%.6e",
                                                char_array_to_string( pm.SM[j], MAXDCNAME ).c_str(), pm.EMU[j] );
+                          if( pm.PHC[k] == PH_AQUEL ) zeroedAsksMore_ = true;   // TraceGrowthCheck() looks at the answer
                           YjCleaned = 0.; }
                       else
                       {   double cap = -1.;
@@ -2125,6 +2172,7 @@ void TMultiBase::StabilityIndexes( void )
     double lnPc = 0., Xw = 1., lnXw = 0., lnFugPur=0., YFk;
     bool fRestore; char sModPT = SM_UNDEF;
     double lnSIpure = 0.;
+    std::vector<long int> rough;   // absent mixtures with an index made without activity coefficients
 
     if( pm.P > 1e-29 )
        lnPc = log( pm.P );
@@ -2228,8 +2276,35 @@ else fRestore = true;
        // inserted on a rough guess. A warm start keeps the real index, so it can come back.
        if( L1k > 1 && fRestore == false && YFk < pm.DSM && !pm.pNP )
            pm.Falp[k] = -1.; // provisional - to indicate impossibility to restore
+       else if( L1k > 1 && fRestore == false && YFk < pm.DSM && logSI >= base_param()->DF )
+           rough.push_back( k );
        jb += pm.L1[k];
     }  // for k
+    for( long int kr : rough )
+        pm.Falp[kr] = CheckedAbsentIndex( kr, pm.Falp[kr] );
+}
+
+/// Warm start: an absent mixture has no activity coefficients of its own, so its index is made as for an ideal mixture.
+/// Before such an index inserts the phase, the model of the phase is asked. If the phase is not stable by its model, that
+/// index counts. If it is stable, even by a little, the phase is inserted as before.
+/// \param rough log10 index without activity coefficients
+double TMultiBase::CheckedAbsentIndex( long int k, double rough )
+{
+    const char ph = pm.PHC[k];
+    if( k >= pm.FIs || ph == PH_AQUEL || ph == PH_SORPTION || ph == PH_POLYEL || ph == PH_ADSORPT || ph == PH_IONEX )
+        return rough;
+    long int jb = 0;
+    for( long int q = 0; q < k; q++ ) jb += pm.L1[q];
+    std::vector<double> yb;
+    double exact = rough;
+    try
+    {
+        const double tpd = NativeTpdPhase( k, jb, yb );
+        if( std::fabs( tpd ) < 1e299 ) exact = -tpd / std::log( 10. );
+    }
+    catch( ... ) { return rough; }   // no better index: the rough one stays
+    native_trace_decide( "roughindex phase=%s rough=%.4g exact=%.4g", char_array_to_string( pm.SF[k] + MAXSYMB, MAXPHNAME ).c_str(), rough, exact );
+    return exact > 1e-6 ? rough : exact;
 }
 
 //=================================================================== old ===========================

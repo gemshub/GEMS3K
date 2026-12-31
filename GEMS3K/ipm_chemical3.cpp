@@ -182,14 +182,16 @@ TMultiBase::PhaseSpecificGamma( long int j, long int jb, long int je, long int k
     return PhaseSpecificGamma( j, k, DirFlag, PhaseGammaTermsOf( k ) );
 }
 
-/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, and SIT with pa_SitMolalScale,
-/// use the molal convention (no non-log term).
+/// True if phase k uses the non-log term of the asymmetric convention. The Pitzer model, SIT with pa_SitMolalScale
+/// and Davies with pa_DaviesMolalScale use the molal convention (no non-log term). The Helgeson model with pa_HelgesonPublished
+/// keeps its own scale term, ln x(H2O) (mole fractions), and has no non-log term either.
 bool TMultiBase::AqNonLogTerm( long int k ) const
 {
     if( k >= pm.FIs )
         return true;
     const char m = pm.sMod[k][SPHAS_TYP];
-    return m != SM_AQPITZ && !( m == SM_AQSIT && base_param()->SitMolalScale > 0 );
+    return m != SM_AQPITZ && !( m == SM_AQSIT && base_param()->SitMolalScale > 0 )
+        && !( m == SM_AQDAV && base_param()->DaviesMolalScale > 0 ) && !( m == SM_AQDHH && base_param()->HelgesonPublished > 0 );
 }
 
 /// pa_IpmMolalEnergy: true if the step-length search uses the Gibbs energy of the molality scale for the aqueous phase.
@@ -425,6 +427,7 @@ TMultiBase::CalculateActivityCoefficients( long int LinkMode  )
             jrcpc += (pm.LsMdc2[k*3+1]*pm.L1[k]);
 
         } // k
+        modelParamsChanged_ = false;   // all models now use the present parameters
     }
         ipm_logger->trace("CalculateActivityCoefficients - LINK_TP_MODE");
         break;
@@ -688,7 +691,7 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
 //    sd.NrcPpDC = pm.LsMdc2[k*3+1];
 
     if( phSolMod[k])
-        if(  phSolMod[k]->testSizes( &sd ) )
+        if(  !modelParamsChanged_ && phSolMod[k]->testSizes( &sd ) )
     	{
                 phSolMod[k]->UpdatePT( pm.Tc, pm.P );
                 // the settings can change between calculations: set them again on the reused model
@@ -700,7 +703,10 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
                     sit->setNeutralSelf( base_param()->SitNeutralSelf );
                 }
                 if( auto* dav = dynamic_cast<TDavies*>( phSolMod[k] ) )
+                {
                     dav->setWaterActivity( base_param()->DaviesWaterActivity );
+                    dav->setMolalScale( base_param()->DaviesMolalScale );
+                }
                 return; // using old allocation and setup of the solution model
     	}
 
@@ -882,6 +888,7 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         {
                 TDavies* myPT = new TDavies( &sd, aM, aZ, pm.denW, pm.epsW );
                 myPT->setWaterActivity( base_param()->DaviesWaterActivity );   // pa_DaviesWaterActivity
+                myPT->setMolalScale( base_param()->DaviesMolalScale );   // pa_DaviesMolalScale
                 mySM = myPT;
         	break;
         }
@@ -936,14 +943,14 @@ void TMultiBase::SolModCreate( long int jb, long int jmb, long int jsb, long int
         }
         case SM_CEF:  // Non-ideal (multi-site) model (CALPHAD)
         {
-                TCEFmod* myPT = new TCEFmod( &sd, pm.G0+jb );
+                TCEFmod* myPT = new TCEFmod( &sd, pm.G0+jb, pm.S0 ? pm.S0+jb : nullptr, pm.Cp0 ? pm.Cp0+jb : nullptr );
                 mySM = myPT;
                 break;
         }
 
         case SM_MBW:
         {
-                TMBWmod* myPT = new TMBWmod( &sd, pm.G0+jb );
+                TMBWmod* myPT = new TMBWmod( &sd, pm.G0+jb, pm.S0 ? pm.S0+jb : nullptr, pm.Cp0 ? pm.Cp0+jb : nullptr );
                 mySM = myPT;
                 break;
         }

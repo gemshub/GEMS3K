@@ -123,7 +123,7 @@ long int TSIT::PTparam()
         i1 = aIPx[MaxOrd*ip];
         i2 = aIPx[MaxOrd*ip+1];
         p0 = aIPc[NPcoef*ip];
-        p1 = aIPc[NPcoef*ip+1];
+        p1 = NPcoef > 1 ? aIPc[NPcoef*ip+1] : 0.;  // a table with one coefficient has no log10(I) term
         E0[i1][i2] = p0;
         E1[i1][i2] = p1;
         E0[i2][i1] = p0;
@@ -722,6 +722,7 @@ void TPitzer::alloc_internal()
         }
     }
 
+    Lam2.assign( (size_t)( Nn*Nn ), 0. );
     for(in=0; in<Nn; in++)
     {
         for(ic=0; ic<Nc; ic++)
@@ -1347,8 +1348,8 @@ void TPitzer::PTcalc( int Gex_or_Sex )
                 i = getIn( aIPx[ii * MaxOrd + 1] );
                 ErrorIf( i<0||in<0, "PTcalc", "Only indexes of neutral species needed here"  );
 
-                // not implemented
-                //Lam1[in][i] = setvalue(ii, Gex_or_Sex);
+                Lam2[(size_t)( in*Nn + i )] = setvalue(ii, Gex_or_Sex);
+                Lam2[(size_t)( i*Nn + in )] = Lam2[(size_t)( in*Nn + i )];
                 break;
 
             case Theta_:
@@ -1600,6 +1601,14 @@ void TPitzer::buildSparsity()
     t.zetaNA.resize( (size_t)Nc ); t.zetaNC.resize( (size_t)Na ); t.zetaCA.resize( (size_t)Nn );
     t.etaMC.resize( (size_t)Nc ); t.etaN.resize( (size_t)Nn );
     t.eta1XA.resize( (size_t)Na ); t.eta1N.resize( (size_t)Nn );
+    t.lam2N.resize( (size_t)Nn );
+    for( int n = 0; n < Nn; n++ )
+        for( int n1 = 0; n1 < Nn; n1++ )
+            if( Lam2[(size_t)( n*Nn + n1 )] != 0. )
+            {
+                t.lam2N[(size_t)n].push_back( n1 );
+                if( n1 >= n ) t.lam2.push_back( { n, n1 } );
+            }
     for( int c = 0; c < Nc; c++ )
         for( int a = 0; a < Na; a++ )
         {
@@ -1995,6 +2004,9 @@ R TPitzer::lnActivityH2OT( State<R>& s, double DH_term )
         }
     }
     OC5=OC5a+OC5b;
+    // neutral-neutral pairs; the interaction of a species with itself counts half (Clegg and Whitfield 1991)
+    for( const auto& p2 : sp_.lam2 )
+        OC5 += ( p2.first == p2.second ? 0.5 : 1. )*s.mn[p2.first]*s.mn[p2.second]*Lam2[(size_t)( p2.first*Nn + p2.second )];
 
     // Term OC6
     OC6 = 0.; OC6a = 0.; OC6b = 0.; OC6c = 0.;
@@ -2060,8 +2072,7 @@ void TPitzer::getAlp( long int c, long int a, double& alp, double& alp1 )
     if( essentiallyEqual( zc[c], 1.) || essentiallyEqual( za[a],-1.) )
     {
         alp=2.;
-            // alp1=12.;
-        alp1=0.;
+        alp1=12.;
     }
     else if( essentiallyEqual( zc[c], 2.) && essentiallyEqual( za[a], -2.) )
     {
@@ -2408,6 +2419,8 @@ R TPitzer::lnGammaNT( State<R>& s, long int N )
     GN2 = 0.;
     for( c=0; c<Nc; c++)
         GN2 = GN2+(s.mc[c]*2.*Lam[N][c]);
+    for( const int n1 : sp_.lam2N[(size_t)N] )
+        GN2 += s.mn[n1]*2.*Lam2[(size_t)( N*Nn + n1 )];
 
     // Term GN3
     GN3 = 0.;
@@ -2710,6 +2723,8 @@ double TPitzer::interactionSum( const std::vector<double>& g1, const std::vector
         for( a=0; a<Na; a++ )
             sum += 2.*pmn[n]*pma[a]*Lam1[n][a];
     }
+    for( const auto& p2 : sp_.lam2 )
+        sum += ( p2.first == p2.second ? 1. : 2. )*pmn[p2.first]*pmn[p2.second]*Lam2[(size_t)( p2.first*Nn + p2.second )];
     for( const auto& t : sp_.zeta )
         sum += pmn[t[0]]*pmc[t[1]]*pma[t[2]]*Zeta[t[0]][t[1]][t[2]];
     for( const auto& t : sp_.etaU )

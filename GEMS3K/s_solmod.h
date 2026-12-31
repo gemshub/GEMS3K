@@ -613,75 +613,25 @@ class TCGFcalc: public TSolMod
                 EOSPARAM *paar1;
                 double *FugCoefs;
                 double *EoSparam;
-                double *EoSparam1;
-                double (*Cf)[8];   ///< corrected EoS coefficients
+                std::vector<double> densityAt;   ///< composition of the last density calculation of the mixture, with its T, P and result
+                double densityT = 0., densityP = 0., density = 0.;
+                double (*Cf)[4];   ///< corrected EoS coefficients
 
                 // internal functions
                 void alloc_internal();
                 void free_internal();
                 void set_internal();
 
-                void choose( double *pres, double P,unsigned long int &x1,unsigned long int &x2 );
-                double Melt2( double T );
-                double Melt( double T );
                 void copy( double* sours,double *dest,unsigned long int num );
                 void norm( double *X,unsigned long int mNum );
-                double RPA( double beta,double nuw );
-                double dHS( double beta,double ro );
-
-                inline double fI1_6( double nuw )
-                {
-                    return (1.+(A4+(A5+A6*nuw)*nuw)*nuw)/
-                        ((1.+(AA1+(AA2+AA3*nuw)*nuw)*nuw)*3.);
-                }
-
-                inline double fI1_12( double nuw )
-                {
-                    return (1.+(B4+(B5+B6*nuw)*nuw)*nuw)/
-                        ((1.+(BB1+(BB2+BB3*nuw)*nuw)*nuw)*9.);
-                }
-
-                inline double fa0( double nuw ,double nu1w2 )
-                {
-                    return (A00 + A01*nuw)/nu1w2;
-                }
-
-                inline double fa1( double nuw ,double nu1w3 )
-                {
-                    return (A10+(A11+A12*nuw)*nuw)/nu1w3;
-                }
-
-                inline double fa2( double nuw ,double nu1w4 )
-                {
-                    return ((A21+(A22+A23*nuw)*nuw)*nuw)/nu1w4;
-                }
-
-                inline double fa3( double nuw ,double nu1w5 )
-                {
-                    return ((A31+(A32+(A33+A34*nuw)*nuw)*nuw)*nuw)/nu1w5;
-                }
-
                 double DIntegral( double T, double ro, unsigned long int IType ); // not used
                 double LIntegral( double T, double ro, unsigned long int IType ); // not used
                 double KIntegral( double T, double ro, unsigned long int IType ); // not used
-                double K23_13( double T, double ro );
-                double J6LJ( double T,double ro );
-                double FDipPair( double T,double ro,double m2 ); // not used
-                double UWCANum( double T,double ro );
-                double ZWCANum( double T,double ro );
-
-                double FWCA( double T,double ro );
+		struct Mixture;   ///< free energy of the mixture with its exact derivatives
 		double FTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param );
-		double UTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param ); // not used
-		double ZTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param );
-		double PTOTALMIX( double T_Real,double ro_Real,EOSPARAM* param );
 		double ROTOTALMIX( double P,double TT,EOSPARAM* param );
 
-		double PRESSURE( double *X, double *param, unsigned long int NN, double ro, double T ); // not used
 		double DENSITY( double *X,double *param, unsigned long int NN ,double Pbar, double T );
-		long int CGActivCoefRhoT( double *X,double *param, double *act, unsigned long int NN,
-				double ro, double T ); // not used
-
 		long int CGActivCoefPT(double *X,double *param,double *act, unsigned long int NN,
 				double Pbar, double T, double &roro );
 
@@ -715,8 +665,10 @@ class TCGFcalc: public TSolMod
 				double &Volume, double P, double T, double &roro );
 
         /// Calculates departure functions
-		long int CGResidualFunct( double *X, double *param, double *param1, unsigned long int NN,
-				double ro, double T );
+		long int CGResidualFunct( double *X, const double *coef, long int nPerSpecies, unsigned long int NN,
+				double ro, double P, double T );
+		/// The four parameters of a species at the temperature T
+		static void CGparamT( const double *coef, double T, double *par );
 
 		double GetDELTA( void )
 		{
@@ -971,7 +923,7 @@ class TCORKcalc: public TSolMod
                 double (*Eosparm)[2];   ///< EoS parameters
                 double (*Fugpure)[6];   ///< Fugacity parameters of pure gas species
                 double (*Fugci)[4];     ///< Fugacity parameters of species in the mixture
-                double (*Rho)[11];      ///< density parameters
+                double (*Rho)[4];       ///< density (mol/cm3) and its derivatives: T, T2, P (MPa)
                 char *EosCode;    ///< identifier of EoS routine
                 double *phi;
                 double *dphi;
@@ -992,7 +944,13 @@ class TCORKcalc: public TSolMod
                 long int FugacityCO2( long int j );
                 long int FugacityCorresponding( long int j );
                 long int VolumeFugacity( long int phState, double pp, double p0, double a, double b, double c,
-                        double d, double e, double &vol, double &fc );
+                        double d, double e, double &vol, double &fc, double *vmrkOut = nullptr );
+                /// Residual H and Cp of the MRK part, and the derivatives of its volume
+                struct MRKpart { double h, cp, vT, vTT, vP; };
+                MRKpart ResidualMRK( double a, double da, double d2a, double b, double p, double v );
+                void DensityOf( long int j, double v, double vT, double vTT, double vP );
+                void StoreFluid( long int j, double fc, double vc, const MRKpart& m, double h, double cp,
+                        double p0, double c, double d, double e, double c1, double d1 );
                 long int Cardano( double cb, double cc, double cd, double &v1, double &v2, double &v3 );
                 long int FugacityMix();
                 long int ResidualFunct();
@@ -1453,6 +1411,8 @@ class TCEFmod: public TSolMod
                 double *Grc;  ///< standard molar reciprocal energies (constant)
                 double *oGf;   ///< molar Gibbs energies of end-member compounds
                 double *G0f;   ///< standard molar Gibbs energies of end members (constant)
+                double *S0f;   ///< entropies of the end members, J/K/mol (can be nullptr)
+                double *Cp0f;  ///< heat capacities of the end members, J/K/mol (can be nullptr)
                 double *pyp;  ///< Products of site fractions for end members (CEF mod.) [NComp]
 //            double *pyn;  // Products of site fractions for sites not in the end member [NComp]
                 void alloc_internal();
@@ -1476,13 +1436,13 @@ class TCEFmod: public TSolMod
                 long int IdealMixing(); // NSergii: added by Nichenko to rewrite the ideal part contribution
                 long int CalcSiteFractions(); // NSergii:
                 long int SLatt(const long int m);
-                double Hmix(); // NSergii:
+                double Hmix( const double* W );  ///< Sum of the interactions with the values W, one per parameter
                 double Gref();
                 double idealSmix();
         public:
 
                 /// Constructor
-                TCEFmod( SolutionData *sd, double *G0 );
+                TCEFmod( SolutionData *sd, double *G0, double *S0 = nullptr, double *Cp0 = nullptr );
 
                 /// Destructor
                 ~TCEFmod();
@@ -1504,8 +1464,8 @@ class TCEFmod: public TSolMod
 
 // -------------------------------------------------------------------------------------
 // TEST MODEL
-// Modified Bragg-Williams model, [Vinograd et al. 2018]
-// Emulation of short-range ordering within the frame of the Bragg-Williams model: Application to the solid solution of calcite and magnesite"
+// Modified Bragg-Williams model: Liu, Vinograd, Nichenko, Kulik, Lu, Winkler (2019), Emulation of short-range ordering within the
+// Compound Energy Formalism: Application to the calcite-magnesite solid solution. Calphad 64, 115-125, doi:10.1016/j.calphad.2018.11.012
 
 class TMBWmod: public TSolMod
 {
@@ -1524,6 +1484,8 @@ class TMBWmod: public TSolMod
                 double *Grc;  ///< standard molar reciprocal energies (constant)
                 double *oGf;   ///< molar Gibbs energies of end-member compounds
                 double *G0f;   ///< standard molar Gibbs energies of end members (constant)
+                double *S0f;   ///< entropies of the end members, J/K/mol (can be nullptr)
+                double *Cp0f;  ///< heat capacities of the end members, J/K/mol (can be nullptr)
                 double *pyp;  ///< Products of site fractions for end members (CEF mod.) [NComp]
 //            double *pyn;  // Products of site fractions for sites not in the end member [NComp]
                 void alloc_internal();
@@ -1549,14 +1511,14 @@ class TMBWmod: public TSolMod
                 long int SLatt(const long int m);
                 double Gmix(); // NSergii:
                 //double calcGex();
-                double Hmix();
+                double Hmix( const double* W );  ///< Sum of the interactions with the values W, one per parameter
                 double Gref();
                 //double Gidmix();
                 double idealSmix();
         public:
 
                 /// Constructor
-                TMBWmod( SolutionData *sd, double *G0 );
+                TMBWmod( SolutionData *sd, double *G0, double *S0 = nullptr, double *Cp0 = nullptr );
 
                 /// Destructor
                 ~TMBWmod();
@@ -1701,6 +1663,8 @@ private:
         std::vector<std::vector<int>> psi1C;     ///< [a*Na+a1]: c with Psi1[a][a1][c] != 0
         std::vector<std::vector<std::pair<int,int>>> psiCC;    ///< [a]: (c<c1) with Psi[c][c1][a] != 0
         std::vector<std::vector<std::pair<int,int>>> psi1AA;   ///< [c]: (a<a1) with Psi1[a][a1][c] != 0
+        std::vector<std::pair<int,int>> lam2;                 ///< (n<=n1) with Lam2 != 0
+        std::vector<std::vector<int>> lam2N;                   ///< [n]: n1 with Lam2[n][n1] != 0
         std::vector<std::array<int,3>> zeta;                  ///< (n,c,a) with Zeta != 0
         std::vector<std::vector<std::pair<int,int>>> zetaNA;   ///< [c]: (n,a) with Zeta[n][c][a] != 0
         std::vector<std::vector<std::pair<int,int>>> zetaNC;   ///< [a]: (n,c) with Zeta[n][c][a] != 0
@@ -1753,6 +1717,7 @@ private:
     double **Alp2;     ///< Alpha2 coefficient of the IS terms for cation-anion interactions [Nc][Na]
     double **Lam;      ///< Lam table for neutral-cation interactions [Nn][Nc]
     double **Lam1;     ///< Lam1 table for neutral-anion interactions [Nn][Na]
+    std::vector<double> Lam2;   ///< Lam2 table for neutral-neutral interactions [n*Nn+n1], symmetric
     double **Theta;    ///< Theta table for cation-cation interactions [Nc][Nc]
     double **Theta1;   ///< Theta1 table for anion-anion interactions [Na][Na]
     double ***Psi;     ///< Psi array for cation-cation-anion interactions [Nc][Nc][Na]
@@ -2246,6 +2211,9 @@ class TDavies: public TSolMod
         /// lnGamma of the solutes and ln a(H2O) from the molalities alone, for a number type R (double or gems3k::Dual8)
         template<class R> void lnGammaFromMolalitiesT( const R* mm, R* out ) const;
         long int flagGD = 1;   ///< 1: water term -0.3 A I^2 of the 0.3 I part (Gibbs-Duhem), 0: the term of versions before 5.4
+        long int flagMolal = 0;   ///< 1: the caller uses the molal convention: no ln x(H2O) in the activity coefficients of the solutes
+        /// True if ln x(H2O) is added to the activity coefficients
+        bool moleFractionScale() const { return flagMol == 0 && flagMolal == 0; }
 
 	public:
 
@@ -2260,6 +2228,8 @@ class TDavies: public TSolMod
 
         /// 1: water term -0.3 A I^2 (Gibbs-Duhem); 0: the term of versions before 5.4
         void setWaterActivity( long int flag ) { flagGD = flag; }
+        /// 1: activity coefficients on the molality scale, for a caller without the non-log term; 0: with ln x(H2O)
+        void setMolalScale( long int flag ) { flagMolal = flag > 0 ? 1 : 0; }
 
         /// Destructor
 		~TDavies();

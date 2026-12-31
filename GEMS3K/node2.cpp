@@ -320,7 +320,7 @@ double TNode::Set_DC_G0(const long int xCH, const double P, const double TK, con
 {
     long int xTP, jj;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -360,7 +360,10 @@ double TNode::DC_G0(const long int xCH, const double P, const double TK,  bool n
     long int xTP, jj;
     double G0;
 
-    if( check_TP( TK, P ) == false )
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return norm ? sp.G0/(R_CONSTANT * (TK)) : sp.G0;
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -386,7 +389,10 @@ double TNode::DC_V0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double V0;
 
-    if( check_TP( TK, P ) == false )
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.V0;
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -409,7 +415,10 @@ double TNode::DC_H0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double H0;
 
-    if( check_TP( TK, P ) == false )
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.H0;
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -431,7 +440,10 @@ double TNode::DC_S0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double s0;
 
-    if( check_TP( TK, P ) == false )
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.S0;
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -453,7 +465,10 @@ double TNode::DC_Cp0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double cp0;
 
-    if( check_TP( TK, P ) == false )
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.Cp0;
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -475,7 +490,10 @@ double TNode::DC_A0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double a0;
 
-    if( check_TP( TK, P ) == false )
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.A0;
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -497,7 +515,10 @@ double TNode::DC_U0(const long int xCH, const double P, const double TK) const
     long int xTP, jj;
     double u0;
 
-    if( check_TP( TK, P ) == false )
+    StandardProps sp;
+    if( StandardPropsFromThermoFun( xCH, P, TK, sp ) )
+        return sp.U0;
+    if( check_TP_table( TK, P ) == false )
         return 7777777.;
 
     xTP = check_grid_TP( TK, P );
@@ -519,7 +540,7 @@ void TNode::EpsArrayH2Ow( const double P, const double TK, std::vector<double>& 
     EpsAW.resize(5);
     long int nTP = CSD->nTp;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return;
 
     xTP = check_grid_TP( TK, P );
@@ -557,7 +578,7 @@ void TNode::DensArrayH2Ow( const double P, const double TK, std::vector<double>&
     DensAW.resize(5);
     long int nTP = CSD->nTp;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         if( P > 1e-5 )
             return;
 
@@ -599,7 +620,7 @@ double TNode::EpsH2Ow(const double P, const double TK)
     long int xTP, jj;
     double epsW;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -620,7 +641,7 @@ double TNode::DenH2Ow(const double P, const double TK)
     long int xTP, jj;
     double denW;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -641,7 +662,7 @@ double TNode::EpsH2Og(const double P, const double TK)
     long int xTP, jj;
     double epsWg;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -662,7 +683,7 @@ double TNode::DenH2Og(const double P, const double TK)
     long int xTP, jj;
     double denWg;
 
-    if( check_TP( TK, P ) == false )
+    if( check_TP_table( TK, P ) == false )
         return 0.;
 
     xTP = check_grid_TP( TK, P );
@@ -1161,6 +1182,7 @@ void TNode::Set_aIPc ( const std::vector<double> aIPc, const long int &ipaIPc, c
     }
     for ( rc=0;rc<(NPar*NPcoef);rc++ )
     {
+        if( pmm->PMc[ ipaIPc + rc ] != aIPc[ rc ] ) multi_ptr()->MarkModelParamsChanged();
         (pmm->PMc[ ipaIPc + rc ]) = aIPc[ rc ];		// pointer to list of indices of interaction param coeffs, NPar * MaxOrd
     }
 }
@@ -1222,6 +1244,7 @@ void TNode::Set_aDCc( const std::vector<double> aDCc, const long int &ipaDCc, co
     }
     for ( rc=0;rc<(NComp*NP_DC);rc++ )
     {
+        if( pmm->DMc[ ipaDCc + rc ] != aDCc[ rc ] ) multi_ptr()->MarkModelParamsChanged();
         (pmm->DMc[ ipaDCc + rc ]) = aDCc[ rc ];		// end-member param coeffs, NComp * NP_DC
     }
 }

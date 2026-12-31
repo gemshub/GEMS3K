@@ -539,6 +539,7 @@ double TMultiBase::CalculateEquilibriumState(  long int& NumIterFIA, long int& N
   InitalizeGEM_IPM_Data();
   g_balanceQrEpoch++;   // a new solve: the balance-step QR factor is made again
   trace_growth_stuck = false;
+  zeroedAsksMore_ = false;
   activity_mismatch = false;
   phase_floor_parked.clear();
   warm_floor_seed.swap( zeroed_floor_amount );   // read by the warm start in GEM_IPM_InitialApproximation()

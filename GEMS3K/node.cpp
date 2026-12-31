@@ -162,6 +162,7 @@ TNode::TNode( const TNode& otherNode )
     dbrTarget_pH = otherNode.dbrTarget_pH;
     dbrTarget_Eh = otherNode.dbrTarget_Eh;
     dbrTargetWarned = otherNode.dbrTargetWarned;
+    phaseSplitChecked_ = otherNode.phaseSplitChecked_;   // the same system
 
     // copy intervals for minimizatiom
     pmm->Pai[0] = CSD->Pval[0]/bar_to_Pa;
@@ -222,9 +223,26 @@ std::string TNode::system_id() const
     return char_array_to_string(multi_ptr()->GetPM()->stkey, EQ_RKLEN);
 }
 
+// True if the thermodynamic data can be calculated at TK and P. ThermoFun data have no table limits:
+// outside the exported table an info message is written once.
+bool  TNode::check_TP( double TK, double P ) const
+{
+#ifndef NO_THERMOFUN
+    if( thermo_engine )
+    {
+        static std::atomic<bool> told{ false };
+        if( !told && !dbr_dch_api::check_TP(CSD, TK, P).empty() && !told.exchange( true ) )
+            node_logger->info( "T = {} K, P = {} Pa is outside the exported table (T {} to {} K). ThermoFun calculates the properties. "
+                               "Check that its models are valid there. (Shown once.)", TK, P, CSD->TKval[0], CSD->TKval[CSD->nTp-1] );
+        return true;
+    }
+#endif
+    return check_TP_table( TK, P );
+}
+
 // Checks if given temperature TK and pressure P fit within the interpolation
 // intervals of the DATACH lookup arrays (returns true) or not (returns false)
-bool  TNode::check_TP( double TK, double P ) const
+bool  TNode::check_TP_table( double TK, double P ) const
 {
     auto error_mesg = dbr_dch_api::check_TP(CSD, TK, P);
     if( !error_mesg.empty() ) {
@@ -265,7 +283,8 @@ template<class F> static OnScopeExit<F> onScopeExit( F f ) { return OnScopeExit<
 thread_local bool g_optimaCgSeedArmed = false;
 thread_local bool g_optimaTargetWarned = false;   // the unusual-target warning is shown once per GEM_run()
 thread_local long int g_optimaIterBudget = -1;     // Optima iterations left for this call; -1 = no limit
-thread_local long int g_optimaQuickDropped = 0;    // quick-try allowance given up unused (pa_OptimaLevelFinish 2); not charged to the call
+thread_local long int g_optimaQuickSpare = 0;      // in the quick first try: iterations that the call has left beyond the limit of that try
+thread_local long int g_optimaQuickDropped = 0;    // quick-try iterations given up unused (pa_OptimaLevelFinish 2, or a stop before the limit); not charged to the call
 thread_local bool g_optimaFixAccept = false;     // Optima takes the full step, clipped to the bounds
 // pa_OptimaHydDissolve: the hydrate step ran in this call
 thread_local bool g_hydDissolveDone = false;
@@ -287,6 +306,7 @@ thread_local bool g_optimaCapCall = false;   // inside a capped Optima call (pa_
 thread_local long int g_optimaCapAllowance = 0;   // extra iterations for the repair step once the cap is used up; -1 = used
 thread_local bool g_optimaDryRedoCall = false;   // inside the dry-retry redo (pa_OptimaDryRetry)
 thread_local bool g_optimaDryFailed = false;     // the dry stop fired and the water-first retry failed
+thread_local bool g_finishProvedHigher = false;  // the Optima finish showed that the IPM answer of this call is not the minimum
 thread_local bool g_optimaDryOff = false;        // the dry stop and its retry are off for this call
 bool TNode::SyncMultiWithDataBr()
 {
@@ -358,6 +378,281 @@ std::string TNode::BulkAmountError() const
     return fmt::format( "The amount of an element is zero, negative or too small: {}. The solvers need at least "
                         "{:g} mol (pa_DB) of each element. Set a small positive amount, for example 1e-9 mol, "
                         "or remove the element and its species from the system.", list, minB );
+}
+
+// pa_FixedAmountCheck: with a pH and an Eh target, the activities of H+ and of the electron give the pressures of H2 and O2 over
+// water. Above the total pressure the gas would form without end and use up the water, so no solve can reach the target.
+// A limit is used only if the gas can form: a species without an upper limit, in an ideal gas phase or at up to 10 bar.
+std::string TNode::EhTargetError() const
+{
+#ifdef USE_OPTIMA_SOLVER
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) || !modeUsesTargets( CNode->NodeStatusCH ) || CNode->dt > 0. )
+        return "";
+    double pH = NAN, Eh = NAN;
+    for( const auto& c : multi_ptr()->GetControlConditions() )
+    {
+        if( c.name == "pH" ) pH = c.target;
+        else if( c.name == "Eh" ) Eh = c.target;
+    }
+    const double TK = CNode->TK, Pbar = CNode->P / bar_to_Pa;
+    if( !std::isfinite( pH ) || !std::isfinite( Eh ) || CSD->ccPH[0] != PH_AQUEL || !( TK > 0. ) || !( Pbar > 1e-5 )
+        || ( pmm->YOF && pmm->YOF[0] != 0. ) )
+        return "";
+    const long int N = CSD->nIC, iH = IC_name_to_xCH( "H" ), iO = IC_name_to_xCH( "O" ), jH = DC_name_to_xCH( "H+" ), jW = pmm->LO;
+    if( iH < 0 || iO < 0 || jH < 0 || jW < 0 || jW >= CSD->nDCinPH[0] )
+        return "";
+    // the gas species with two atoms of the element and nothing else
+    auto gasOf = [&]( long int iEl ) -> long int {
+        for( long int k = 0, j0 = 0; k < CSD->nPS; j0 += CSD->nDCinPH[k], k++ )
+        {
+            if( CSD->ccPH[k] != PH_GASMIX && CSD->ccPH[k] != PH_FLUID ) continue;
+            if( pmm->YOF && pmm->YOF[k] != 0. ) continue;   // an energy added to the phase moves the limit
+            if( pmm->sMod[k][SPHAS_TYP] != SM_IDEAL && Pbar > 10. ) continue;
+            for( long int j = j0; j < j0 + CSD->nDCinPH[k]; j++ )
+            {
+                bool only = CSD->A[ iEl + j*N ] == 2.;
+                for( long int i = 0; i < N && only; i++ ) only = i == iEl || CSD->A[ i + j*N ] == 0.;
+                if( !only ) continue;
+                const long int jDB = DC_xCH_to_xDB( j );
+                if( ( jDB >= 0 ? CNode->dul[jDB] : pmm->DUL[j] ) >= 1e6 ) return j;
+            }
+        }
+        return -1; };
+    const long int jH2 = gasOf( iH ), jO2 = gasOf( iO );
+    if( jH2 < 0 && jO2 < 0 )
+        return "";
+    // potentials in RT units; the electron potential is Eh over volt (the scale of the Eh target)
+    const double volt = 0.000086 * TK, muH = InputG0RT( jH ) - pH * std::log( 10. ), muW = InputG0RT( jW ), lnP = std::log( Pbar );
+    const double low = jH2 < 0 ? NAN : volt * ( muH - 0.5 * ( InputG0RT( jH2 ) + lnP ) );
+    const double high = jO2 < 0 ? NAN : volt * ( muH + 0.25 * ( InputG0RT( jO2 ) + lnP ) - 0.5 * muW );
+    // The lower limit does not depend on the water activity. The upper one does: O2 can use up water until a brine is left, so
+    // a target above it can still be reached. It is refused only where the water activity would be below 0.001.
+    const bool tooLow = Eh < low - 2e-4, tooHigh = Eh > high - 0.5 * volt * std::log( 1e-3 );
+    if( !tooLow && !tooHigh )
+        return "";
+    native_trace_decide( "ehwindow pH=%g Eh=%g low=%.5f high=%.5f", pH, Eh, low, high );
+    std::string range;
+    if( std::isfinite( low ) ) range += fmt::format( "from {:.3f} V", low );
+    if( std::isfinite( high ) ) range += fmt::format( "{}to {:.3f} V", range.empty() ? "" : " ", high );
+    return fmt::format( "The Eh target {:g} V cannot be reached at pH {:g}: water is not stable there. {} would form at more than the "
+                        "total pressure of {:.3g} bar and use up the water. At this pH, temperature ({:.1f} C) and pressure, Eh can be {}. "
+                        "Choose a target in this range.", Eh, pH, tooLow ? "H2 gas" : "O2 gas", Pbar, TK - C_to_K, range );
+#else
+    return "";
+#endif
+}
+
+bool TwoPhaseSimplexMinSum( long int nRows, long int nCols, const std::function<double(long int,long int)>& a, const double* b,
+                            std::vector<double>& xOut, const double* cost, double* yOut, double* noSolution );   // ipm_level.cpp
+
+// pa_FixedAmountCheck: every element needs a species that is switched on.
+std::string TNode::NoSpeciesError() const
+{
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) || CNode->dt > 0. )
+        return "";
+    std::string list;
+    for( long int i = 0; i < CSD->nIC; i++ )
+    {
+        if( CSD->ccIC[i] == IC_CHARGE )
+            continue;
+        bool found = false;
+        for( long int j = 0; j < CSD->nDC && !found; j++ )
+            if( CSD->A[ j * CSD->nIC + i ] != 0. )
+            {
+                const long int jb = DC_xCH_to_xDB( j );
+                found = ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0.;
+            }
+        if( !found )
+            list += ( list.empty() ? "" : ", " ) + trace_safe_name( CSD->ICNL[i] );
+    }
+    if( list.empty() )
+        return "";
+    native_trace_decide( "nospecies elements=%s", list.c_str() );
+    return fmt::format( "Every species with {} is switched off (upper limit 0) or missing, so no phase can take this amount. "
+                        "Switch on a species with it, or remove the element.", list );
+}
+
+// pa_FixedAmountCheck, after a failed attempt: can any mix of the species that are switched on hold the element amounts?
+// A linear program answers this. Its "no" comes with a proof, a combination of the elements that no species has above zero
+// but the bulk has. The proof is checked here, so a rounding error cannot reject a system. Species limits above zero are not used.
+std::string TNode::ImpossibleInputError() const
+{
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) || CNode->dt > 0. || CSD->nICb != CSD->nIC
+        || !multi_ptr()->GetControlConditions().empty() )
+        return "";
+    long int freeO = -1;   // oxygen, if the solver may add an O2 target: then it can supply or take oxygen
+#ifdef USE_OPTIMA_SOLVER
+    if( !multi_ptr()->NoWaterO2Species().empty() )
+        for( long int i = 0; i < CSD->nIC && freeO < 0; i++ )
+            if( trace_safe_name( CSD->ICNL[i] ) == "O" )
+                freeO = i;
+#endif
+    std::vector<long int> on;
+    for( long int j = 0; j < CSD->nDC; j++ )
+    {
+        const long int jb = DC_xCH_to_xDB( j );
+        if( ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0. )
+            on.push_back( j );
+    }
+    const long int n = CSD->nIC;
+    std::vector<double> b( (size_t)n ), x, y( (size_t)n, 0. );
+    double total = 0.;
+    for( long int i = 0; i < n; i++ )
+    {
+        const long int ib = IC_xCH_to_xDB( i );
+        b[(size_t)i] = CNode->bIC[ib];   // the charge too: the solver balances the charge that was entered
+        total += std::fabs( b[(size_t)i] );
+    }
+    if( !( total > 0. ) )
+        return "";
+    // the linear program works with absolute tolerances, so the amounts of a system below 1 mol are scaled to a total of 1 mol
+    const double unit = std::min( 1., total );
+    if( unit < 1. )
+        for( double& v : b ) v /= unit;
+    const long int nOn = (long int)on.size(), nCol = nOn + ( freeO >= 0 ? 2 : 0 );
+    auto a = [&]( long int i, long int c ) {
+        return c < nOn ? CSD->A[ on[(size_t)c] * CSD->nIC + i ] : ( i != freeO ? 0. : c == nOn ? 1. : -1. ); };
+    if( TwoPhaseSimplexMinSum( n, nCol, a, b.data(), x, nullptr, nullptr, y.data() ) )
+        return "";
+    double yMax = 0., gain = 0., size = 0., slack = 0.;
+    for( double v : y ) yMax = std::max( yMax, std::fabs( v ) );
+    if( !( yMax > 0. ) )
+        return "";   // no proof: the linear program stopped for another reason
+    for( long int i = 0; i < n; i++ )
+    {
+        y[(size_t)i] /= yMax;
+        gain += y[(size_t)i] * b[(size_t)i];
+        size += std::fabs( y[(size_t)i] * b[(size_t)i] );
+    }
+    for( long int c = 0; c < nCol; c++ )
+    {
+        double s = 0.;
+        for( long int i = 0; i < n; i++ ) s += y[(size_t)i] * a( i, c );
+        slack = std::max( slack, s );
+    }
+    const bool proven = slack < 1e-7 && gain > 1e-6 * size + slack * total / unit;
+    native_trace_decide( "impossibleinput proven=%d gain=%.3e slack=%.1e", proven ? 1 : 0, gain, slack );
+    if( !proven )
+        return "";
+    std::string much, little;
+    for( long int i = 0; i < n; i++ )
+    {
+        if( std::fabs( y[(size_t)i] ) < 1e-6 || ( CSD->ccIC[i] == IC_CHARGE && b[(size_t)i] == 0. ) )
+            continue;
+        std::string& l = y[(size_t)i] > 0. ? much : little;
+        l += ( l.empty() ? "" : ", " ) + trace_safe_name( CSD->ICNL[i] );
+    }
+    return fmt::format( "No mix of the species that are switched on can hold these element amounts: {:.3g} mol too much of {}{}{}. "
+                        "Check the amounts and the units of the recipe, or switch on a phase that can take the rest.",
+                        gain * unit, much.empty() ? "the elements" : much, little.empty() ? "" : " for the available ", little );
+}
+
+// pa_FixedAmountCheck: a surface phase needs a species of the solid that carries the surface: it gives the mass and the area.
+// Without it the phase cannot form, and the solver would lose its sites or not end. Its species are left out of the call.
+// Several models of one surface (they share site elements that no other phase has) only get a warning.
+std::string TNode::SurfacePhaseError( std::vector<long int>& off ) const
+{
+    off.clear();
+    if( !( multi_ptr()->base_param()->FixedAmountCheck > 0 ) )
+        return "";
+    struct Surface { long int k, j0; };
+    std::vector<Surface> bare, whole;
+    for( long int k = 0, j0 = 0; k < CSD->nPH; j0 += CSD->nDCinPH[k], k++ )
+    {
+        if( CSD->ccPH[k] != PH_SORPTION )
+            continue;
+        const long int jEnd = j0 + CSD->nDCinPH[k];
+        bool carrier = false, sites = false, fixed = false;
+        for( long int j = j0; j < jEnd; j++ )
+        {
+            const long int jb = DC_xCH_to_xDB( j );
+            const char cls = CSD->ccDC[j];
+            const bool on = ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0.;
+            if( cls == DC_SUR_CARRIER || cls == DC_SUR_MINAL || cls == DC_PEL_CARRIER )
+                carrier = carrier || on;
+            else
+                sites = sites || on;
+            fixed = fixed || ( jb >= 0 ? CNode->dll[jb] : pmm->DLL[j] ) > 0.;
+        }
+        if( sites && carrier )
+            whole.push_back( { k, j0 } );
+        else if( sites && !fixed )
+            bare.push_back( { k, j0 } );
+    }
+    auto phaseName = [&]( long int k ) { return trace_safe_name( CSD->PHNL[k] ); };
+    // true if a species of the range holds element i
+    auto holds = [&]( const Surface& s, long int i ) {
+        for( long int j = s.j0; j < s.j0 + CSD->nDCinPH[s.k]; j++ )
+            if( CSD->A[ j * CSD->nIC + i ] != 0. )
+                return true;
+        return false;
+    };
+
+    static std::atomic<bool> modelsShown{ false };
+    if( whole.size() > 1 && GemsSettings::surface_phase_warning && !modelsShown )
+    {
+        std::vector<char> elsewhere( CSD->nIC, 0 );   // elements that a species outside the surface phases holds
+        for( long int k = 0, j0 = 0; k < CSD->nPH; j0 += CSD->nDCinPH[k], k++ )
+            if( CSD->ccPH[k] != PH_SORPTION )
+                for( long int i = 0; i < CSD->nIC; i++ )
+                    if( !elsewhere[i] && holds( { k, j0 }, i ) )
+                        elsewhere[i] = 1;
+        for( size_t a = 0; a < whole.size() && !modelsShown; a++ )
+            for( size_t b = a + 1; b < whole.size() && !modelsShown; b++ )
+                for( long int i = 0; i < CSD->nIC; i++ )
+                {
+                    if( elsewhere[i] || CSD->ccIC[i] == IC_CHARGE || !holds( whole[a], i ) || !holds( whole[b], i ) )
+                        continue;
+                    if( modelsShown.exchange( true ) )
+                        break;
+                    native_trace_decide( "surfacemodels phase=%s other=%s", phaseName( whole[a].k ).c_str(), phaseName( whole[b].k ).c_str() );
+                    node_logger->warn( "Surface phases {} and {} both hold {}, which no other phase has. If they are two models of the same surface, the solver "
+                                       "takes the one with the lower energy, can be slow or can fail. Try: switch off all but one of them. "
+                                       "(Shown once. To switch this warning off, set \"surface-phases\": false in the section \"warnings\" "
+                                       "of gems3k-config.json.)", phaseName( whole[a].k ), phaseName( whole[b].k ), trace_safe_name( CSD->ICNL[i] ) );
+                    break;
+                }
+    }
+
+    if( bare.empty() )
+        return "";
+    std::string phases;
+    std::vector<char> out( CSD->nDC, 0 );
+    for( const auto& s : bare )
+    {
+        phases += ( phases.empty() ? "" : ", " ) + phaseName( s.k );
+        for( long int j = s.j0; j < s.j0 + CSD->nDCinPH[s.k]; j++ )
+        {
+            out[j] = 1;
+            off.push_back( j );
+        }
+    }
+    // an element of these phases must have another species that is switched on
+    std::string lost;
+    for( long int i = 0; i < CSD->nIC; i++ )
+    {
+        if( CSD->ccIC[i] == IC_CHARGE || std::none_of( bare.begin(), bare.end(), [&]( const Surface& s ) { return holds( s, i ); } ) )
+            continue;
+        bool other = false;
+        for( long int j = 0; j < CSD->nDC && !other; j++ )
+        {
+            const long int jb = DC_xCH_to_xDB( j );
+            other = !out[j] && CSD->A[ j * CSD->nIC + i ] != 0. && ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0.;
+        }
+        if( !other )
+            lost += ( lost.empty() ? "" : ", " ) + trace_safe_name( CSD->ICNL[i] );
+    }
+    native_trace_decide( "surfacecarrier off=%s lost=%s", phases.c_str(), lost.empty() ? "none" : lost.c_str() );
+    if( !lost.empty() )
+        return fmt::format( "Surface phase without the solid that carries the surface: {}. No other phase can take {}. "
+                            "Add the solid (its element and species) to the system, or remove these elements.", phases, lost );
+    static std::atomic<bool> bareShown{ false };
+    if( GemsSettings::surface_phase_warning && !bareShown.exchange( true ) )
+        node_logger->warn( "Surface phase without the solid that carries the surface: {}. It has no mass and no area, so it is left out "
+                           "of the calculation. Try: add the solid (its element and species) to the system, or switch the phase off. "
+                           "(Shown once. To switch this warning off, set \"surface-phases\": false in the section \"warnings\" "
+                           "of gems3k-config.json.)", phases );
+    return "";
 }
 
 // pa_FixedAmountCheck: the lower limits of the species must not need more of an element than the bulk holds
@@ -458,8 +753,16 @@ const FailureCodeInfo kFailureCodes[] = {
       "Check the limits of the species named in the message." },
     { "E18IPM", "The activity coefficients could not be computed in the warm start.",
       "Use a cold start (AIA or AOP)." },
+    { "E21IPM", "The Eh target is outside the stability range of water at the pH target.",
+      "Choose an Eh inside the range that the message gives, or change the pH target." },
+    { "E22IPM", "A surface phase has no solid that carries the surface, and its elements have no other species.",
+      "Add the solid (its element and species) to the system, or remove the elements that the message names." },
+    { "E24IPM", "The species that are switched on cannot hold the element amounts, so there is no equilibrium.",
+      "Check the amounts and the units of the recipe, and the species that are switched off." },
     { "E20IPM", "The amount of an element is zero, negative or too small.",
       "Set a small positive amount, for example 1e-9 mol, or remove the element and its species." },
+    { "W23IPM", "The GEMS3K IPM solver stopped above the minimum of the energy.",
+      "Try the mode HOP or AOP." },
     { "W21IPM", "The Optima answer failed the checks of GEMS3K (mass balance, optimality or phase stability).",
       "Try the mode HOP or AIA." },
     { "E90IPM", "The Optima solver did not converge.",
@@ -572,7 +875,7 @@ void TNode::ReportFailure( long int requested, long int st )
         }
     }
     // an input error is not helped by another mode
-    const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E93IPM";
+    const bool inputError = code == "E16IPM" || code == "E17IPM" || code == "E20IPM" || code == "E21IPM" || code == "E22IPM" || code == "E24IPM" || code == "E93IPM";
     if( !inputError && !modesShown && !otherModes.empty() )
         r += "Also try: " + otherModes + ".\n";
     // elements below the Optima floor amount: their dual is not fixed, which can make a finish or rescue by Optima fail
@@ -647,6 +950,7 @@ std::string TNode::WriteFailureDump( long int requested, long int st, const std:
 {
     std::string dir = GemsSettings::failure_dump_directory.empty() ? GemsSettings::data_logger_directory
                                                                    : GemsSettings::failure_dump_directory;
+    dir = GemsSettings::expand_home_dir( dir );   // "~/..." is the home directory, not a folder with the name "~"
     if( !dir.empty() && dir.back() != '/' && dir.back() != '\\' )
         dir += "/";
     // local date and time, for example 20261130_173012
@@ -801,6 +1105,75 @@ const std::string& TNode::subFloorNote() const
     return multi_ptr()->subFloorNote;
 }
 
+thread_local bool g_inRescue = false;   // a rescue step runs after a failed call (GEM_run_rescue())
+
+static std::atomic<bool> g_phaseSplitShown{ false };   // the phase-split warning is shown once per process
+
+void TNode::showPhaseSplitWarningAgain()
+{
+    g_phaseSplitShown = false;
+}
+
+// Warns that the present phase k would lower the energy at another composition.
+void TNode::WarnPhaseSplit( long int k, double drive )
+{
+    const std::string name = trace_safe_name( char_array_to_string( pmm->SF[k] + MAXSYMB, MAXPHNAME ) );
+    const bool warn = GemsSettings::phase_split_warning && !g_phaseSplitShown.exchange( true );
+    native_trace_decide( "phasesplit phase=%s tpd=%.3e warned=%d", name.c_str(), drive, warn ? 1 : 0 );
+    if( warn )
+    {
+        phaseSplitNote_ = "Phase " + name + " is not stable at its composition: a part of it with another composition would lower the energy. "
+                          "The result may not be the true equilibrium. Such a phase often splits into two. Try: add a second copy of "
+                          "this phase to the project, or check its interaction parameters.";
+        node_logger->warn( "{} (Shown once. To switch this warning off, set \"phase-split\": false in the section \"warnings\" "
+                           "of gems3k-config.json.)", phaseSplitNote_ );
+    }
+}
+
+static std::atomic<bool> g_phaseLimitShown{ false };   // the phase-limit warning is shown once per process
+
+// Warns when the answer does not keep an entered limit (amru, amrl) of a solution phase: the solvers use only species limits.
+void TNode::CheckPhaseLimits( const std::vector<double>& upper, const std::vector<double>& lower )
+{
+    for( long int k = 0; k < CSD->nPSb && k < (long int)upper.size(); k++ )
+    {
+        const double x = CNode->xPH[k];
+        const bool above = x > upper[(size_t)k]*( 1. + 1e-6 ) + 1e-12, below = x < lower[(size_t)k]*( 1. - 1e-6 ) - 1e-12;
+        if( !above && !below )
+            continue;
+        const std::string name = trace_safe_name( char_array_to_string( pmm->SF[CSD->xph[k]] + MAXSYMB, MAXPHNAME ) );
+        const double limit = above ? upper[(size_t)k] : lower[(size_t)k];
+        const bool warn = GemsSettings::phase_limit_warning && !g_phaseLimitShown.exchange( true );
+        native_trace_decide( "phaselimit phase=%s amount=%.6e %s=%.6e warned=%d", name.c_str(), x, above ? "amru" : "amrl", limit, warn ? 1 : 0 );
+        if( warn )
+            node_logger->warn( "The {} limit of phase {} ({:.4g} mol, {} in the node data) has no effect: the result has {:.4g} mol. GEMS3K does not "
+                               "limit the total amount of a solution phase. Try: set limits for its species ({}). (Shown once. To switch this warning off, "
+                               "set \"phase-limits\": false in the section \"warnings\" of gems3k-config.json.)",
+                               above ? "upper" : "lower", name, limit, above ? "amru" : "amrl", x, above ? "dul" : "dll" );
+        return;
+    }
+}
+
+// AIA and SIA: the first OK answer after a system is loaded is tested for a phase that should split into two.
+// The test can cost more than a warm call, so it is made once for each loaded system.
+void TNode::CheckPhaseSplitOnce( long int requested )
+{
+    if( phaseSplitChecked_ || !( requested == NEED_GEM_AIA || requested == NEED_GEM_SIA ) || CNode->dt > 0.
+        || !GemsSettings::phase_split_warning || g_phaseSplitShown || CalculationCancelled() )
+        return;
+    phaseSplitChecked_ = true;
+    long int k = -1;
+    double drive = 0.;
+    try
+    {
+        const bool unstable = multi_ptr()->PresentPhaseUnstable( k, drive );
+        native_trace_decide( "phasesplitcheck unstable=%d", unstable ? 1 : 0 );
+        if( unstable )
+            WarnPhaseSplit( k, drive );
+    }
+    catch( ... ) {}   // a check only: the answer stays
+}
+
 long int TNode::GEM_run( bool uPrimalSol )
 {
     struct RunDepth { RunDepth() { g_gemRunDepth++; } ~RunDepth() { g_gemRunDepth--; } } runDepth;
@@ -810,6 +1183,7 @@ long int TNode::GEM_run( bool uPrimalSol )
     lastFailureReport_.clear();
     failureMessage_.clear();
     multi_ptr()->subFloorNote.clear();
+    if( g_gemRunDepth <= 1 ) phaseSplitNote_.clear();   // not in a call inside another one
     multi_ptr()->ForgetLastLinearSystem();
     // A time step without any kinetic phase has no effect: the call runs as with dt = 0, and the caller's dt is
     // given back on every exit. (A transport code can export equilibrium nodes with its time step.)
@@ -832,6 +1206,22 @@ long int TNode::GEM_run( bool uPrimalSol )
     const long int requested = CNode->NodeStatusCH;
     ApplyDbrTargets( requested );
     restoreEnteredComposition( requested );
+    // The entered limits of the solution phases, for CheckPhaseLimits(): a warm call can overwrite them. Phases with kinetics
+    // and calls with a time step are left out, because the rate laws write these limits.
+    std::vector<double> phaseUpper, phaseLower;
+    if( CNode->dt <= 0. )
+        for( long int k = 0; k < CSD->nPSb; k++ )
+        {
+            const long int kx = CSD->xph[k];
+            const bool set = ( CNode->amru[k] < 1e6 || CNode->amrl[k] > 0. )
+                             && !( pmm->kMod && kx < pmm->FI && pmm->kMod[kx][0] != KM_UNDEF );
+            if( set && phaseUpper.empty() )
+            {
+                phaseUpper.assign( (size_t)CSD->nPSb, 1e6 );
+                phaseLower.assign( (size_t)CSD->nPSb, 0. );
+            }
+            if( set ) { phaseUpper[(size_t)k] = CNode->amru[k]; phaseLower[(size_t)k] = CNode->amrl[k]; }
+        }
     // A calculation request starts with no error message. An element amount below pa_DB is an input error:
     // the call fails at once, without retries.
     const long int errOf[][2] = { { NEED_GEM_AIA, ERR_GEM_AIA }, { NEED_GEM_SIA, ERR_GEM_SIA },
@@ -841,16 +1231,57 @@ long int TNode::GEM_run( bool uPrimalSol )
 #ifdef USE_OPTIMA_SOLVER
     multi_ptr()->hop_split = TMultiBase::HopLegSplit();   // no split of an earlier call is reported for this one
 #endif
+    // Species left out of this call: their upper limits are zero during the call and come back on every exit.
+    struct SpeciesOff {
+        TNode* n; std::vector<std::pair<long int, double>> node, multi;
+        explicit SpeciesOff( TNode* tn ) : n( tn ) {}
+        void set( const std::vector<long int>& off )
+        {
+            for( long int j : off )
+            {
+                const long int jb = n->DC_xCH_to_xDB( j );
+                if( jb >= 0 ) { node.emplace_back( jb, n->CNode->dul[jb] ); n->CNode->dul[jb] = 0.; }
+                multi.emplace_back( j, n->pmm->DUL[j] );
+                n->pmm->DUL[j] = 0.;
+            }
+        }
+        ~SpeciesOff()
+        {
+            for( const auto& v : node ) n->CNode->dul[v.first] = v.second;
+            for( const auto& v : multi ) n->pmm->DUL[v.first] = v.second;
+        }
+    } speciesOff( this );
     for( const auto& e : errOf )
     {
         if( e[0] != requested )
             continue;
         ipmlog_error.clear();   // the message of an earlier call is not reported for this one
-        const std::string bad = BulkAmountError();
+        std::string bad = BulkAmountError();
+        const bool badBulk = !bad.empty();
+        std::string code = "E20IPM: Input: ";
+        if( bad.empty() )
+        {
+            bad = EhTargetError();
+            code = "E21IPM: Input: ";
+        }
+        if( bad.empty() )
+        {
+            bad = NoSpeciesError();
+            code = "E24IPM: Input: ";
+        }
+        if( bad.empty() )
+        {
+            std::vector<long int> off;
+            bad = SurfacePhaseError( off );
+            code = "E22IPM: Input: ";
+            if( bad.empty() )
+                speciesOff.set( off );
+        }
         if( bad.empty() )
             break;
-        ipmlog_error = "E20IPM: Input: " + bad;
-        native_trace_decide( "badbulk" );
+        ipmlog_error = code + bad;
+        if( badBulk )
+            native_trace_decide( "badbulk" );
         CNode->NodeStatusCH = e[1];
         // no solve ran: the counters of this call are zero
         CNode->IterDone = 0;
@@ -919,6 +1350,10 @@ long int TNode::GEM_run( bool uPrimalSol )
         ipmlog_error = ipmlog_error.empty() ? why : why + "; " + ipmlog_error;
         node_logger->warn( "GEM_run(): {}", why );
     }
+    if( callOk( st ) )
+        CheckPhaseSplitOnce( requested );
+    if( callOk( st ) || callBad( st ) )
+        CheckPhaseLimits( phaseUpper, phaseLower );
     try
     {
         // a call without a result gets a report; a BAD result only with "report-bad"
@@ -1127,7 +1562,38 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
 
     DbrCopy D0 = snap();   // the call's inputs
     const long int ITau0 = pmm->ITau, pKMM0 = pmm->pKMM;   // kinetic state before the first attempt
-    long int st = GEM_run_capped( uPrimalSol );
+    // A kinetic step changes the grain shape factors, which are not in the node data: a repeat of the step starts from these
+    std::vector<double> shape0;
+    if( D0->dt > 0. && pmm->PfFact )
+        shape0.assign( pmm->PfFact, pmm->PfFact + pmm->FI );
+    g_finishProvedHigher = false;
+    // The surface models have cut-offs (coverage, potential), so with a trace of sites or with two models of one surface
+    // Optima can move between them without end. It gets pa_OptimaSurfaceCap steps; then the GEMS3K IPM solver takes over.
+    const long int kSurfaceCap = bp->OptimaSurfaceCap;
+    bool surfaceCap = kSurfaceCap > 0 && ( requested == NEED_GEM_AOP || requested == NEED_GEM_SOP ) && D0->dt <= 0. && bp->OptimaCallCap == 0
+                      && multi_ptr()->GetControlConditions().empty();
+    if( surfaceCap )
+    {
+        surfaceCap = false;
+        for( long int k = 0, j0 = 0; k < CSD->nPS && !surfaceCap; j0 += CSD->nDCinPH[k], k++ )
+            if( CSD->ccPH[k] == PH_SORPTION )
+                for( long int j = j0; j < j0 + CSD->nDCinPH[k] && !surfaceCap; j++ )
+                {
+                    const long int jb = DC_xCH_to_xDB( j );
+                    surfaceCap = ( jb >= 0 ? CNode->dul[jb] : pmm->DUL[j] ) > 0.;
+                }
+    }
+    struct BudgetOff { bool on; ~BudgetOff() { if( on ) { g_optimaIterBudget = -1; g_optimaCapAllowance = 0; } } };
+    long int st;
+    bool surfaceStop = false;
+    {
+        BudgetOff budgetOff{ surfaceCap };
+        if( surfaceCap ) { g_optimaIterBudget = kSurfaceCap; g_optimaCapAllowance = 0; }
+        st = GEM_run_capped( uPrimalSol );
+        surfaceStop = surfaceCap && g_optimaIterBudget == 0;
+    }
+    // the same solver stops at the same point from a start nearby, so steps 1 to 3 are left out
+    bool stopsHigher = g_finishProvedHigher && isBad( st );
     // a warm call may report its outcome under the cold code of its solver, so any bad or error code counts
     const bool isErr = st == ERR_GEM_AIA || st == ERR_GEM_SIA || st == ERR_GEM_AOP || st == ERR_GEM_SOP
                     || st == ERR_GEM_HOP || st == ERR_GEM_SHP;
@@ -1135,6 +1601,21 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
     {
         D0.reset();
         return st;
+    }
+
+    struct InRescue { InRescue() { g_inRescue = true; } ~InRescue() { g_inRescue = false; } } inRescue;
+    // An impossible input needs no retries
+    if( isErr )
+    {
+        const std::string impossible = ImpossibleInputError();
+        if( !impossible.empty() )
+        {
+            RestoreNodeData( D0 );
+            ipmlog_error = "E24IPM: Input: " + impossible;
+            CNode->NodeStatusCH = st;
+            CNode->IterDone = pmm->ITF + pmm->ITG;   // the restored inputs hold the count of an earlier call
+            return st;
+        }
     }
 
     const long int nIC = CSD->nICb;
@@ -1145,7 +1626,8 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
                                               : std::vector<double>( CNode->bIC, CNode->bIC + nIC );
     const bool kinetics = D0->dt > 0.;
     const double dt0 = D0->dt;
-    const long int warmMode = ( requested == NEED_GEM_AIA || requested == NEED_GEM_SIA ) ? NEED_GEM_SIA
+    long int stepMode = requested;   // the mode of step 4
+    long int warmMode = ( requested == NEED_GEM_AIA || requested == NEED_GEM_SIA ) ? NEED_GEM_SIA
                             : ( requested == NEED_GEM_AOP || requested == NEED_GEM_SOP ) ? NEED_GEM_SOP : NEED_GEM_SHP;
     DbrCopy failed = snap();
     const std::string failedError = ipmlog_error;
@@ -1184,7 +1666,11 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
         const long int ITau = pmm->ITau, pKMM = pmm->pKMM;
         const double kTau = pmm->kTau, kdT = pmm->kdT;
         if( kinetics && frozenBox ) CNode->dt = 0.;
-        if( kinetics && !frozenBox ) { pmm->ITau = ITau0; pmm->pKMM = pKMM0; }   // repeat this time step, not the next one
+        if( kinetics && !frozenBox )   // repeat this time step, not the next one
+        {
+            pmm->ITau = ITau0; pmm->pKMM = pKMM0;
+            std::copy( shape0.begin(), shape0.end(), pmm->PfFact );
+        }
         // the time step and the kinetic counters come back also when the solve throws
         auto kinBack = onScopeExit( [&]() {
             if( kinetics && frozenBox )
@@ -1224,11 +1710,36 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
         }
         return budgetUsed; };
 
+    // Optima used its steps in a system with a surface phase: the GEMS3K IPM solver; if it fails too, Optima without the limit
+    if( surfaceStop )
+    {
+        RestoreNodeData( D0 );
+        g_finishProvedHigher = false;
+        stepMode = requested == NEED_GEM_AOP ? NEED_GEM_AIA : NEED_GEM_SIA;
+        const long int s = run( stepMode, uPrimalSol, false );
+        addToPool( s, 5 );
+        if( isOk( s ) ) { passed = true; rescueStep = 5; }
+        else if( g_finishProvedHigher && isBad( s ) )
+        {   // it stopped above the minimum: step 4 with this solver
+            stopsHigher = true;
+            warmMode = NEED_GEM_SIA;
+        }
+        else if( !CalculationCancelled() )
+        {
+            RestoreNodeData( D0 );
+            const long int s2 = run( requested, uPrimalSol, false );
+            addToPool( s2, 1 );
+            if( isOk( s2 ) ) { passed = true; rescueStep = 1; }
+            stepMode = requested;
+        }
+        native_trace_decide( "surfacecap cap=%ld ipm=%ld passed=%d it=%ld", kSurfaceCap, s, passed ? 1 : 0, itTotal );
+    }
+
     // (1) a cold call with a previous answer in its inputs is solved warm from it, as a transport code would
     double xPrev = 0.;
     for( long int jj = 0; jj < CSD->nDCb; jj++ ) xPrev += D0->xDC[jj];
     const bool coldReq = requested == NEED_GEM_AIA || requested == NEED_GEM_AOP || requested == NEED_GEM_HOP;
-    if( coldReq && xPrev > 0. && !overBudget() )
+    if( coldReq && xPrev > 0. && !passed && !stopsHigher && !overBudget() )
     {
         RestoreNodeData( D0 );
         const long int s = run( warmMode, true, false );
@@ -1238,7 +1749,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
     }
 
     // (2) nudged compositions, as pa_ColdRetryNudges: bIC[i] x (1 + s_i k 1e-15), k = +1, -1, +2, -2, ...
-    for( long int n = 0; n < bp->ColdRetryNudges && !passed && !overBudget(); n++ )
+    for( long int n = 0; n < bp->ColdRetryNudges && !passed && !stopsHigher && !overBudget(); n++ )
     {
         const double k = ( n % 2 == 0 ? 1. : -1. ) * (double)( n / 2 + 1 );
         RestoreNodeData( D0 );
@@ -1259,7 +1770,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
     // (3) walk from the bulk the previous answer balances to the new one, in equal warm steps; a failed step
     // is halved, at most three times. A kinetic node walks inside the kinetic limits of the first attempt
     // that produced them, and skips the walk if none did.
-    if( !passed && !overBudget() && bp->RescueWalkSteps > 0 && CSD->nDCb == CSD->nDC && CSD->nICb == CSD->nIC )
+    if( !passed && !stopsHigher && !overBudget() && bp->RescueWalkSteps > 0 && CSD->nDCb == CSD->nDC && CSD->nICb == CSD->nIC )
     {
         std::vector<double> bPrev( (size_t)nIC, 0. );
         double xSum = 0.;
@@ -1331,13 +1842,22 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
         bp4->OptimaTol = 1e-6;
         bp4->OptimaDcFloor = 1e-12;
         bp4->LogBarrierTau = 1e-12;
-        const long int s = run( requested, uPrimalSol, false );
+        const long int s = run( stepMode, uPrimalSol, false );
         *bp4 = saved;
         long int f = -1;
         if( isOk( s ) || isBad( s ) )
         {
             addToPool( s, 4 );   // kept as a candidate in case its finish gives no result
-            passed = finish( 4 );
+            // the solve confirms the lower energy that the first attempt ended with: this is the answer, and the
+            // finish with the normal settings would stop above it again
+            double gBefore = HUGE_VAL;
+            for( size_t e = 0; e + 1 < pool.size(); e++ )
+                if( pool[e].balances ) gBefore = std::min( gBefore, pool[e].G );
+            if( stopsHigher && isOk( s ) && pool.back().balances && gBefore < HUGE_VAL
+                && pool.back().G <= gBefore + 1e-8 * fabs( gBefore ) )
+                passed = true;
+            else
+                passed = finish( 4 );
             f = CNode->NodeStatusCH;
             if( passed ) rescueStep = 4;
         }
@@ -1357,7 +1877,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
             if( best < 0 || pool[e].G < pool[(size_t)best].G ) best = (long int)e;
         }
         return best; };
-    if( !passed && !noResultKinetic && !CalculationCancelled() )   // a cancelled call starts no other solver
+    if( !passed && !noResultKinetic && !stopsHigher && !CalculationCancelled() )   // a cancelled call starts no other solver
     {
         std::vector<long int> others;
         // native does not apply pH/Eh control conditions, so a controlled call never goes to it
@@ -1426,6 +1946,7 @@ long int TNode::GEM_run_rescue( bool uPrimalSol )
             multi_ptr()->RestoreControlConditions( failedCC );
             ipmlog_error = failedError;
             result = st;
+            if( isErr ) std::copy( shape0.begin(), shape0.end(), pmm->PfFact );   // no answer: the time step was not made
         }
     }
     native_trace_decide( "rescue-result requested=%ld first=%ld step=%ld status=%ld attempts=%ld pool=%ld it=%ld budget=%d",
@@ -1641,6 +2162,13 @@ long int TNode::GEM_run_lowrank_redo( bool uPrimalSol )
     if( accept )
         node_logger->debug( "Optima: the answer was not at the minimum ({} {}); solved again without the low-rank step, G lower by {:.3g}",
                             present ? "another composition lowers G for" : "supersaturated absent phase", phase, G1 - G2 );
+    // The kept answer still has a present phase that is unstable against another composition: usually it should be two phases
+    if( accept && !multi_ptr()->AnswerNotAtMinimum( k, drive, present ) )
+        present = false;
+    if( present && !CalculationCancelled() )
+    {
+        WarnPhaseSplit( k, drive );
+    }
     return st;
 #endif
 }
@@ -1715,12 +2243,17 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
         g_optimaIterBudget = budget0 < 0 ? fastCap : std::min( fastCap, budget0 );
         g_optimaQuickDropped = 0;
         const long int budgetSet = g_optimaIterBudget;
+        const long int spareSet = budget0 < 0 ? 1000000 : budget0 - budgetSet;
+        g_optimaQuickSpare = spareSet;
+        auto noSpare = onScopeExit( []() { g_optimaQuickSpare = 0; } );   // also on a throw
         const long int allowance0 = g_optimaCapAllowance;   // the repair allowance is not for this attempt
         g_optimaCapAllowance = 0;
         g_optimaFixAccept = true;
         g_errorsHandledByCaller++;   // a failed quick try is followed by the full solve
         const long int fast = GEM_run_single( uPrimalSol );
         g_errorsHandledByCaller--;
+        const long int borrowed = spareSet - g_optimaQuickSpare;   // iterations beyond the limit of the quick try
+        g_optimaQuickSpare = 0;
         g_optimaFixAccept = false;
         g_optimaCapAllowance = allowance0;
         *bp = saved;
@@ -1776,7 +2309,20 @@ long int TNode::GEM_run_tries( bool uPrimalSol )
             fastAqAbsent = g_aqueousAbsent;
         }
         fastF = pmm->ITF; fastG = pmm->ITG; fastSec = CalcTime; fastFailed = true;
-        g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - used );
+        if( callFailed( fast ) )
+        {
+            RestoreNodeData( fastBefore );
+            const std::string impossible = ImpossibleInputError();
+            if( !impossible.empty() )
+            {
+                ipmlog_error = "E24IPM: Input: " + impossible;
+                g_optimaIterBudget = budget0;
+                CNode->NodeStatusCH = ERR_GEM_AOP;
+                CNode->IterDone = pmm->ITF + pmm->ITG;   // the restored inputs hold the count of an earlier call
+                return ERR_GEM_AOP;
+            }
+        }
+        g_optimaIterBudget = budget0 < 0 ? -1 : std::max( 0L, budget0 - used - borrowed );
         RestoreNodeData( fastBefore );
         fastBefore.reset();
         g_hydDissolveDone = false;   // the full solve may try the hydrate step on the restored input
@@ -2472,14 +3018,26 @@ long int TNode::GEM_run_single( bool uPrimalSol )
             };
             finish();
 #ifdef USE_OPTIMA_SOLVER
+            // The finish for a growing trace solid found no lower energy: the phase can sit on the wrong side of its own miscibility
+            // gap. It is put in once at the composition where it lowers G; the lower G is kept.
+            if( multi_ptr()->trace_growth_refused && multi_ptr()->base_param()->IpmColdAbsent > 0 && CNode->dt <= 0.
+                && ( CNode->NodeStatusCH == NEED_GEM_AIA || CNode->NodeStatusCH == NEED_GEM_SIA ) )
+            {
+                const double g0 = pmm->FX;
+                native_trace_decide( "tracegrowth-reseed" );
+                CalcTime += multi_ptr()->OptimaTpdReseed( NumIterFIA, NumIterIPM, false, 1e-4 );
+                if( pmm->FX != g0 )
+                    finish();
+            }
             // pa_IpmColdAbsent: a cold answer can leave out a solid solution that was judged at a poor trace composition;
             // if it is supersaturated at its own best composition, Optima tries it once and the lower G is kept.
             // The check reads the finished answer, so the output reuses its indexes; a new answer is finished again.
             if( multi_ptr()->base_param()->IpmColdAbsent > 0 && CNode->dt <= 0.
-                && CNode->NodeStatusCH == NEED_GEM_AIA && !warmHere )
+                && ( ( CNode->NodeStatusCH == NEED_GEM_AIA && !warmHere )
+                     || ( CNode->NodeStatusCH == NEED_GEM_SIA && pmm->pNP == 0 ) ) )   // or a warm call that ended with a cold start
             {
                 multi_ptr()->ReportAbsentPhaseIndexes();
-                const long int kMiss = multi_ptr()->SupersaturatedAbsentSolution( false );
+                const long int kMiss = multi_ptr()->SupersaturatedAbsentSolution( false, 1e-4 );
                 if( kMiss >= 0 )
                 {
                     const std::string nm = trace_safe_name( char_array_to_string( pmm->SF[kMiss] + MAXSYMB, MAXPHNAME ) );
@@ -2744,7 +3302,11 @@ void TNode::packDataBr()
     // An absent mixed phase gets a real saturation index in place of the cold-start placeholder.
     if( multi_ptr() )
     {
-        try { multi_ptr()->ReportAbsentPhaseIndexes(); }
+        try
+        {
+            multi_ptr()->ReportAbsentPhaseIndexes();
+            multi_ptr()->KeepColdAbsentIndexes( CNode->NodeStatusCH == NEED_GEM_AIA );   // set above: the answer of a cold start
+        }
         catch( ... ) {}
     }
     for( ii=0; ii<CSD->nPHb; ii++ )

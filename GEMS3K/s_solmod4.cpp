@@ -310,7 +310,6 @@ long int THelgeson::ExcessProp( double *Zex )
 					d2LnGdT2[j] = 0.;
 					dLnGdP[j] = 0.;
 				}
-				continue;
 			}
 
 			// water solvent
@@ -626,7 +625,7 @@ long int THelgeson::BgammaTP()
 	X1 = - eta*nc*( fabs(pow(zc,3.))/pow(rec,2.) - zc/pow((3.082+Gf),2.) )
 			- eta*na*( fabs(pow(za,3.))/pow(rea,2.) - za/pow((3.082+Gf),2.) );
 	X2 = 2.*eta*nc*( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) )
-			+ 2.*eta*nc * ( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) );
+			+ 2.*eta*na * ( fabs(pow(za,4.))/pow(rea,3.) - za/pow((3.082+Gf),3.) );
 	omgpt = eta*( nc*pow(zc,2.)/rec + na*pow(za,2.)/rea );
 	// omgpt = (1.66027e5)*(1./(0.94+rc+Gf)+1./(ra+Gf));
 	domdt = X1*dGfdT;
@@ -920,7 +919,7 @@ long int TDavies::MixMod()
 			lgGam = 0.0;
 			Z2 = z[j]*z[j];
 			lgGam = ( -A * Z2 ) * ( sqI/( 1. + sqI ) - 0.3 * IS );
-			if ( flagMol == 0 )
+			if ( moleFractionScale() )
 				lnGamma[j] = (lgGam + Lgam) * lg_to_ln;
 			else
 				lnGamma[j] = lgGam * lg_to_ln;
@@ -933,7 +932,7 @@ long int TDavies::MixMod()
 			if ( j != (NComp-1) )
 			{
 				lgGam = 0.0;
-				if ( flagMol == 0 )
+				if ( moleFractionScale() )
 					lnGamma[j] = (lgGam + Lgam) * lg_to_ln;
 				else
 					lnGamma[j] = lgGam * lg_to_ln;
@@ -962,11 +961,13 @@ long int TDavies::MixMod()
 					else
 						lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
 					// lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - 2.*(-0.3/zz)*A*pow(IS,2.) );
-					if ( flagMol == 0 )
+					if ( moleFractionScale() )
 						lgaw += molT/(Nw)/GEMS3K_LN10 + lnxw/GEMS3K_LN10;
 					lnaw = lgaw * lg_to_ln;
 					lnGam = lnaw - lnxw;
 				}
+				else if( flagMolal )   // ideal water on the molality scale: ln a(H2O) = -Mw * sum m
+					lnGam = - MwMolal/1000.*molT - lnxw;
 				else
 					lnGam = 0.0;
 				lnGamma[j] = lnGam;
@@ -1011,7 +1012,7 @@ long int TDavies::ExcessProp( double *Zex )
 			lgGam = 0.0;
 			Z2 = z[j]*z[j];
 			lgGam = - ( A * Z2 ) * ( sqI/( 1. + sqI ) - 0.3 * IS );
-			if ( flagMol == 0 )
+			if ( moleFractionScale() )
 				LnG[j] = lgGam * lg_to_ln;
 			else
 				LnG[j] = (lgGam - Lgam) * lg_to_ln;
@@ -1027,7 +1028,7 @@ long int TDavies::ExcessProp( double *Zex )
 			if ( j != (NComp-1) )
 			{
 				lgGam = 0.0;
-				if ( flagMol == 0 )
+				if ( moleFractionScale() )
 					LnG[j] = 0.0;
 				else
 					LnG[j] = (lgGam - Lgam) * lg_to_ln;
@@ -1055,7 +1056,7 @@ long int TDavies::ExcessProp( double *Zex )
 					// the factor of A*I^2 in the water term, as in MixMod (pa_DaviesWaterActivity)
 					const double cI2 = ( flagGD == 1 ) ? 0.3 : 2.*(-0.3/zz);
 					lgaw = (1./Nw) * ( - molT/GEMS3K_LN10 + 2./3.*A*sqI*sig - cI2*A*pow(IS,2.) );
-					if ( flagMol == 0 )
+					if ( moleFractionScale() )
 						lgaw += molT/(Nw)/GEMS3K_LN10 + lnxw/GEMS3K_LN10;
 					lnaw = lgaw * lg_to_ln;
 					dawdt = (1./Nw) * ( 2./3.*dAdT*sqI*sig - cI2*dAdT*pow(IS,2.) ) * lg_to_ln;
@@ -1070,7 +1071,7 @@ long int TDavies::ExcessProp( double *Zex )
 				// H2O activity coefficient 0
 				else
 				{
-					LnG[j] = 0.;
+					LnG[j] = flagMolal ? - MwMolal/1000.*molT - lnxw : 0.;
 					dLnGdT[j] = 0.;
 					d2LnGdT2[j] = 0.;
 					dLnGdP[j] = 0.;
@@ -1162,7 +1163,7 @@ template<class R> void TDavies::lnGammaFromMolalitiesT( const R* mm, R* out ) co
         R lgGam( 0. );
         if( noZero( z[j] ) )
             lgGam = ( - A * z[j] * z[j] ) * ( sqI / ( 1. + sqI ) - 0.3 * is );
-        out[j] = ( flagMol == 0 ? lgGam + Lgam : lgGam ) * lg_to_ln;
+        out[j] = ( moleFractionScale() ? lgGam + Lgam : lgGam ) * lg_to_ln;
     }
     // the solvent entry is ln a(H2O)
     if( flagH2O == 1 )
@@ -1172,12 +1173,12 @@ template<class R> void TDavies::lnGammaFromMolalitiesT( const R* mm, R* out ) co
         R lgaw = ( flagGD == 1 )   // Gibbs-Duhem integral of the 0.3 I term
             ? R( ( 1. / Nw ) * ( - mt / GEMS3K_LN10 + 2. / 3. * A * sqI * sig - 0.3 * A * is * is ) )
             : R( ( 1. / Nw ) * ( - mt / GEMS3K_LN10 + 2. / 3. * A * sqI * sig - 2. * ( -0.3 / zz ) * A * is * is ) );
-        if( flagMol == 0 )
+        if( moleFractionScale() )
             lgaw += mt / Nw / GEMS3K_LN10 + lnxw / GEMS3K_LN10;
         out[w] = lgaw * lg_to_ln;
     }
     else
-        out[w] = lnxw;
+        out[w] = flagMolal ? R( - (MwMolal/1000.) * mt ) : lnxw;
 }
 
 long int TDavies::MolalityDirectionalDerivatives( const std::vector<double>& D, long int nDir, std::vector<double>& Out )
@@ -1807,7 +1808,6 @@ long int TDebyeHueckel::ExcessProp( double *Zex )
 					d2LnGdT2[j] = 0.;
 					dLnGdP[j] = 0.;
 				}
-				continue;
 			}
 
 			// water solvent
@@ -2281,7 +2281,6 @@ long int TKarpov::ExcessProp( double *Zex )
 					d2LnGdT2[j] = 0.;
 					dLnGdP[j] = 0.;
 				}
-				continue;
 			}
 
 			// water solvent
@@ -2532,7 +2531,7 @@ long int TKarpov::BgammaTP()
 	X1 = - eta*nc*( fabs(pow(zc,3.))/pow(rec,2.) - zc/pow((3.082+Gf),2.) )
 			- eta*na*( fabs(pow(za,3.))/pow(rea,2.) - za/pow((3.082+Gf),2.) );
 	X2 = 2.*eta*nc*( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) )
-			+ 2.*eta*nc * ( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) );
+			+ 2.*eta*na * ( fabs(pow(za,4.))/pow(rea,3.) - za/pow((3.082+Gf),3.) );
 	omgpt = eta*( nc*pow(zc,2.)/rec + na*pow(za,2.)/rea );
 	// omgpt = (1.66027e5)*(1./(0.94+rc+Gf)+1./(ra+Gf));
 	domdt = X1*dGfdT;
@@ -2942,7 +2941,7 @@ long int TShvarov::ExcessProp( double *Zex )
 			{
 				if ( flagNeut == 1 )
 				{
-					LnG[j] = ( dCdT*bj[j]*msum ) * lg_to_ln;
+					LnG[j] = ( C*bj[j]*msum ) * lg_to_ln;
 					dLnGdT[j] = ( dCdT*bj[j]*msum ) * lg_to_ln;
 					d2LnGdT2[j] = ( d2CdT2*bj[j]*msum ) * lg_to_ln;
 					dLnGdP[j] = ( dCdP*bj[j]*msum ) * lg_to_ln;
@@ -2955,7 +2954,6 @@ long int TShvarov::ExcessProp( double *Zex )
 					d2LnGdT2[j] = 0.;
 					dLnGdP[j] = 0.;
 				}
-				continue;
 			}
 
 			// water solvent
@@ -3168,7 +3166,7 @@ long int TShvarov::BgammaTP()
 	X1 = - eta*nc*( fabs(pow(zc,3.))/pow(rec,2.) - zc/pow((3.082+Gf),2.) )
 			- eta*na*( fabs(pow(za,3.))/pow(rea,2.) - za/pow((3.082+Gf),2.) );
 	X2 = 2.*eta*nc*( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) )
-			+ 2.*eta*nc * ( fabs(pow(zc,4.))/pow(rec,3.) - zc/pow((3.082+Gf),3.) );
+			+ 2.*eta*na * ( fabs(pow(za,4.))/pow(rea,3.) - za/pow((3.082+Gf),3.) );
 	omgpt = eta*( nc*pow(zc,2.)/rec + na*pow(za,2.)/rea );
 	// omgpt = (1.66027e5)*(1./(0.94+rc+Gf)+1./(ra+Gf));
 	domdt = X1*dGfdT;

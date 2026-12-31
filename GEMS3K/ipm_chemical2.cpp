@@ -401,7 +401,7 @@ void TMultiBase::CalculateConcentrations( double X[], double XF[], double XFA[])
                 pm.Y_la[jj] = ln_to_lg * ( pm.Fx[jj] - pm.G0[jj] );
                 if(pm.PHC[k] == PH_AQUEL ) // || pm.PHC[k] == PH_SORPTION ) corr. 06.10.10 DK
                    pm.Y_la[jj] += 1.74438;
-                if(pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA )
+                if(pm.PHC[k] == PH_GASMIX || pm.PHC[k] == PH_PLASMA || pm.PHC[k] == PH_FLUID )
                    pm.Y_la[jj] += log10( pm.P );
 //                pm.Fx[jj] *= pm.RT;     // el-chem potential
                 pm.lnGam[jj] = 0.0;
