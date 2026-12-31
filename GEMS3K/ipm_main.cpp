@@ -5347,6 +5347,28 @@ STEP_POINT( "End Simplex" );
         }
         if( AllPhasesPure && nClip == 0 )     // bugfix DK 09.03.2010   was if(!pm.FIs)
         {                       // no multi-component phases!
+            // This start is the answer, so it must hold the amounts. The linear program leaves out an element that depends on the
+            // others in all species (oxygen in oxides); a bulk that does not fit then shows only here.
+            {
+                double total = 0.;
+                for( i = 0; i < pm.N; i++ ) total += std::fabs( pm.B[i] );
+                long int iOff = -1;
+                double worst = 0., off = 0.;
+                for( i = 0; i < pm.N; i++ )
+                {
+                    double r = -pm.B[i];
+                    for( j = 0; j < pm.L; j++ ) r += pm.A[ i + j*pm.N ] * pm.Y[j];
+                    const double rel = std::fabs( r ) / std::max( std::fabs( pm.B[i] ), 1e-9 * total );
+                    if( rel > worst ) { worst = rel; off = r; iOff = i; }
+                }
+                if( worst > 1e-6 )
+                {
+                    native_trace_decide( "purebalance ic=%s rel=%.3e", trace_safe_name( char_array_to_string( pm.SB[iOff], MAXICNAME ) ).c_str(), worst );
+                    setErrorMessage( 4, "E04IPM: pure phases: ", fmt::format( "the stable pure phases do not hold the entered amount of {} (difference {:.3g} of it).",
+                                     trace_safe_name( char_array_to_string( pm.SB[iOff], MAXICNAME ) ), off / std::max( std::fabs( pm.B[iOff] ), 1e-300 ) ).c_str() );
+                    Error( pm.errorCode, pm.errorBuf );
+                }
+            }
             pm.W1=0; pm.K2=0;               // set internal counters
             pm.Ec = pm.MK = pm.PZ = 0;
 #ifdef GEMITERTRACE
